@@ -45,6 +45,9 @@ export interface FlashcardRow {
   node_id: string // artículo dueño (o 'global')
   front: string // Anverso (Pregunta / Enunciado)
   back: string // Reverso (Respuesta / Explicación)
+  /** Fuente del mazo descargado (título + página/recomendación). */
+  source?: string
+  source_url?: string
   source_type: FlashcardSourceType
   interval: number // días hasta el próximo repaso
   ease_factor: number // factor de facilidad (base 2.5)

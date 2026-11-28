@@ -303,6 +303,24 @@ export const StudyModal: React.FC<StudyModalProps> = ({
               </div>
             </div>
 
+            {currentCard.source && (
+              <p className="mt-3 text-center text-[11px] text-[var(--ch-text-muted)]">
+                Fuente:{' '}
+                {currentCard.source_url ? (
+                  <a
+                    href={currentCard.source_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline decoration-dotted underline-offset-2 hover:text-[var(--ch-accent)]"
+                  >
+                    {currentCard.source}
+                  </a>
+                ) : (
+                  currentCard.source
+                )}
+              </p>
+            )}
+
             {/* Rating Controls */}
             <div className="mt-5 w-full">
               {!isFlipped ? (
