@@ -192,7 +192,7 @@ export function ClinicalStationHeader({
     >
       {left}
 
-      <div className="flex items-center gap-2 flex-wrap shrink-0">
+      <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
         {onOpenDecks && (
           <button
             type="button"
