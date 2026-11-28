@@ -17,6 +17,30 @@ import {
   type DeckSummary,
 } from '../../domain/deckDownloader'
 
+function downloadErrorMessage(e: unknown): { message: string; auth: boolean } {
+  const raw = e instanceof Error ? e.message : 'Error al descargar el bloque'
+  if (raw.includes('401')) {
+    return {
+      message: 'Tu sesión expiró. Inicia sesión de nuevo para descargar los mazos.',
+      auth: true,
+    }
+  }
+  if (raw.includes('429')) {
+    return {
+      message: 'Demasiadas solicitudes. Espera un minuto y vuelve a intentar.',
+      auth: false,
+    }
+  }
+  if (raw.includes('404')) {
+    return {
+      message:
+        'No se encontró el bloque. Cierra y vuelve a abrir Mazos para actualizar la lista.',
+      auth: false,
+    }
+  }
+  return { message: raw, auth: false }
+}
+
 interface DecksModalProps {
   isOpen: boolean
   onClose: () => void
@@ -112,6 +136,7 @@ export const DecksModal: React.FC<DecksModalProps> = ({
   ) {
     setBusy(`deck:${deckId}`)
     setError(null)
+    setNeedsAuth(false)
     setMessage(null)
     try {
       for (const block of blocks) {
@@ -121,7 +146,9 @@ export const DecksModal: React.FC<DecksModalProps> = ({
       setMessage(`${title}: ${blocks.length} bloque(s) actualizado(s)`)
       onDownloaded?.()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error al actualizar el mazo')
+      const info = downloadErrorMessage(e)
+      setError(info.message)
+      setNeedsAuth(info.auth)
     } finally {
       setBusy(null)
     }
@@ -131,6 +158,8 @@ export const DecksModal: React.FC<DecksModalProps> = ({
     const key = `${deckId}/${file}`
     const label = file.replace(/^clinica-/, '').replace(/\.json$/, '')
     setBusy(key)
+    setError(null)
+    setNeedsAuth(false)
     setMessage(null)
     try {
       const result = await downloadBlock(deckId, file, newPerDay, Date.now(), hash)
@@ -140,7 +169,9 @@ export const DecksModal: React.FC<DecksModalProps> = ({
       )
       onDownloaded?.()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error al descargar el bloque')
+      const info = downloadErrorMessage(e)
+      setError(info.message)
+      setNeedsAuth(info.auth)
     } finally {
       setBusy(null)
     }
@@ -166,32 +197,38 @@ export const DecksModal: React.FC<DecksModalProps> = ({
           </button>
         </header>
 
+        {(error || message || (needsAuth && onLogin)) && (
+          <div
+            className="shrink-0 space-y-2 border-b border-[var(--ch-border)] px-5 py-3"
+            aria-live="polite"
+          >
+            {error && (
+              <p className="m-0 rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-700">
+                {error}
+              </p>
+            )}
+            {message && (
+              <p className="m-0 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-xs text-emerald-700">
+                {message}
+              </p>
+            )}
+            {needsAuth && onLogin && (
+              <button
+                type="button"
+                onClick={onLogin}
+                className="w-full rounded-lg bg-[var(--ch-accent-solid)] px-3 py-2 text-xs font-semibold text-white"
+              >
+                Iniciar sesión con Google
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           <p className="mt-0 text-xs text-[var(--ch-text-secondary)]">
             Descarga los bloques que quieras estudiar. Cada bloque se reparte a{' '}
             {newPerDay} tarjetas nuevas por día.
           </p>
-
-          {error && (
-            <p className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-700">
-              {error}
-            </p>
-          )}
-          {message && (
-            <p className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-xs text-emerald-700">
-              {message}
-            </p>
-          )}
-
-          {needsAuth && onLogin && (
-            <button
-              type="button"
-              onClick={onLogin}
-              className="mb-3 w-full rounded-lg bg-[var(--ch-accent-solid)] px-3 py-2 text-xs font-semibold text-white"
-            >
-              Iniciar sesión con Google
-            </button>
-          )}
 
           {decks.length === 0 && !error && (
             <p className="text-xs text-[var(--ch-text-secondary)]">
