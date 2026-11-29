@@ -133,4 +133,45 @@ describe('callouts.ts - Nombres dados y sintaxis entre corchetes en Perlas', () 
       inlineFormat: false,
     })
   })
+
+  it('reconoce directivas [!ANCHO COMPLETO] y [!IMAGEN] sin tratarlas como perlas amarillas', () => {
+    expect(resolveBracketCallout('[!ANCHO COMPLETO]', [])).toMatchObject({
+      directive: 'full-width',
+      text: '',
+      hasCustomTitle: false,
+    })
+    expect(resolveBracketCallout('[!FULL-WIDTH]', [])).toMatchObject({
+      directive: 'full-width',
+    })
+    expect(resolveBracketCallout('[!1 COLUMNA]', [])).toMatchObject({
+      directive: 'full-width',
+    })
+
+    expect(
+      resolveBracketCallout('[!IMAGEN]', ['Ecografía TV en embarazo ectópico.', 'Archivo: cap67_p01_1.png']),
+    ).toMatchObject({
+      directive: 'image-placeholder',
+      kind: 'note',
+      title: 'Figura pendiente',
+      hasCustomTitle: false,
+      text: 'Ecografía TV en embarazo ectópico.\nArchivo: cap67_p01_1.png',
+    })
+
+    expect(
+      resolveBracketCallout('[!IMAGEN: Anillo tubárico]', ['Archivo: cap67_p02_1.png']),
+    ).toMatchObject({
+      directive: 'image-placeholder',
+      kind: 'note',
+      title: 'Anillo tubárico',
+      hasCustomTitle: true,
+      text: 'Archivo: cap67_p02_1.png',
+    })
+
+    expect(resolveBracketCallout('[!IMAGEN] Archivo: cap56_p05_1.png', [])).toMatchObject({
+      directive: 'image-placeholder',
+      title: 'Figura pendiente',
+      hasCustomTitle: false,
+      text: 'Archivo: cap56_p05_1.png',
+    })
+  })
 })

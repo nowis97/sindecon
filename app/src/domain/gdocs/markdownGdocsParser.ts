@@ -1,6 +1,7 @@
 import type { ClinicalCalloutType } from './docxClinicalStyles'
 import {
   matchNaturalPearlParagraph,
+  normalizeCalloutMarkdownEscapes,
   resolveBracketCallout,
 } from '../callouts'
 
@@ -74,6 +75,15 @@ function matchNaturalGdocsCallout(trimmed: string): ClinicalBlock | null {
 
 export function parseMarkdownToClinicalBlocks(markdown: string): ClinicalBlock[] {
   const blocks: ClinicalBlock[] = []
+  let pendingFullWidth = false
+  const pushBlock = (block: ClinicalBlock) => {
+    if (pendingFullWidth) {
+      blocks.push({ ...block, fullWidth: true })
+      pendingFullWidth = false
+    } else {
+      blocks.push(block)
+    }
+  }
   const lines = markdown.replace(/\r\n/g, '\n').split('\n')
   let i = 0
 
@@ -100,9 +110,9 @@ export function parseMarkdownToClinicalBlocks(markdown: string): ClinicalBlock[]
 
       const code = codeLines.join('\n')
       if (lang === 'mermaid') {
-        blocks.push({ kind: 'mermaid', code })
+        pushBlock({ kind: 'mermaid', code })
       } else {
-        blocks.push({ kind: 'code', language: lang, code })
+        pushBlock({ kind: 'code', language: lang, code })
       }
       continue
     }
@@ -126,7 +136,7 @@ export function parseMarkdownToClinicalBlocks(markdown: string): ClinicalBlock[]
       }
       const innerBlocks = parseMarkdownToClinicalBlocks(innerLines.join('\n'))
       for (const ib of innerBlocks) {
-        blocks.push({ ...ib, fullWidth: true })
+        pushBlock({ ...ib, fullWidth: true })
       }
       continue
     }
@@ -135,7 +145,7 @@ export function parseMarkdownToClinicalBlocks(markdown: string): ClinicalBlock[]
     const headingMatch = line.match(/^(#{1,4})\s+(.+)$/)
     if (headingMatch) {
       const level = headingMatch[1].length as 1 | 2 | 3 | 4
-      blocks.push({ kind: 'heading', level, text: headingMatch[2].trim() })
+      pushBlock({ kind: 'heading', level, text: headingMatch[2].trim() })
       i++
       continue
     }
@@ -143,49 +153,111 @@ export function parseMarkdownToClinicalBlocks(markdown: string): ClinicalBlock[]
     // 3b. Marcador explícito @SUBTÍTULO:
     const subtitleMatch = line.trim().match(/^@SUBT[IÍ]TULO\s*:\s*(.*)$/i)
     if (subtitleMatch) {
-      blocks.push({ kind: 'paragraph', text: subtitleMatch[1].trim(), variant: 'subtitle' })
+      pushBlock({ kind: 'paragraph', text: subtitleMatch[1].trim(), variant: 'subtitle' })
       i++
       continue
     }
 
-    // 4. Callouts médicos (> [!EJEMPLO], > [!PERLA], > [!PERLA: Nombre], > [!PERLA] [Nombre], > [!Nombre], > [!ADVERTENCIA], > [!DEFINICIÓN], > [!NOTA], > [!WARNING], > [!NOTE], etc.)
-    const normalizedCalloutStart = line.trim().replace(/\\+\[/g, '[').replace(/\\+\]/g, ']')
-    if (/^>\s*\[![^\]]+\]/.test(normalizedCalloutStart)) {
+    // 4. Callouts médicos (> [!EJEMPLO], > [!PERLA], ..., > [!ANCHO COMPLETO], > [!IMAGEN])
+    const normalizedCalloutStart = normalizeCalloutMarkdownEscapes(line.trim())
+    const isQuotedCallout = /^>\s*\[![^\]]+\]/.test(normalizedCalloutStart)
+    const isDirectDirective = !isQuotedCallout && /^\[![^\]]+\]/.test(normalizedCalloutStart)
+    if (line.trim().startsWith('>') || isDirectDirective) {
       const firstLine = line.replace(/^>\s?/, '').trim()
-      i++
       const textLines: string[] = []
-      while (i < lines.length && lines[i].trim().startsWith('>')) {
-        const peekTrimmed = lines[i].trim().replace(/\\+\[/g, '[').replace(/\\+\]/g, ']')
-        if (/^>\s*\[![^\]]+\]/.test(peekTrimmed)) {
-          break
-        }
-        textLines.push(lines[i].replace(/^>\s?/, '').trim())
-        i++
-      }
-
-      const resolved = resolveBracketCallout(firstLine, textLines, { joinBodyWith: ' ' })
-      if (resolved) {
-        if (resolved.isSecondaryNote) {
-          const noteText = [resolved.hasCustomTitle ? resolved.title : '', resolved.text]
-            .filter(Boolean)
-            .join(' ')
-            .trim()
-          if (noteText) {
-            blocks.push({ kind: 'paragraph', text: noteText, variant: 'secondary' })
+      if (isDirectDirective) {
+        const quick = resolveBracketCallout(firstLine, [])
+        if (quick?.directive) {
+          i++
+          if (quick.directive === 'full-width') {
+            if (quick.text) {
+              for (const ib of parseMarkdownToClinicalBlocks(quick.text)) {
+                pushBlock({ ...ib, fullWidth: true })
+              }
+            } else {
+              pendingFullWidth = true
+            }
+            continue
+          }
+          while (i < lines.length) {
+            const nextTrim = lines[i].trim()
+            const normNext = normalizeCalloutMarkdownEscapes(nextTrim)
+            if (
+              !nextTrim ||
+              /^#{1,6}\s+/.test(nextTrim) ||
+              /^\[![^\]]+\]/.test(normNext) ||
+              nextTrim.startsWith(':::') ||
+              nextTrim.startsWith('```') ||
+              nextTrim.startsWith('>') ||
+              nextTrim.startsWith('|')
+            ) {
+              break
+            }
+            textLines.push(nextTrim)
+            i++
+          }
+          const resolvedImg = resolveBracketCallout(firstLine, textLines, { joinBodyWith: ' ' })
+          if (resolvedImg) {
+            pushBlock({
+              kind: 'callout',
+              calloutType: 'note',
+              title: resolvedImg.hasCustomTitle ? resolvedImg.title : resolvedImg.gdocsDefaultTitle,
+              text: resolvedImg.text,
+            })
           }
           continue
         }
+      } else {
+        i++
+        while (i < lines.length && lines[i].trim().startsWith('>')) {
+          const peekTrimmed = normalizeCalloutMarkdownEscapes(lines[i].trim())
+          if (/^>\s*\[![^\]]+\]/.test(peekTrimmed)) {
+            break
+          }
+          textLines.push(lines[i].replace(/^>\s?/, '').trim())
+          i++
+        }
 
-        const outTitle = resolved.hasCustomTitle
-          ? resolved.title
-          : resolved.gdocsDefaultTitle
-        blocks.push({
-          kind: 'callout',
-          calloutType: resolved.gdocsType,
-          title: outTitle,
-          text: resolved.text,
-        })
-        continue
+        const resolved = resolveBracketCallout(firstLine, textLines, { joinBodyWith: ' ' })
+        if (resolved) {
+          if (resolved.directive === 'full-width') {
+            if (resolved.text) {
+              const innerBlocks = parseMarkdownToClinicalBlocks(
+                [firstLine.replace(/^\[![^\]]+\]\s*[:\-–—]?\s*/, ''), ...textLines]
+                  .filter(Boolean)
+                  .join('\n'),
+              )
+              for (const ib of innerBlocks) {
+                pushBlock({ ...ib, fullWidth: true })
+              }
+            } else {
+              pendingFullWidth = true
+            }
+            continue
+          }
+
+          if (resolved.isSecondaryNote) {
+            const noteText = [resolved.hasCustomTitle ? resolved.title : '', resolved.text]
+              .filter(Boolean)
+              .join(' ')
+              .trim()
+            if (noteText) {
+              pushBlock({ kind: 'paragraph', text: noteText, variant: 'secondary' })
+            }
+            continue
+          }
+
+          const outTitle = resolved.hasCustomTitle
+            ? resolved.title
+            : resolved.gdocsDefaultTitle
+          pushBlock({
+            kind: 'callout',
+            calloutType: resolved.gdocsType,
+            title: outTitle,
+            text: resolved.text,
+          })
+          continue
+        }
       }
     }
 
@@ -210,20 +282,20 @@ export function parseMarkdownToClinicalBlocks(markdown: string): ClinicalBlock[]
 
         if (hasSep) {
           const rows = tableLines.slice(2).map(splitRow)
-          blocks.push({ kind: 'table', headers, rows })
+          pushBlock({ kind: 'table', headers, rows })
         } else {
           const rows = tableLines.slice(1).map(splitRow)
           if (headers.length >= 2 && rows.every((r) => r.length === headers.length)) {
-            blocks.push({ kind: 'table', headers, rows })
+            pushBlock({ kind: 'table', headers, rows })
           } else {
             for (const tl of tableLines) {
-              blocks.push({ kind: 'paragraph', text: tl })
+              pushBlock({ kind: 'paragraph', text: tl })
             }
           }
         }
       } else {
         for (const tl of tableLines) {
-          blocks.push({ kind: 'paragraph', text: tl })
+          pushBlock({ kind: 'paragraph', text: tl })
         }
       }
       continue
@@ -250,7 +322,7 @@ export function parseMarkdownToClinicalBlocks(markdown: string): ClinicalBlock[]
       }
 
       const hasNested = itemLevels.some((l) => l > 0)
-      blocks.push(
+      pushBlock(
         hasNested
           ? { kind: 'list', ordered: isOrdered, items: listItems, itemLevels }
           : { kind: 'list', ordered: isOrdered, items: listItems },
@@ -262,7 +334,7 @@ export function parseMarkdownToClinicalBlocks(markdown: string): ClinicalBlock[]
     const trimmedLine = line.trim()
     const naturalCallout = matchNaturalGdocsCallout(trimmedLine)
     if (naturalCallout) {
-      blocks.push(naturalCallout)
+      pushBlock(naturalCallout)
       i++
       continue
     }
@@ -272,20 +344,20 @@ export function parseMarkdownToClinicalBlocks(markdown: string): ClinicalBlock[]
       /^\*{1,2}FIGURA(?:\s+\d+)?\s*:\*{1,2}/i.test(trimmedLine) ||
       /^\*{1,2}FIGURA(?:\s+\d+)?\*{1,2}\s*:/i.test(trimmedLine)
     ) {
-      blocks.push({ kind: 'paragraph', text: trimmedLine, variant: 'caption' })
+      pushBlock({ kind: 'paragraph', text: trimmedLine, variant: 'caption' })
       i++
       continue
     }
 
     const refMatch = trimmedLine.match(/^(?:\*\*|\*)?REF(?:\*\*|\*)?\s*:\s*(?:\*\*|\*)?\s*(.+)$/i)
     if (refMatch) {
-      blocks.push({ kind: 'paragraph', text: refMatch[1].trim(), variant: 'bibliography' })
+      pushBlock({ kind: 'paragraph', text: refMatch[1].trim(), variant: 'bibliography' })
       i++
       continue
     }
 
     // 8. Párrafo normal
-    blocks.push({ kind: 'paragraph', text: trimmedLine })
+    pushBlock({ kind: 'paragraph', text: trimmedLine })
     i++
   }
 

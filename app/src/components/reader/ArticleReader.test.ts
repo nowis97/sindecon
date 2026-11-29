@@ -846,6 +846,56 @@ describe('Perlas con nombre dado y entre corchetes (Opción A con respaldo)', ()
     expect(html).toContain('<strong class="callout-title"><span>Perla de ECG</span></strong>')
     expect(html).toContain('<strong class="callout-inline-title"><span>Perla clínica:</span> </strong><span>Dato sin nombre propio usa respaldo genérico.</span>')
   })
+
+  it('aplica [!ANCHO COMPLETO] al bloque siguiente sin renderizar caja 💡 y muestra [!IMAGEN] como placeholder limpio de figura', () => {
+    const md = [
+      '# Metrorragias',
+      '',
+      '> [!ANCHO COMPLETO]',
+      '',
+      '| Tipo | Conducta |',
+      '| --- | --- |',
+      '| Aborto | Manejo según viabilidad |',
+      '',
+      '[!ANCHO COMPLETO]',
+      '- Punto extendido',
+      '',
+      '> [!IMAGEN]',
+      '> Ecografía transvaginal.',
+      '> Archivo: cap67_p01_1.png',
+      '',
+      '*FIGURA:* Hallazgo ecográfico.',
+    ].join('\n')
+
+    const parsed = parseMarkdownBlocks(md)
+    expect(parsed.some((b) => b.type === 'callout')).toBe(false)
+    expect(parsed[1]).toMatchObject({ type: 'table', fullWidth: true })
+    expect(parsed[2]).toMatchObject({ type: 'list', fullWidth: true })
+    expect(parsed[3]).toMatchObject({
+      type: 'image-placeholder',
+      title: 'Figura pendiente',
+      text: 'Ecografía transvaginal.\nArchivo: cap67_p01_1.png',
+    })
+
+    const html = renderToStaticMarkup(
+      React.createElement(ArticleReader, {
+        markdown: md,
+        onWikiLinkClick: () => {},
+        articleTitle: 'Metrorragias',
+        isPrintView: true,
+        suppressDocHeader: true,
+      }),
+    )
+
+    expect(html).not.toContain('ANCHO COMPLETO')
+    expect(html).not.toContain('callout-tip')
+    expect(html).not.toContain('💡')
+    expect(html).toContain('reader-table-wrapper table-wide full-width-block')
+    expect(html).toContain('reader-image-figure reader-image-placeholder')
+    expect(html).toContain('Figura pendiente')
+    expect(html).toContain('Archivo: cap67_p01_1.png')
+    expect(html).toContain('<figcaption class="reader-caption">')
+  })
 })
 
 

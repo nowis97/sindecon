@@ -232,4 +232,28 @@ describe('markdownGdocsParser', () => {
       },
     ])
   })
+
+  it('aplica [!ANCHO COMPLETO] al bloque siguiente sin emitir callout y convierte [!IMAGEN] en nota neutra', () => {
+    const md = [
+      '> [!ANCHO COMPLETO]',
+      '',
+      '| Criterio | Conducta |',
+      '| --- | --- |',
+      '| A | B |',
+      '',
+      '> [!IMAGEN]',
+      '> Ecografía TV.',
+      '> Archivo: cap67_p01_1.png',
+    ].join('\n')
+
+    expect(parseMarkdownToClinicalBlocks(md)).toEqual([
+      { kind: 'table', headers: ['Criterio', 'Conducta'], rows: [['A', 'B']], fullWidth: true },
+      {
+        kind: 'callout',
+        calloutType: 'note',
+        title: 'Figura pendiente',
+        text: 'Ecografía TV. Archivo: cap67_p01_1.png',
+      },
+    ])
+  })
 })

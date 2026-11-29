@@ -118,6 +118,12 @@ function parseMarkdownBlocks(md: string): FlashcardBlock[] {
       const resolved = resolveBracketCallout(firstQuoteLine, restQuoteLines)
 
       if (resolved) {
+        if (resolved.directive === 'full-width') {
+          if (resolved.text) {
+            blocks.push(...parseMarkdownBlocks(resolved.text))
+          }
+          continue
+        }
         blocks.push({
           type: 'callout',
           kind: resolved.kind,

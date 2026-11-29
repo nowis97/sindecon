@@ -7,6 +7,7 @@ import {
   ListTree,
   Printer,
   FileOutput,
+  Image as ImageIcon,
 } from 'lucide-react'
 import { MermaidViewer } from './MermaidViewer'
 import { AssetImage, InlineAssetImage } from './AssetImage'
@@ -62,6 +63,13 @@ export type Block =
     }
   | { type: 'hr' }
   | { type: 'image'; alt: string; src: string; fullWidth?: boolean }
+  | {
+      type: 'image-placeholder'
+      title: string
+      text: string
+      hasCustomTitle?: boolean
+      fullWidth?: boolean
+    }
   | { type: 'pdf'; src: string; title?: string }
   | {
       type: 'list'
@@ -89,7 +97,36 @@ export type Block =
       fullWidth?: boolean
     }
 
-function pushResolvedCallout(blocks: Block[], resolved: ResolvedBracketCallout) {
+function pushResolvedCallout(
+  resolved: ResolvedBracketCallout,
+  pushBlock: (block: Block) => void,
+  rawInnerMarkdown?: string,
+): boolean {
+  if (resolved.directive === 'full-width') {
+    const innerSource = (rawInnerMarkdown ?? resolved.text).trim()
+    if (innerSource) {
+      for (const ib of parseMarkdownBlocks(innerSource)) {
+        if (ib.type !== 'hr' && ib.type !== 'pdf') {
+          pushBlock({ ...ib, fullWidth: true })
+        } else {
+          pushBlock(ib)
+        }
+      }
+      return false
+    }
+    return true
+  }
+
+  if (resolved.directive === 'image-placeholder') {
+    pushBlock({
+      type: 'image-placeholder',
+      title: resolved.title,
+      text: resolved.text,
+      hasCustomTitle: resolved.hasCustomTitle,
+    })
+    return false
+  }
+
   if (resolved.isSecondaryNote) {
     const noteContent = [
       resolved.hasCustomTitle ? resolved.title : '',
@@ -98,22 +135,23 @@ function pushResolvedCallout(blocks: Block[], resolved: ResolvedBracketCallout) 
       .filter(Boolean)
       .join('\n')
     for (const para of noteContent.split(/\n+/).map((s) => s.trim()).filter(Boolean)) {
-      blocks.push({
+      pushBlock({
         type: 'paragraph',
         text: para,
         variant: 'secondary',
       })
     }
-    return
+    return false
   }
 
-  blocks.push({
+  pushBlock({
     type: 'callout',
     kind: resolved.kind,
     title: resolved.title,
     text: resolved.text,
     hasCustomTitle: resolved.hasCustomTitle,
   })
+  return false
 }
 
 function isFigureCaptionLine(trimmed: string): boolean {
@@ -290,7 +328,11 @@ export function prepareTemplateDocument(
     } else if (block.type === 'paragraph') {
       const prev = enriched[enriched.length - 1]
       const isAfterVisual =
-        prev && (prev.type === 'table' || prev.type === 'mermaid' || prev.type === 'image')
+        prev &&
+        (prev.type === 'table' ||
+          prev.type === 'mermaid' ||
+          prev.type === 'image' ||
+          prev.type === 'image-placeholder')
       const looksLikeCaption =
         block.variant === 'caption' ||
         /^(?:Tabla|Figura|Cuadro|Algoritmo|Esquema|Gr[aá]fico)\b/i.test(block.text.trim()) ||
@@ -392,6 +434,15 @@ export function parseMarkdownBlocks(md: string): Block[] {
     .replace(/\\+([>@#\-*+])/g, '$1')
   const rawLines = normalizedMd.split(/\r?\n/)
   const blocks: Block[] = []
+  let pendingFullWidth = false
+  const pushBlock = (block: Block) => {
+    if (pendingFullWidth && block.type !== 'hr' && block.type !== 'pdf') {
+      blocks.push({ ...block, fullWidth: true })
+      pendingFullWidth = false
+    } else {
+      blocks.push(block)
+    }
+  }
   let i = 0
 
   while (i < rawLines.length) {
@@ -416,16 +467,16 @@ export function parseMarkdownBlocks(md: string): Block[] {
       const fullCode = codeLines.join('\n')
 
       if (lang === 'mermaid') {
-        blocks.push({ type: 'mermaid', code: fullCode })
+        pushBlock({ type: 'mermaid', code: fullCode })
       } else {
-        blocks.push({ type: 'code', lang, code: fullCode })
+        pushBlock({ type: 'code', lang, code: fullCode })
       }
       continue
     }
 
     // 2. Regla horizontal
     if (/^(?:---|\*\*\*|___)$/.test(trimmed)) {
-      blocks.push({ type: 'hr' })
+      pushBlock({ type: 'hr' })
       i++
       continue
     }
@@ -433,7 +484,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
     // 3. Encabezados (# Título - #### Título 3)
     const headerMatch = trimmed.match(/^(#{1,6})\s+(.*)$/)
     if (headerMatch) {
-      blocks.push({
+      pushBlock({
         type: 'header',
         level: headerMatch[1].length,
         text: headerMatch[2],
@@ -445,7 +496,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
     // 3b. Marcador explícito de Subtítulo (@SUBTÍTULO: ...)
     const subtitleMarker = extractSubtitleMarker(trimmed)
     if (subtitleMarker !== null) {
-      blocks.push({
+      pushBlock({
         type: 'paragraph',
         text: subtitleMarker,
         variant: 'subtitle',
@@ -457,7 +508,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
     // 4. Documentos PDF standalone [pdf](asset://...) o ![pdf](asset://...)
     const pdfBlock = matchPdfBlock(trimmed)
     if (pdfBlock) {
-      blocks.push({
+      pushBlock({
         type: 'pdf',
         src: pdfBlock.src,
         title: pdfBlock.title,
@@ -469,7 +520,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
     // 5. Imágenes standalone ![alt](src)
     const imgMatch = trimmed.match(/^!\[(.*?)\]\((.*?)\)$/)
     if (imgMatch) {
-      blocks.push({
+      pushBlock({
         type: 'image',
         alt: imgMatch[1],
         src: imgMatch[2],
@@ -492,9 +543,15 @@ export function parseMarkdownBlocks(md: string): Block[] {
       const resolvedCallout = resolveBracketCallout(firstQuoteLine, restQuoteLines)
 
       if (resolvedCallout) {
-        pushResolvedCallout(blocks, resolvedCallout)
+        const rawInner = [
+          firstQuoteLine.replace(/^\[![^\]]+\]\s*[:\-–—]?\s*/, ''),
+          ...restQuoteLines,
+        ]
+          .filter(Boolean)
+          .join('\n')
+        pendingFullWidth = pushResolvedCallout(resolvedCallout, pushBlock, rawInner) || pendingFullWidth
       } else {
-        blocks.push({
+        pushBlock({
           type: 'blockquote',
           text: quoteLines.join('\n'),
         })
@@ -504,6 +561,14 @@ export function parseMarkdownBlocks(md: string): Block[] {
 
     if (/^\[![^\]]+\]/.test(trimmed)) {
       const firstLine = trimmed
+      const quickDirect = resolveBracketCallout(firstLine, [])
+      if (quickDirect?.directive === 'full-width') {
+        i++
+        const rawInner = firstLine.replace(/^\[![^\]]+\]\s*[:\-–—]?\s*/, '')
+        pendingFullWidth = pushResolvedCallout(quickDirect, pushBlock, rawInner) || pendingFullWidth
+        continue
+      }
+
       const bodyLines: string[] = []
       i++
       while (i < rawLines.length) {
@@ -516,7 +581,9 @@ export function parseMarkdownBlocks(md: string): Block[] {
             /^\[![^\]]+\]/.test(rawLines[i + 1].trim()) ||
             rawLines[i + 1].trim().startsWith(':::') ||
             rawLines[i + 1].trim().startsWith('```') ||
-            rawLines[i + 1].trim().startsWith('>'))
+            rawLines[i + 1].trim().startsWith('>') ||
+            rawLines[i + 1].trim().startsWith('|') ||
+            /^!\[/.test(rawLines[i + 1].trim()))
         ) {
           break
         }
@@ -526,7 +593,9 @@ export function parseMarkdownBlocks(md: string): Block[] {
           nextTrimmed.startsWith(':::') ||
           nextTrimmed.startsWith('```') ||
           nextTrimmed.startsWith('---') ||
-          nextTrimmed.startsWith('>')
+          nextTrimmed.startsWith('>') ||
+          nextTrimmed.startsWith('|') ||
+          /^!\[/.test(nextTrimmed)
         ) {
           break
         }
@@ -538,7 +607,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
 
       const resolvedCallout = resolveBracketCallout(firstLine, bodyLines)
       if (resolvedCallout) {
-        pushResolvedCallout(blocks, resolvedCallout)
+        pendingFullWidth = pushResolvedCallout(resolvedCallout, pushBlock) || pendingFullWidth
         continue
       }
     }
@@ -564,9 +633,9 @@ export function parseMarkdownBlocks(md: string): Block[] {
       const innerBlocks = parseMarkdownBlocks(innerLines.join('\n'))
       for (const ib of innerBlocks) {
         if (ib.type !== 'hr' && ib.type !== 'pdf') {
-          blocks.push({ ...ib, fullWidth: true })
+          pushBlock({ ...ib, fullWidth: true })
         } else {
-          blocks.push(ib)
+          pushBlock(ib)
         }
       }
       continue
@@ -614,7 +683,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
         .filter((colBlocks) => colBlocks.length > 0)
 
       if (parsedColumns.length > 0) {
-        blocks.push({
+        pushBlock({
           type: 'columns',
           columns: parsedColumns,
         })
@@ -643,7 +712,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
           const rows = tableLines.slice(2).map((rowLine) =>
             rowLine.slice(1, -1).split('|').map((c) => c.trim())
           )
-          blocks.push({
+          pushBlock({
             type: 'table',
             headers: headerCells,
             rows,
@@ -656,7 +725,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
           rowLine.slice(1, -1).split('|').map((c) => c.trim())
         )
         if (headerCells.length >= 2 && parsedRows.every((r) => r.length === headerCells.length)) {
-          blocks.push({
+          pushBlock({
             type: 'table',
             headers: headerCells,
             rows: parsedRows,
@@ -666,7 +735,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
       }
 
       for (const tl of tableLines) {
-        blocks.push({ type: 'paragraph', text: tl })
+        pushBlock({ type: 'paragraph', text: tl })
       }
       continue
     }
@@ -693,7 +762,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
       }
 
       const items = parseListTree(rawListLines)
-      blocks.push({
+      pushBlock({
         type: 'list',
         items,
         ordered: isInitialOrdered,
@@ -704,14 +773,14 @@ export function parseMarkdownBlocks(md: string): Block[] {
     // 9. Párrafos con estilo de callout natural (Ejemplo clínico:, Perla clínica:, Advertencia:, Definición:)
     const naturalCallout = matchNaturalCallout(trimmed)
     if (naturalCallout) {
-      blocks.push(naturalCallout)
+      pushBlock(naturalCallout)
       i++
       continue
     }
 
     // 9b. Pies de imagen explícitos (*FIGURA:* ...) y referencias explícitas (REF: ...)
     if (isFigureCaptionLine(trimmed)) {
-      blocks.push({
+      pushBlock({
         type: 'paragraph',
         text: trimmed,
         variant: 'caption',
@@ -722,7 +791,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
 
     const refText = extractRefMarker(trimmed)
     if (refText !== null) {
-      blocks.push({
+      pushBlock({
         type: 'paragraph',
         text: refText,
         variant: 'bibliography',
@@ -732,7 +801,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
     }
 
     // 10. Párrafo estándar
-    blocks.push({
+    pushBlock({
       type: 'paragraph',
       text: trimmed,
     })
@@ -803,6 +872,8 @@ export function estimateBlockHeight(block: Block): number {
       return 240
     case 'image':
       return 200
+    case 'image-placeholder':
+      return 90
     case 'pdf':
       return 350
     case 'columns': {
@@ -827,6 +898,12 @@ type EditorialUnit =
       kind: 'image-figure'
       blocks: Block[]
       image: Extract<Block, { type: 'image' }>
+      caption?: Extract<Block, { type: 'paragraph' }>
+    }
+  | {
+      kind: 'image-placeholder-figure'
+      blocks: Block[]
+      placeholder: Extract<Block, { type: 'image-placeholder' }>
       caption?: Extract<Block, { type: 'paragraph' }>
     }
   | { kind: 'fullwidth'; blocks: Block[] }
@@ -890,6 +967,26 @@ export function groupEditorialUnits(blocks: Block[]): EditorialUnit[] {
           kind: 'image-figure',
           blocks: caption ? [curr, caption] : [curr],
           image: curr,
+          caption,
+        })
+      }
+      i += caption ? 2 : 1
+      continue
+    }
+
+    if (curr.type === 'image-placeholder') {
+      const next = blocks[i + 1]
+      const caption = isCaptionParagraph(next) ? next : undefined
+      if (curr.fullWidth) {
+        units.push({
+          kind: 'fullwidth',
+          blocks: caption ? [curr, caption] : [curr],
+        })
+      } else {
+        units.push({
+          kind: 'image-placeholder-figure',
+          blocks: caption ? [curr, caption] : [curr],
+          placeholder: curr,
           caption,
         })
       }
@@ -971,6 +1068,9 @@ function estimateTwoColUnitBudget(unit: EditorialUnit): number {
     const imgCost = Math.min(310, estimateBlockHeight(unit.image))
     const capCost = unit.caption ? estimateBlockHeight(unit.caption) : 0
     return imgCost + capCost
+  }
+  if (unit.kind === 'image-placeholder-figure') {
+    return 90 + (unit.caption ? estimateBlockHeight(unit.caption) : 0)
   }
   if (unit.kind === 'fullwidth') {
     return unit.blocks.reduce((sum, b) => {
@@ -1443,6 +1543,8 @@ function renderBlock(
           className={block.fullWidth ? 'full-width-block' : ''}
         />
       )
+    case 'image-placeholder':
+      return renderImagePlaceholderFigure(block, key, onWikiLinkClick)
     case 'pdf':
       return (
         <PdfDocumentViewer
@@ -1530,6 +1632,38 @@ function renderBlock(
   }
 }
 
+function renderImagePlaceholderFigure(
+  block: Extract<Block, { type: 'image-placeholder' }>,
+  key: string | number,
+  onWikiLinkClick: (uuid: string) => void,
+  caption?: Extract<Block, { type: 'paragraph' }>,
+): React.ReactNode {
+  const fullWidthClass = block.fullWidth ? ' full-width-block' : ''
+  return (
+    <figure
+      key={key}
+      className={`reader-image-figure reader-image-placeholder${fullWidthClass}`}
+    >
+      <div className="reader-image-placeholder-box">
+        <div className="reader-image-placeholder-header">
+          <ImageIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{block.hasCustomTitle ? block.title : 'Figura pendiente'}</span>
+        </div>
+        {block.text && (
+          <div className="reader-image-placeholder-body">
+            {renderCalloutBody(block.text, onWikiLinkClick)}
+          </div>
+        )}
+      </div>
+      {caption && (
+        <figcaption className="reader-caption">
+          {renderFormattedInline(caption.text, onWikiLinkClick)}
+        </figcaption>
+      )}
+    </figure>
+  )
+}
+
 function renderEditorialUnit(
   unit: EditorialUnit,
   key: string | number,
@@ -1553,6 +1687,15 @@ function renderEditorialUnit(
         caption={captionNode}
         className={unit.image.fullWidth ? 'full-width-block' : ''}
       />
+    )
+  }
+
+  if (unit.kind === 'image-placeholder-figure') {
+    return renderImagePlaceholderFigure(
+      unit.placeholder,
+      key,
+      onWikiLinkClick,
+      unit.caption,
     )
   }
 
@@ -1584,6 +1727,14 @@ function renderEditorialUnit(
           caption={renderFormattedInline(second.text, onWikiLinkClick)}
           className="full-width-block"
         />
+      )
+    }
+    if (first.type === 'image-placeholder' && isCaptionParagraph(second)) {
+      return renderImagePlaceholderFigure(
+        first,
+        key,
+        onWikiLinkClick,
+        second,
       )
     }
 

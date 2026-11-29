@@ -7,8 +7,11 @@ export type ClinicalCalloutKind =
   | 'example'
   | 'definition'
 
+export type BracketCalloutDirective = 'full-width' | 'image-placeholder'
+
 export interface ResolvedBracketCallout {
   isSecondaryNote: boolean
+  directive?: BracketCalloutDirective
   kind: ClinicalCalloutKind
   rawTag: string
   defaultTitle: string
@@ -25,6 +28,7 @@ interface TagMeta {
   gdocsType: ResolvedBracketCallout['gdocsType']
   gdocsDefaultTitle: string
   isSecondaryNote?: boolean
+  directive?: BracketCalloutDirective
 }
 
 const EXACT_CALLOUT_TAGS: Record<string, TagMeta> = {
@@ -73,6 +77,9 @@ const EXACT_CALLOUT_TAGS: Record<string, TagMeta> = {
 
   NOTE: { kind: 'note', defaultTitle: 'Nota Clínica', gdocsType: 'note', gdocsDefaultTitle: 'NOTA CLÍNICA' },
   INFO: { kind: 'note', defaultTitle: 'Nota Clínica', gdocsType: 'note', gdocsDefaultTitle: 'NOTA CLÍNICA' },
+
+  IMAGEN: { kind: 'note', defaultTitle: 'Figura pendiente', gdocsType: 'note', gdocsDefaultTitle: 'Figura pendiente', directive: 'image-placeholder' },
+  IMAGE: { kind: 'note', defaultTitle: 'Figura pendiente', gdocsType: 'note', gdocsDefaultTitle: 'Figura pendiente', directive: 'image-placeholder' },
 }
 
 const PEARL_DEFAULT_TITLES = new Set([
@@ -152,6 +159,24 @@ function parseCalloutInnerHeader(innerRaw: string): {
   innerTitle: string
 } {
   const inner = innerRaw.trim()
+  const cleanedInner = stripWrappingBrackets(inner).replace(/\s+/g, ' ').trim()
+  const fwMatch = cleanedInner.match(
+    /^(?:ANCHO[-_\s]*COMPLETO|FULL[-_\s]*WIDTH|(?:1|UNA)[-\s]*COLUMNAS?)(?:\s*[:\-–—]\s*(.+)|\s+(.+))?$/i,
+  )
+  if (fwMatch) {
+    return {
+      meta: {
+        kind: 'note',
+        defaultTitle: 'Ancho completo',
+        gdocsType: 'note',
+        gdocsDefaultTitle: 'Ancho completo',
+        directive: 'full-width',
+      },
+      rawTag: 'ANCHO COMPLETO',
+      innerTitle: stripWrappingBrackets((fwMatch[1] || fwMatch[2] || '').trim()),
+    }
+  }
+
   const exact = EXACT_CALLOUT_TAGS[inner.toUpperCase()]
   if (exact) {
     return { meta: exact, rawTag: inner.toUpperCase(), innerTitle: '' }
@@ -217,13 +242,32 @@ export function resolveBracketCallout(
   let customTitle = innerTitle
   let inlineBody = ''
 
-  if (customTitle) {
+  if (meta.directive === 'full-width') {
+    inlineBody = afterBracket.replace(/^[:\-–—]\s*/, '').trim()
+  } else if (customTitle) {
     inlineBody = afterBracket.replace(/^[:\-–—]\s*/, '').trim()
   } else if (afterBracket) {
     const bracketAfter = splitBracketedPrefix(afterBracket)
     if (bracketAfter) {
       customTitle = bracketAfter.title
       inlineBody = bracketAfter.rest
+    } else if (meta.directive === 'image-placeholder') {
+      const labelColon = afterBracket.match(/^([^:\n]{2,50}):\s*([\s\S]+)$/)
+      if (
+        labelColon &&
+        !/^(?:archivo|file|imagen|figura|fuente|https?)$/i.test(labelColon[1].trim())
+      ) {
+        customTitle = stripWrappingBrackets(labelColon[1].trim())
+        inlineBody = labelColon[2].trim()
+      } else if (
+        bodyLines.length === 0 ||
+        afterBracket.includes(':') ||
+        afterBracket.length > 60
+      ) {
+        inlineBody = afterBracket
+      } else {
+        customTitle = stripWrappingBrackets(afterBracket)
+      }
     } else if (bodyLines.length === 0 && meta.kind === 'tip') {
       // Una sola línea: `> [!PERLA] Criterio: cuerpo` o `> [!PERLA] Nombre solo:`
       const singleLineColon = afterBracket.match(/^([^:\n]{2,60}):\s*([\s\S]*)$/)
@@ -277,6 +321,7 @@ export function resolveBracketCallout(
 
   return {
     isSecondaryNote: Boolean(meta.isSecondaryNote),
+    ...(meta.directive ? { directive: meta.directive } : {}),
     kind: meta.kind,
     rawTag,
     defaultTitle: meta.defaultTitle,

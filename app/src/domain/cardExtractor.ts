@@ -258,7 +258,7 @@ export function extractCardsFromMarkdown(articleTitle: string, markdown: string)
     i = j - 1
 
     const resolved = resolveBracketCallout(firstLine, bodyLines)
-    if (!resolved || !resolved.text) continue
+    if (!resolved || resolved.directive || !resolved.text) continue
 
     if (resolved.kind === 'tip') {
       const front =
