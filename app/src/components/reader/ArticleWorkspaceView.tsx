@@ -283,6 +283,7 @@ export function ArticleWorkspaceView({
     }
     if (revisionSnapshotRef.current === articleNode.id) return
     revisionSnapshotRef.current = articleNode.id
+    if (!currentBody.trim()) return
     void saveArticleRevision(articleNode.id, currentBody, 'before_edit')
   }, [articleNode.id, effectiveEditMode, isArticleReady, currentBody])
 

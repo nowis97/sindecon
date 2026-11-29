@@ -138,19 +138,41 @@ export function MarkdownEditor({
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null
     let latestMarkdown: string | null = null
+    let isReady = false
+    let isDirty = false
+    let hasUserEdited = false
+
+    const host = hostRef.current
+    const markUserEdited = () => {
+      hasUserEdited = true
+    }
+    host.addEventListener('beforeinput', markUserEdited)
+    host.addEventListener('paste', markUserEdited)
+    host.addEventListener('drop', markUserEdited)
 
     crepe.on((listener) => {
       listener.markdownUpdated((_ctx, md) => {
+        // Ignorar el evento inicial de Milkdown antes de que el editor
+        // termine de cargar el defaultValue: si no, se guarda un body vacío.
+        if (!isReady) return
+        // Un artículo con contenido no puede quedar vacío por un evento
+        // programático de inicialización; solo tras una acción del usuario.
+        if (!hasUserEdited && md.trim() === '' && defaultValue.trim() !== '') {
+          return
+        }
+        isDirty = true
         latestMarkdown = md
         if (debounceTimer) clearTimeout(debounceTimer)
         debounceTimer = setTimeout(() => {
           onChangeForNode(nodeIdRef.current, md)
           latestMarkdown = null
+          isDirty = false
         }, 150)
       })
     })
 
     crepe.create().then(() => {
+      isReady = true
       if (!editorRef) return
       editorRef.current = {
         insertAtCursor: (text: string) => {
@@ -163,8 +185,9 @@ export function MarkdownEditor({
             view.focus()
             try {
               const md = crepe.getMarkdown()
-              latestMarkdown = md
               onChangeForNode(nodeIdRef.current, md)
+              latestMarkdown = null
+              isDirty = false
             } catch {}
           })
         },
@@ -179,18 +202,25 @@ export function MarkdownEditor({
     })
 
     return () => {
+      host.removeEventListener('beforeinput', markUserEdited)
+      host.removeEventListener('paste', markUserEdited)
+      host.removeEventListener('drop', markUserEdited)
       if (debounceTimer) clearTimeout(debounceTimer)
       // Al desmontar (p. ej. al volver atrás) hay que guardar el contenido
-      // actual del editor, no solo el último markdownUpdated debounced.
-      let markdownToSave = latestMarkdown
-      if (markdownToSave === null) {
-        try {
-          markdownToSave = crepe.getMarkdown()
-        } catch {}
-      }
-      if (markdownToSave !== null) {
-        onChangeForNode(nodeIdRef.current, markdownToSave)
-        latestMarkdown = null
+      // actual del editor, pero solo si hubo un cambio real. Si el editor
+      // aún no terminó de inicializar, no se guarda nada.
+      if (isReady && isDirty) {
+        let markdownToSave = latestMarkdown
+        if (markdownToSave === null) {
+          try {
+            markdownToSave = crepe.getMarkdown()
+          } catch {}
+        }
+        if (markdownToSave !== null) {
+          onChangeForNode(nodeIdRef.current, markdownToSave)
+          latestMarkdown = null
+          isDirty = false
+        }
       }
       if (editorRef) editorRef.current = null
       crepe.destroy()

@@ -488,9 +488,7 @@ function App() {
     seedBody && selected?.id === seedBody.nodeId ? seedBody.body : null
   const isArticleReady =
     selected?.kind === 'article' &&
-    (seedForSelected !== null ||
-      article === null ||
-      article?.node_id === selected.id)
+    (seedForSelected !== null || article?.node_id === selected.id)
   const currentBody =
     (selected?.kind === 'article' && article?.node_id === selected.id
       ? article.body_md
@@ -521,7 +519,9 @@ function App() {
   // Si se navega a otro nodo, no debe usarse como fallback de currentBody
   // (podría montar el editor con el texto viejo y sobrescribir el nuevo).
   useEffect(() => {
-    setSeedBody(null)
+    setSeedBody((current) =>
+      current && current.nodeId === selectedId ? current : null,
+    )
   }, [selectedId])
 
   const selectArticle = (id: string) => {
@@ -624,7 +624,7 @@ function App() {
         })
         if (promptState.kind === 'article') {
           setSelectedId(node.id)
-          setSeedBody(null)
+          setSeedBody({ nodeId: node.id, body: '' })
           setIsEditMode(true)
         } else {
           // Al crear carpeta raíz: navegamos a ella.
