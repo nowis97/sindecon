@@ -30,3 +30,6 @@ Open Design/
 # Cloudflare Wrangler / OAuth local secrets
 .dev.vars
 .wrangler/
+
+# Binarios WASM de ONNX Runtime copiados en predev/prebuild
+app/public/ort/

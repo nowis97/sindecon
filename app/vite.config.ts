@@ -47,7 +47,23 @@ export default defineConfig({
         // excluyendo /api/* para no interceptar Cloudflare Pages Functions.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
-        navigateFallbackDenylist: [/^\/api\//, /^\/privacy\.html$/],
+        navigateFallbackDenylist: [/^\/api\//, /^\/privacy\.html$/, /^\/ort\//],
+        runtimeCaching: [
+          {
+            urlPattern: /^\/ort\/.*/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'ort-wasm-runtime',
+              expiration: {
+                maxEntries: 12,
+                maxAgeSeconds: 60 * 60 * 24 * 90,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+        ],
       },
     }),
   ],
