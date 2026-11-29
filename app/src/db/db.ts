@@ -52,7 +52,13 @@ export interface MetaRow {
   value: unknown
 }
 
-export type FlashcardSourceType = 'manual' | 'structural' | 'cloud_ai' | 'local_ai' | 'eunacom'
+export type FlashcardSourceType =
+  | 'manual'
+  | 'structural'
+  | 'cloud_ai'
+  | 'local_ai'
+  | 'local_ml'
+  | 'eunacom'
 
 export interface FlashcardRow {
   id: string // uuid
@@ -77,6 +83,7 @@ export interface AiConfig {
   apiKey?: string
   modelName?: string
   localModelId?: string
+  clinicalNerModelId?: string
   updated_at?: number
 }
 
