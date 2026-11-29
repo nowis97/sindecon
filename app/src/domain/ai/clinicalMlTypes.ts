@@ -64,15 +64,16 @@ export function alignNerEntitiesToSentence(
   if (!sentence || rawEntities.length === 0) return []
 
   const lowerSentence = sentence.toLowerCase()
+  const aligned: ClinicalNerEntity[] = []
   let cursor = 0
 
-  return rawEntities.map((raw) => {
+  for (const raw of rawEntities) {
     const entityGroup = raw.entity_group ?? raw.entity ?? 'ENTITY'
     const hasValidOffsets =
       typeof raw.start === 'number' &&
       typeof raw.end === 'number' &&
-      Number.isFinite(raw.start) &&
-      Number.isFinite(raw.end) &&
+      Number.isInteger(raw.start) &&
+      Number.isInteger(raw.end) &&
       raw.start >= 0 &&
       raw.start < raw.end &&
       raw.end <= sentence.length
@@ -81,25 +82,18 @@ export function alignNerEntitiesToSentence(
       const start = raw.start as number
       const end = raw.end as number
       cursor = Math.max(cursor, end)
-      return {
+      aligned.push({
         word: raw.word,
         entity_group: entityGroup,
         score: raw.score,
         start,
         end,
-      }
+      })
+      continue
     }
 
     const needle = raw.word.trim()
-    if (!needle) {
-      return {
-        word: '',
-        entity_group: entityGroup,
-        score: raw.score,
-        start: 0,
-        end: 0,
-      }
-    }
+    if (!needle) continue
 
     const lowerNeedle = needle.toLowerCase()
     let idx = sentence.indexOf(needle, cursor)
@@ -113,27 +107,21 @@ export function alignNerEntitiesToSentence(
       idx = lowerSentence.indexOf(lowerNeedle)
     }
 
-    if (idx !== -1) {
-      const start = idx
-      const end = Math.min(sentence.length, idx + needle.length)
-      if (end > cursor) {
-        cursor = end
-      }
-      return {
-        word: sentence.slice(start, end),
-        entity_group: entityGroup,
-        score: raw.score,
-        start,
-        end,
-      }
-    }
+    if (idx === -1) continue
 
-    return {
-      word: needle,
+    const start = idx
+    const end = Math.min(sentence.length, idx + needle.length)
+    if (end > cursor) {
+      cursor = end
+    }
+    aligned.push({
+      word: sentence.slice(start, end),
       entity_group: entityGroup,
       score: raw.score,
-      start: 0,
-      end: 0,
-    }
-  })
+      start,
+      end,
+    })
+  }
+
+  return aligned
 }

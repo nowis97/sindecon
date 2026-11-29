@@ -1,9 +1,16 @@
 import { defineConfig } from 'vitest/config'
+import { defaultClientConditions } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  resolve: {
+    conditions: ['onnxruntime-web-use-extern-wasm', ...defaultClientConditions],
+  },
+  worker: {
+    format: 'es',
+  },
   server: {
     host: true,
     allowedHosts: true,

@@ -74,12 +74,17 @@ function postProgress(
 }
 
 async function releasePipeline(): Promise<void> {
-  if (activePipeline?.dispose) {
-    await activePipeline.dispose()
+  try {
+    if (activePipeline?.dispose) {
+      await activePipeline.dispose()
+    }
+  } catch {
+    // Ignorar errores de dispose (p. ej. dispositivo WebGPU ya perdido) para no bloquear el siguiente modelo
+  } finally {
+    activePipeline = null
+    activeKind = null
+    activeModelId = null
   }
-  activePipeline = null
-  activeKind = null
-  activeModelId = null
 }
 
 function isMissingModelFileError(err: unknown): boolean {
@@ -144,7 +149,8 @@ async function loadPipelineWithFallback(
 }
 
 async function handleMessage(event: MessageEvent<WorkerRequestMessage>): Promise<void> {
-  const msg = event.data
+  const msg = event?.data
+  if (!msg || typeof msg.id !== 'number') return
   try {
     if (msg.type === 'DISPOSE') {
       await releasePipeline()
@@ -165,14 +171,19 @@ async function handleMessage(event: MessageEvent<WorkerRequestMessage>): Promise
         const chunk = msg.texts.slice(i, i + batchSize).map((t) => `${msg.prefix}${t}`)
         const tensor = (await pipe(chunk, { pooling: 'mean', normalize: true })) as {
           tolist?: () => unknown
+          dispose?: () => void
         }
-        const rows = tensor.tolist ? tensor.tolist() : []
-        if (Array.isArray(rows) && rows.length > 0) {
-          if (Array.isArray(rows[0])) {
-            vectors.push(...(rows as number[][]))
-          } else if (typeof rows[0] === 'number') {
-            vectors.push(rows as number[])
+        try {
+          const rows = tensor.tolist ? tensor.tolist() : []
+          if (Array.isArray(rows) && rows.length > 0) {
+            if (Array.isArray(rows[0])) {
+              vectors.push(...(rows as number[][]))
+            } else if (typeof rows[0] === 'number') {
+              vectors.push(rows as number[])
+            }
           }
+        } finally {
+          tensor.dispose?.()
         }
       }
       postProgress('embeddings', 'complete', 'Embeddings calculados.', 1)
@@ -202,5 +213,5 @@ async function handleMessage(event: MessageEvent<WorkerRequestMessage>): Promise
 }
 
 workerScope.onmessage = (event: MessageEvent<WorkerRequestMessage>) => {
-  messageQueue = messageQueue.then(() => handleMessage(event))
+  messageQueue = messageQueue.then(() => handleMessage(event)).catch(() => {})
 }

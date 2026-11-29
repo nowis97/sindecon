@@ -93,20 +93,22 @@ describe('alignNerEntitiesToSentence', () => {
     ])
   })
 
-  it('resuelve offsets con trim, fallback case-insensitive, fallback global y sin coincidencia', () => {
+  it('resuelve offsets con trim, fallback case-insensitive, fallback global y omite entidades sin coincidencia o vacías', () => {
     const sentence = 'Iniciar Haloperidol IV en QT largo.'
     const aligned = alignNerEntitiesToSentence(sentence, [
       { word: ' haloperidol ', entity_group: 'CHEM', score: 0.95 },
+      { word: '   ', entity_group: 'CHEM', score: 0.5 },
       { word: 'QT largo', entity_group: 'DISO', score: 0.91 },
       { word: 'Iniciar', entity: 'PROC', score: 0.85 },
       { word: 'inexistente', score: 0.5 },
+      { word: 'IV', entity_group: 'ROUTE', score: 0.88, start: 1.5, end: 2.5 },
     ])
 
     expect(aligned).toEqual([
       { word: 'Haloperidol', entity_group: 'CHEM', score: 0.95, start: 8, end: 19 },
       { word: 'QT largo', entity_group: 'DISO', score: 0.91, start: 26, end: 34 },
       { word: 'Iniciar', entity_group: 'PROC', score: 0.85, start: 0, end: 7 },
-      { word: 'inexistente', entity_group: 'ENTITY', score: 0.5, start: 0, end: 0 },
+      { word: 'IV', entity_group: 'ROUTE', score: 0.88, start: 20, end: 22 },
     ])
   })
 })
@@ -252,6 +254,22 @@ describe('clinicalMlClient', () => {
     expect(deleted).toHaveLength(2)
   })
 
+  it('no confunde repositorios con prefijo similar en Cache API', async () => {
+    const fakeKeys = [
+      'https://huggingface.co/nowis97/roberta-es-clinical-trials-ner-onnx-v2/resolve/main/onnx/model_int8.onnx',
+    ]
+    const fakeCache = {
+      keys: async () => fakeKeys.map((url) => new Request(url)),
+      delete: async () => true,
+    }
+    vi.stubGlobal('caches', {
+      open: async () => fakeCache,
+      has: async () => true,
+    })
+
+    expect(await hasClinicalMlModelsCached('nowis97/roberta-es-clinical-trials-ner-onnx')).toBe(false)
+  })
+
   it('retorna false cuando Cache API no existe o no tiene modelos ONNX', async () => {
     vi.stubGlobal('caches', undefined)
     expect(await hasClinicalMlModelsCached()).toBe(false)
@@ -361,7 +379,7 @@ describe('clinicalMl.worker', () => {
       return posted.slice(prevCount)
     }
 
-    return { dispatch, pipelineMock, observedWasmPaths, mockEnv }
+    return { dispatch, pipelineMock, observedWasmPaths, mockEnv, workerSelf }
   }
 
   it('usa JSPI wasmPaths en WebGPU+Suspending, cae a WASM universal si falla y valida tensores planos', async () => {
@@ -473,6 +491,72 @@ describe('clinicalMl.worker', () => {
       entities: [
         [{ word: 'Haloperidol', entity_group: 'CHEM', score: 0.96, start: 12, end: 23 }],
       ],
+    })
+  })
+
+  it('invoca dispose() al cambiar de modelo y en DISPOSE, y resiste fallos de dispose()/mensajes inválidos', async () => {
+    const embedDispose = vi.fn(async () => {
+      throw new Error('WebGPU device already lost')
+    })
+    const nerDispose = vi.fn(async () => {})
+    const tensorDispose = vi.fn()
+
+    const { dispatch, workerSelf } = await loadWorkerHarness({
+      hasWebGpu: false,
+      hasSuspending: false,
+      pipelineImpl: async (task) => {
+        if (task === 'feature-extraction') {
+          const pipe = async () => ({
+            tolist: () => [[0.1, 0.9]],
+            dispose: tensorDispose,
+          })
+          return Object.assign(pipe, { dispose: embedDispose })
+        }
+        const pipe = async () => [{ word: 'haloperidol', entity_group: 'CHEM', score: 0.98 }]
+        return Object.assign(pipe, { dispose: nerDispose })
+      },
+    })
+
+    const embedMsgs = await dispatch({
+      id: 20,
+      type: 'EMBED_BATCH',
+      texts: ['Agitación'],
+      prefix: 'query: ',
+      modelId: EMBEDDING_MODEL_ID,
+    })
+    expect(embedMsgs[embedMsgs.length - 1]).toEqual({
+      id: 20,
+      ok: true,
+      type: 'EMBED_BATCH',
+      vectors: [[0.1, 0.9]],
+    })
+    expect(tensorDispose).toHaveBeenCalledTimes(1)
+
+    const nerMsgs = await dispatch({
+      id: 21,
+      type: 'NER_BATCH',
+      sentences: ['Administrar haloperidol IV.'],
+      modelId: 'nowis97/roberta-es-clinical-trials-ner-onnx',
+    })
+    expect(embedDispose).toHaveBeenCalledTimes(1)
+    expect(nerMsgs[nerMsgs.length - 1]).toEqual({
+      id: 21,
+      ok: true,
+      type: 'NER_BATCH',
+      entities: [
+        [{ word: 'haloperidol', entity_group: 'CHEM', score: 0.98, start: 12, end: 23 }],
+      ],
+    })
+
+    // Mensaje malformado no debe envenenar messageQueue
+    workerSelf.onmessage?.({ data: null } as unknown as MessageEvent<WorkerRequestMessage>)
+
+    const disposeMsgs = await dispatch({ id: 22, type: 'DISPOSE' })
+    expect(nerDispose).toHaveBeenCalledTimes(1)
+    expect(disposeMsgs[disposeMsgs.length - 1]).toEqual({
+      id: 22,
+      ok: true,
+      type: 'DISPOSE',
     })
   })
 })

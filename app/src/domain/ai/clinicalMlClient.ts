@@ -2,13 +2,18 @@ import { DEFAULT_CLINICAL_NER_MODEL } from '../../db/flashcards'
 import type {
   ClinicalMlBackend,
   ClinicalMlProgress,
-  ClinicalNerEntity,
   WorkerRequestMessage,
   WorkerResponseMessage,
 } from './clinicalMlTypes'
 
 export const EMBEDDING_MODEL_ID = 'Xenova/multilingual-e5-small'
 const TRANSFORMERS_CACHE_NAME = 'transformers-cache'
+
+function matchesModelUrl(url: string, modelId: string): boolean {
+  const normalized = modelId.trim().replace(/^\/+|\/+$/g, '')
+  if (!normalized) return false
+  return url.includes(`/${normalized}/`) || url.endsWith(`/${normalized}`)
+}
 
 interface PendingRequest {
   resolve: (value: WorkerResponseMessage & { ok: true }) => void
@@ -119,7 +124,7 @@ export function createWorkerClinicalMlBackend(options?: {
       const res = await sendRpc<Extract<WorkerResponseMessage, { type: 'NER_BATCH'; ok: true }>>(
         (id) => ({ id, type: 'NER_BATCH', sentences, modelId: nerModelId }),
       )
-      return res.entities as ClinicalNerEntity[][]
+      return res.entities
     },
   }
 }
@@ -147,8 +152,9 @@ export async function hasClinicalMlModelsCached(
     if (!(await caches.has(TRANSFORMERS_CACHE_NAME))) return false
     const cache = await caches.open(TRANSFORMERS_CACHE_NAME)
     const keys = await cache.keys()
-    const hasEmbed = keys.some((req) => req.url.includes(EMBEDDING_MODEL_ID) && req.url.includes('.onnx'))
-    const hasNer = keys.some((req) => req.url.includes(targetNer) && req.url.includes('.onnx'))
+    const isOnnxFile = (url: string) => /\.onnx(?:[?#]|$)/i.test(url)
+    const hasEmbed = keys.some((req) => matchesModelUrl(req.url, EMBEDDING_MODEL_ID) && isOnnxFile(req.url))
+    const hasNer = keys.some((req) => matchesModelUrl(req.url, targetNer) && isOnnxFile(req.url))
     return hasEmbed || hasNer
   } catch {
     return false
@@ -167,7 +173,7 @@ export async function clearClinicalMlCache(
     const keys = await cache.keys()
     await Promise.all(
       keys
-        .filter((req) => req.url.includes(EMBEDDING_MODEL_ID) || req.url.includes(targetNer))
+        .filter((req) => matchesModelUrl(req.url, EMBEDDING_MODEL_ID) || matchesModelUrl(req.url, targetNer))
         .map((req) => cache.delete(req)),
     )
   } catch {
