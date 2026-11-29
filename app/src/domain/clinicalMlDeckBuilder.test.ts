@@ -71,9 +71,53 @@ describe('clinicalMlDeckBuilder', () => {
         end: 5,
       }).text,
     ).toBe('')
+
+    const s5 = 'Alteración de la atención aguda.'
+    expect(
+      expandSpanishClinicalSpan(s5, {
+        word: 'Alteración',
+        entity_group: 'DISO',
+        score: 0.95,
+        start: 0,
+        end: 'Alteración'.length,
+      }).text,
+    ).toBe('Alteración de la atención aguda')
+
+    const s6 = 'Alteración de la atención.'
+    expect(
+      expandSpanishClinicalSpan(s6, {
+        word: 'Alteración',
+        entity_group: 'DISO',
+        score: 0.95,
+        start: 0,
+        end: 'Alteración'.length,
+      }).text,
+    ).toBe('Alteración de la atención')
+
+    const s7 = 'Alteración de la.'
+    expect(
+      expandSpanishClinicalSpan(s7, {
+        word: 'Alteración',
+        entity_group: 'DISO',
+        score: 0.95,
+        start: 0,
+        end: 'Alteración'.length,
+      }).text,
+    ).toBe('Alteración')
+
+    const s8 = 'Alteración de la el atención.'
+    expect(
+      expandSpanishClinicalSpan(s8, {
+        word: 'Alteración',
+        entity_group: 'DISO',
+        score: 0.95,
+        start: 0,
+        end: 'Alteración'.length,
+      }).text,
+    ).toBe('Alteración')
   })
 
-  it('clusterEmbeddingsKMeans agrupa vectores ortogonales en clústeres separados y resiste vectores vacíos o de dimensión 0', () => {
+  it('clusterEmbeddingsKMeans agrupa vectores ortogonales en clústeres separados y resiste vectores vacíos, ceros o sin normalizar', () => {
     const vecs = [
       unitVec(1, 0, 0),
       unitVec(0.95, 0.05, 0),
@@ -87,6 +131,14 @@ describe('clinicalMlDeckBuilder', () => {
     expect(labels[2]).toBe(labels[3])
     expect(labels[4]).toBe(labels[5])
     expect(new Set(labels).size).toBe(3)
+
+    const unnormalizedLabels = clusterEmbeddingsKMeans([[10, 0], [1, 1], [0.2, 0]], 2)
+    expect(unnormalizedLabels[0]).toBe(unnormalizedLabels[2])
+    expect(unnormalizedLabels[1]).not.toBe(unnormalizedLabels[0])
+
+    const zeroLabels = clusterEmbeddingsKMeans([[0, 0, 0], [0, 0, 0], [1, 0, 0]], 2)
+    expect(zeroLabels).toHaveLength(3)
+    expect(zeroLabels.every((l) => Number.isInteger(l) && l >= 0 && l < 2)).toBe(true)
 
     expect(clusterEmbeddingsKMeans([], 3)).toEqual([])
     expect(clusterEmbeddingsKMeans([[], [], []], 3)).toEqual([0, 0, 0])
@@ -431,5 +483,128 @@ describe('clinicalMlDeckBuilder', () => {
       }
     }
     expect(new Set(labelByCluster.values()).size).toBe(labelByCluster.size)
+  })
+
+  it('normaliza vectores escalados de backend.embed para deduplicación coseno sin falsos positivos ni negativos', async () => {
+    const backend: ClinicalMlBackend = {
+      async embed(texts) {
+        return texts.map((t) => {
+          const l = t.toLowerCase()
+          if (l.includes('tac cerebral')) return [0.5, 0, 0]
+          if (l.includes('lorazepam')) return [0, 2, 0]
+          if (l.includes('haloperidol')) return [0, 1, 1]
+          return [0, 0, 0]
+        })
+      },
+      async ner() {
+        return []
+      },
+    }
+
+    const res = await buildClinicalMlDeck({
+      articles: [
+        {
+          nodeId: 'n1',
+          articleTitle: 'Urgencias',
+          bodyMd: [
+            '# Urgencias',
+            '## Imágenes',
+            'La TAC cerebral sin contraste debe evitarse si no hay focalidad neurológica.',
+            '## Fármacos',
+            'El lorazepam oral siempre debe evitarse por riesgo en **depresión respiratoria severa**.',
+            'El haloperidol intramuscular siempre debe evitarse por riesgo de **arritmia ventricular grave**.',
+          ].join('\n'),
+        },
+      ],
+      existingCards: [
+        {
+          id: 'ex-1',
+          node_id: 'n1',
+          front: '¿Cuándo pedir TAC cerebral sin contraste?',
+          back: 'Ante focalidad.',
+        },
+      ],
+      backend,
+    })
+
+    expect(
+      res.skippedDuplicates.some((d) => d.reason === 'already_in_deck' && d.front.includes('TAC cerebral')),
+    ).toBe(true)
+    expect(res.candidates.some((c) => c.front.includes('depresión respiratoria severa'))).toBe(true)
+    expect(res.candidates.some((c) => c.front.includes('arritmia ventricular grave'))).toBe(true)
+  })
+
+  it('tolera respuestas cortas o vacías de backend.embed y sanea maxTotalCards inválido', async () => {
+    const shortEmbedBackend: ClinicalMlBackend = {
+      async embed() {
+        return []
+      },
+      async ner() {
+        return []
+      },
+    }
+
+    const shortRes = await buildClinicalMlDeck({
+      articles: [
+        {
+          nodeId: 'n1',
+          articleTitle: 'Cardiología',
+          bodyMd: [
+            '# Cardiología',
+            '- **QT largo:** Prolongación del intervalo QT con riesgo de torsades de pointes.',
+            'La amiodarona intravenosa siempre debe monitorizarse en **unidad de cuidados coronarios**.',
+          ].join('\n'),
+        },
+        {
+          nodeId: 'n2',
+          articleTitle: 'Neurología',
+          bodyMd: [
+            '# Neurología',
+            '- **Estatus epiléptico:** Crisis convulsiva continua mayor a 5 minutos.',
+            '- **Aura visual:** Síntoma neurológico focal transitorio previo a cefalea.',
+            '- **Signo de Babinski:** Extensión del primer dedo tras estímulo plantar.',
+            '- **Paresia facial:** Debilidad motora hemifacial de origen central o periférico.',
+          ].join('\n'),
+        },
+      ],
+      existingCards: [{ id: 'c1', node_id: 'n1', front: 'Otra', back: 'Tarjeta' }],
+      backend: shortEmbedBackend,
+      maxTotalCards: -5,
+    })
+
+    expect(shortRes.candidates.length).toBeGreaterThanOrEqual(5)
+
+    let embedProseCalled = false
+    const capBackend: ClinicalMlBackend = {
+      async embed(texts) {
+        if (texts.some((t) => t.toLowerCase().includes('prosa larga'))) {
+          embedProseCalled = true
+        }
+        return texts.map(() => [1, 0, 0])
+      },
+      async ner() {
+        return []
+      },
+    }
+
+    const capRes = await buildClinicalMlDeck({
+      articles: [
+        {
+          nodeId: 'n1',
+          articleTitle: 'Cap',
+          bodyMd: [
+            '# Cap',
+            '- **Término uno:** Definición clínica suficiente del término uno.',
+            'Esta prosa larga siempre debe evitarse por riesgo de **complicación mayor clínica**.',
+          ].join('\n'),
+        },
+      ],
+      existingCards: [],
+      backend: capBackend,
+      maxTotalCards: 1,
+    })
+
+    expect(capRes.candidates).toHaveLength(1)
+    expect(embedProseCalled).toBe(false)
   })
 })

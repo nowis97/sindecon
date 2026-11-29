@@ -63,12 +63,23 @@ const STOP_VERBS_RE =
   /^(?:es|son|fue|eran|puede|pueden|pudo|debe|deben|debi[oó]|tiene|tienen|presenta|causa|produce|indica|evita|asocia|constituye|detecta|metaboliza|requiere|obliga|empeora|agravar?|est[aá]n?|ser|suele|suelen|hay|haber)\b/i
 
 const SHORT_PREP_RE = /^(?:de|del|en|sin|con|por|para)$/i
+const SHORT_ART_RE = /^(?:el|la|los|las|un|una|unos|unas)$/i
 const CONJUNCTION_RE = /^(?:y|o|e|u|ni|que|como|cuando|donde|pero|aunque)$/i
 const UNIT_RE = /^(?:mg|mcg|g|ml|min|minutos|horas|h|ui|meq|%|mmhg|qtc?)$/i
 const ADJ_MODIFIER_RE =
   /(?:os[oa]s?|ic[oa]s?|al(?:es)?|ar(?:es)?|e?ntes?|ad[oa]s?|id[oa]s?|ud[oa]s?|tiv[oa]s?|gen[oa]s?)$/i
 
 const ALLOWED_NER_GROUPS = new Set(['CHEM', 'DISO', 'PROC', 'ANAT'])
+
+function normalizeVector(v: number[]): number[] {
+  if (v.length === 0) return []
+  for (let i = 0; i < v.length; i++) {
+    if (!Number.isFinite(v[i])) return new Array<number>(v.length).fill(0)
+  }
+  const norm = Math.hypot(...v)
+  if (norm === 0 || !Number.isFinite(norm)) return new Array<number>(v.length).fill(0)
+  return v.map((val) => val / norm)
+}
 
 function dot(a: number[], b: number[]): number {
   let sum = 0
@@ -79,7 +90,7 @@ function dot(a: number[], b: number[]): number {
 
 /**
  * Expande una entidad NER en español hacia modificadores clínicos inmediatos a la derecha
- * sin cruzar signos de puntuación, verbos conjugados ni dejar preposiciones colgando.
+ * sin cruzar signos de puntuación, verbos conjugados ni dejar preposiciones/artículos colgando.
  */
 export function expandSpanishClinicalSpan(
   sentence: string,
@@ -103,6 +114,7 @@ export function expandSpanishClinicalSpan(
   let endOffset = safeEnd
   let absorbed = 0
   let pendingPrepLen = 0
+  let prepHasArticle = false
 
   for (const m of tokenMatches) {
     if (absorbed >= 4) break
@@ -113,13 +125,20 @@ export function expandSpanishClinicalSpan(
     if (SHORT_PREP_RE.test(low)) {
       if (pendingPrepLen === 0 && absorbed <= 2) {
         pendingPrepLen = m[0].length
+        prepHasArticle = false
         continue
       }
       break
     }
 
     const inPrep = pendingPrepLen > 0
-    if (CONJUNCTION_RE.test(low) || (inPrep && low === 'no')) {
+    if (inPrep && !prepHasArticle && SHORT_ART_RE.test(low)) {
+      pendingPrepLen += m[0].length
+      prepHasArticle = true
+      continue
+    }
+
+    if (CONJUNCTION_RE.test(low) || (inPrep && (low === 'no' || SHORT_ART_RE.test(low)))) {
       break
     }
 
@@ -129,8 +148,9 @@ export function expandSpanishClinicalSpan(
     if (!looksLikeModifier) break
 
     endOffset += pendingPrepLen + m[0].length
-    absorbed += inPrep ? 2 : 1
+    absorbed += inPrep ? (prepHasArticle ? 3 : 2) : 1
     pendingPrepLen = 0
+    prepHasArticle = false
   }
 
   const rawSpan = sentence.slice(safeStart, endOffset)
@@ -156,7 +176,8 @@ export function clusterEmbeddingsKMeans(vectors: number[][], k: number, maxIters
   const clusters = Math.max(1, Math.min(k, n))
   if (clusters === 1) return new Array<number>(n).fill(0)
 
-  const centroids: number[][] = [vectors[0]]
+  const normVectors = vectors.map(normalizeVector)
+  const centroids: number[][] = [normVectors[0]]
   const chosenIndices = new Set<number>([0])
 
   while (centroids.length < clusters) {
@@ -166,7 +187,7 @@ export function clusterEmbeddingsKMeans(vectors: number[][], k: number, maxIters
       if (chosenIndices.has(i)) continue
       let maxSim = -Infinity
       for (const c of centroids) {
-        const sim = dot(vectors[i], c)
+        const sim = dot(normVectors[i], c)
         if (sim > maxSim) maxSim = sim
       }
       const dist = 1 - maxSim
@@ -177,7 +198,7 @@ export function clusterEmbeddingsKMeans(vectors: number[][], k: number, maxIters
     }
     if (bestIdx === -1) break
     chosenIndices.add(bestIdx)
-    centroids.push(vectors[bestIdx])
+    centroids.push(normVectors[bestIdx])
   }
 
   const labels = new Array<number>(n).fill(0)
@@ -187,7 +208,7 @@ export function clusterEmbeddingsKMeans(vectors: number[][], k: number, maxIters
       let bestC = 0
       let bestSim = -Infinity
       for (let c = 0; c < centroids.length; c++) {
-        const sim = dot(vectors[i], centroids[c])
+        const sim = dot(normVectors[i], centroids[c])
         if (sim > bestSim) {
           bestSim = sim
           bestC = c
@@ -206,14 +227,11 @@ export function clusterEmbeddingsKMeans(vectors: number[][], k: number, maxIters
       for (let i = 0; i < n; i++) {
         if (labels[i] !== c) continue
         count++
-        const vec = vectors[i]
+        const vec = normVectors[i]
         for (let d = 0; d < dim; d++) sum[d] += vec[d] ?? 0
       }
       if (count > 0) {
-        let normSq = 0
-        for (let d = 0; d < dim; d++) normSq += sum[d] * sum[d]
-        const norm = Math.sqrt(normSq) || 1
-        centroids[c] = sum.map((v) => v / norm)
+        centroids[c] = normalizeVector(sum)
       }
     }
   }
@@ -341,6 +359,8 @@ export async function buildClinicalMlDeck(
   params: BuildClinicalMlDeckParams,
 ): Promise<BuildClinicalMlDeckResult> {
   const { articles, existingCards, backend, maxTotalCards = 60 } = params
+  const safeMaxTotalCards =
+    Number.isFinite(maxTotalCards) && maxTotalCards > 0 ? Math.floor(maxTotalCards) : 60
   const warnings: string[] = []
   const skippedDuplicates: SkippedDuplicateCandidate[] = []
 
@@ -380,30 +400,38 @@ export async function buildClinicalMlDeck(
   }
 
   const existingTexts = existingCards.map((c) => `${c.front} ${c.back}`)
-  const existingVecs = existingTexts.length > 0 ? await backend.embed(existingTexts, 'passage: ') : []
+  const existingVecs =
+    existingTexts.length > 0
+      ? (await backend.embed(existingTexts, 'passage: ')).map(normalizeVector)
+      : []
   const tableVecs =
     tableEmbedTexts.length > 0
-      ? await backend.embed(
-          tableEmbedTexts.map((t) => t.text),
-          'passage: ',
-        )
+      ? (
+          await backend.embed(
+            tableEmbedTexts.map((t) => t.text),
+            'passage: ',
+          )
+        ).map(normalizeVector)
       : []
 
   const acceptedCandidates: CandidateWithEmb[] = []
 
   if (structuralCandidates.length > 0) {
-    const structVecs = await backend.embed(
-      structuralCandidates.map((s) => s.plainForEmbed),
-      'passage: ',
-    )
+    const structVecs = (
+      await backend.embed(
+        structuralCandidates.map((s) => s.plainForEmbed),
+        'passage: ',
+      )
+    ).map(normalizeVector)
     for (let i = 0; i < structuralCandidates.length; i++) {
       const cand = structuralCandidates[i]
       const vec = structVecs[i] ?? []
       const dupExisting =
         existingVecs.length > 0 &&
+        vec.length > 0 &&
         existingCards.some((ex, idx) => {
           const ev = existingVecs[idx]
-          return ev !== undefined && ex.node_id === cand.nodeId && dot(vec, ev) >= 0.9
+          return ev !== undefined && ev.length > 0 && ex.node_id === cand.nodeId && dot(vec, ev) >= 0.9
         })
       if (dupExisting) {
         skippedDuplicates.push({
@@ -416,7 +444,7 @@ export async function buildClinicalMlDeck(
         continue
       }
 
-      if (acceptedCandidates.length >= maxTotalCards) break
+      if (acceptedCandidates.length >= safeMaxTotalCards) break
 
       acceptedCandidates.push({
         front: cand.front,
@@ -431,16 +459,18 @@ export async function buildClinicalMlDeck(
     }
   }
 
-  if (allProse.length > 0) {
-    const proseVecs = await backend.embed(
-      allProse.map((p) => stripMarkdownBold(p.rawSentence)),
-      'passage: ',
-    )
+  if (allProse.length > 0 && acceptedCandidates.length < safeMaxTotalCards) {
+    const proseVecs = (
+      await backend.embed(
+        allProse.map((p) => stripMarkdownBold(p.rawSentence)),
+        'passage: ',
+      )
+    ).map(normalizeVector)
     const sectionKeys = Array.from(
       new Set(allProse.map((p) => `${p.articleTitle} — ${p.sectionTitle}`)),
     )
-    const sectionVecList = await backend.embed(sectionKeys, 'query: ')
-    const sectionVecMap = new Map(sectionKeys.map((k, idx) => [k, sectionVecList[idx]]))
+    const sectionVecList = (await backend.embed(sectionKeys, 'query: ')).map(normalizeVector)
+    const sectionVecMap = new Map(sectionKeys.map((k, idx) => [k, sectionVecList[idx] ?? []]))
 
     // Centralidad intra-artículo y score híbrido
     const scored = allProse.map((p, idx) => {
@@ -455,7 +485,7 @@ export async function buildClinicalMlDeck(
       }
       const centrality = centCount > 0 ? centSum / centCount : 1
       const secVec = sectionVecMap.get(`${p.articleTitle} — ${p.sectionTitle}`)
-      const secSim = secVec ? Math.max(0, dot(vec, secVec)) : 0
+      const secSim = secVec && secVec.length > 0 ? Math.max(0, dot(vec, secVec)) : 0
       const baseSalience = scoreSentenceSalience(p.rawSentence, centrality)
       return { prose: p, vec, score: 0.35 * secSim + baseSalience }
     })
@@ -468,9 +498,15 @@ export async function buildClinicalMlDeck(
     for (const item of scored) {
       const dupExisting =
         existingVecs.length > 0 &&
+        item.vec.length > 0 &&
         existingCards.some((ex, idx) => {
           const ev = existingVecs[idx]
-          return ev !== undefined && ex.node_id === item.prose.nodeId && dot(item.vec, ev) >= 0.9
+          return (
+            ev !== undefined &&
+            ev.length > 0 &&
+            ex.node_id === item.prose.nodeId &&
+            dot(item.vec, ev) >= 0.9
+          )
         })
       if (dupExisting) {
         skippedDuplicates.push({
@@ -485,9 +521,15 @@ export async function buildClinicalMlDeck(
 
       const dupTable =
         tableVecs.length > 0 &&
+        item.vec.length > 0 &&
         tableEmbedTexts.some((tb, idx) => {
           const tv = tableVecs[idx]
-          return tv !== undefined && tb.nodeId === item.prose.nodeId && dot(item.vec, tv) >= 0.88
+          return (
+            tv !== undefined &&
+            tv.length > 0 &&
+            tb.nodeId === item.prose.nodeId &&
+            dot(item.vec, tv) >= 0.88
+          )
         })
       if (dupTable) {
         skippedDuplicates.push({
@@ -505,13 +547,15 @@ export async function buildClinicalMlDeck(
       if (currentCount >= item.prose.budgetForArticle) continue
 
       const dupAccepted =
-        proseSurviving.some((prev) => dot(item.vec, prev.vec) >= 0.92) ||
-        acceptedCandidates.some(
-          (prev) =>
-            prev.nodeId !== item.prose.nodeId &&
-            prev.emb !== undefined &&
-            dot(item.vec, prev.emb) >= 0.92,
-        )
+        item.vec.length > 0 &&
+        (proseSurviving.some((prev) => prev.vec.length > 0 && dot(item.vec, prev.vec) >= 0.92) ||
+          acceptedCandidates.some(
+            (prev) =>
+              prev.nodeId !== item.prose.nodeId &&
+              prev.emb !== undefined &&
+              prev.emb.length > 0 &&
+              dot(item.vec, prev.emb) >= 0.92,
+          ))
       if (dupAccepted) {
         skippedDuplicates.push({
           nodeId: item.prose.nodeId,
@@ -523,7 +567,7 @@ export async function buildClinicalMlDeck(
         continue
       }
 
-      if (acceptedCandidates.length + proseSurviving.length >= maxTotalCards) break
+      if (acceptedCandidates.length + proseSurviving.length >= safeMaxTotalCards) break
 
       proseSurviving.push(item)
       usedPerArticle.set(item.prose.nodeId, currentCount + 1)
