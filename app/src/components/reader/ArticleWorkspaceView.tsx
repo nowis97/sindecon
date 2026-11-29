@@ -33,6 +33,7 @@ import {
   Copy,
   Download,
   Trash2,
+  History,
   ArrowUpRight,
 } from 'lucide-react'
 import { db, type NodeRow } from '../../db/db'
@@ -53,6 +54,8 @@ import {
   prepareTemplateDocument,
 } from './ArticleReader'
 import { ArticleCopilotRail, type CopilotTab } from './ArticleCopilotRail'
+import { ArticleHistoryModal } from './ArticleHistoryModal'
+import { saveArticleRevision } from '../../db/articleRevisions'
 import {
   CLINICAL_MARK_META,
   mergeClinicalMarks,
@@ -98,6 +101,7 @@ export interface ArticleWorkspaceViewProps {
   onMoveArticle?: (nodeId: string, targetFolderId: string | null) => void
   onDuplicateArticle?: (nodeId: string) => void
   onDeleteArticle?: (nodeId: string) => void
+  onRestoreArticleVersion?: (body: string) => Promise<void> | void
 }
 
 export function ArticleWorkspaceView({
@@ -127,13 +131,16 @@ export function ArticleWorkspaceView({
   onMoveArticle,
   onDuplicateArticle,
   onDeleteArticle,
+  onRestoreArticleVersion,
 }: ArticleWorkspaceViewProps) {
   const [isSplitMode, setIsSplitMode] = useState(false)
   const [isTagPopoverOpen, setIsTagPopoverOpen] = useState(false)
   const [isOrbDrawerOpen, setIsOrbDrawerOpen] = useState(false)
   const [isMarkMenuOpen, setIsMarkMenuOpen] = useState(false)
   const [isArticleMenuOpen, setIsArticleMenuOpen] = useState(false)
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false)
   const [isMoveModalOpen, setIsMoveModalOpen] = useState(false)
+  const revisionSnapshotRef = useRef<string | null>(null)
   const [copilotTab, setCopilotTab] = useState<CopilotTab>('indice')
   const [isBreadcrumbPopoverOpen, setIsBreadcrumbPopoverOpen] = useState(false)
   const [popoverFilter, setPopoverFilter] = useState('')
@@ -267,6 +274,17 @@ export function ArticleWorkspaceView({
     }
     return childrenOf(nodes, activePopoverFolderId).filter((n) => n.kind === 'article')
   }, [nodes, activePopoverFolderId, popoverFilter])
+
+  // Guarda la versión con la que se empezó a editar esta sesión.
+  useEffect(() => {
+    if (!effectiveEditMode || !isArticleReady) {
+      revisionSnapshotRef.current = null
+      return
+    }
+    if (revisionSnapshotRef.current === articleNode.id) return
+    revisionSnapshotRef.current = articleNode.id
+    void saveArticleRevision(articleNode.id, currentBody, 'before_edit')
+  }, [articleNode.id, effectiveEditMode, isArticleReady, currentBody])
 
   // Close Top Bar Popovers & Center Orb Drawer on Escape or outside click
   useEffect(() => {
@@ -668,6 +686,20 @@ export function ArticleWorkspaceView({
                     >
                       <Copy className="h-3.5 w-3.5 text-[var(--cl-diagnostic)]" />
                       <span>Duplicar protocolo</span>
+                    </button>
+                  )}
+                  {onRestoreArticleVersion && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsArticleMenuOpen(false)
+                        setIsHistoryOpen(true)
+                      }}
+                      className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-[var(--ch-text-primary)] hover:bg-[var(--ch-bg-secondary)] cursor-pointer"
+                    >
+                      <History className="h-3.5 w-3.5 text-[var(--cl-diagnostic)]" />
+                      <span>Historial de versiones</span>
                     </button>
                   )}
                   {!isPdfArticle && (
@@ -1396,6 +1428,15 @@ export function ArticleWorkspaceView({
           </>
         }
       />
+
+      {onRestoreArticleVersion && (
+        <ArticleHistoryModal
+          isOpen={isHistoryOpen}
+          onClose={() => setIsHistoryOpen(false)}
+          nodeId={articleNode.id}
+          onRestore={onRestoreArticleVersion}
+        />
+      )}
 
       {/* Diálogo compacto Mover a carpeta… sin salir del protocolo */}
       {isMoveModalOpen && onMoveArticle && (

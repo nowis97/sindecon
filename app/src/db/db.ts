@@ -33,6 +33,20 @@ export interface AssetRow {
   mime: string
 }
 
+export type ArticleRevisionReason =
+  | 'before_edit'
+  | 'replace'
+  | 'bulk_overwrite'
+  | 'before_restore'
+
+export interface ArticleRevisionRow {
+  id?: number // autoincremental
+  node_id: string
+  body_md: string
+  created_at: number
+  reason: ArticleRevisionReason
+}
+
 export interface MetaRow {
   key: string
   value: unknown
@@ -156,6 +170,7 @@ export class KbDatabase extends Dexie {
   calendar_list!: Table<CalendarListRow, string>
   calendar_events!: Table<CalendarEventRow, string>
   calendar_outbox!: Table<CalendarOutboxRow, number>
+  article_revisions!: Table<ArticleRevisionRow, number>
 
   constructor(name = 'cuaderno-medico') {
     super(name)
@@ -175,6 +190,9 @@ export class KbDatabase extends Dexie {
       calendar_list: 'id',
       calendar_events: 'id, calendarId, startMs, endMs, [calendarId+startMs]',
       calendar_outbox: '++id, eventId, createdAt',
+    })
+    this.version(5).stores({
+      article_revisions: '++id, node_id, created_at',
     })
   }
 }

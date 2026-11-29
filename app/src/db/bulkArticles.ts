@@ -59,7 +59,7 @@ export async function importBulkArticles(
   for (let i = 0; i < total; i += chunkSize) {
     const chunk = items.slice(i, i + chunkSize)
 
-    await db.transaction('rw', [db.nodes, db.articles], async () => {
+    await db.transaction('rw', [db.nodes, db.articles, db.article_revisions], async () => {
       const nodesToAdd: NodeRow[] = []
       const articlesToAdd: ArticleRow[] = []
 
@@ -78,6 +78,15 @@ export async function importBulkArticles(
 
             if (collisionStrategy === 'overwrite') {
               const now = Date.now()
+              const existingArticle = await db.articles.get(existing.id)
+              if (existingArticle?.body_md) {
+                await db.article_revisions.add({
+                  node_id: existing.id,
+                  body_md: existingArticle.body_md,
+                  created_at: now,
+                  reason: 'bulk_overwrite',
+                })
+              }
               await db.articles.put({
                 node_id: existing.id,
                 body_md: item.body,

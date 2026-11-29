@@ -73,6 +73,7 @@ import {
   sortChildrenInFolder,
 } from './db/nodes'
 import { saveArticle } from './db/articles'
+import { saveArticleRevision } from './db/articleRevisions'
 import { ensureInboxFolder } from './db/inbox'
 import {
   fillTitlePlaceholder,
@@ -741,9 +742,25 @@ function App() {
   }
 
   const handleReplaceCurrentArticle = async (articleId: string, newMarkdown: string) => {
+    const current = await db.articles.get(articleId)
+    if (current?.body_md) {
+      await saveArticleRevision(articleId, current.body_md, 'replace')
+    }
     await saveArticle(articleId, newMarkdown)
     setSeedBody({ nodeId: articleId, body: newMarkdown })
     setEditorRevision((r) => r + 1)
+  }
+
+  const handleRestoreArticleVersion = async (body: string) => {
+    if (!selected || selected.kind !== 'article') return
+    const current = await db.articles.get(selected.id)
+    if (current?.body_md) {
+      await saveArticleRevision(selected.id, current.body_md, 'before_restore')
+    }
+    await saveArticle(selected.id, body)
+    setSeedBody({ nodeId: selected.id, body })
+    setEditorRevision((r) => r + 1)
+    setToastMessage('Versión restaurada')
   }
 
   const handleCreateNewArticle = async (
@@ -1022,6 +1039,7 @@ function App() {
                   onSelectArticle={selectArticle}
                   onSetEditMode={setIsEditMode}
                   onSaveMarkdown={(nodeId, md) => saveArticle(nodeId, md)}
+                  onRestoreArticleVersion={handleRestoreArticleVersion}
                   onOpenExportPdf={() => setIsExportPdfOpen(true)}
                   onOpenExportGoogleDocs={() => {
                     const folderPathString = pathTo(nodes, selected.id)
