@@ -41,12 +41,25 @@ def compute_entity_parity(
 ) -> float:
     total = 0
     matched = 0
-    for pt_ents, ox_ents in zip(pytorch_runs, onnx_runs):
+    for pt_ents, ox_ents in zip(pytorch_runs, onnx_runs, strict=True):
         pt_set = normalize_entities(pt_ents, min_score=min_score)
         ox_set = normalize_entities(ox_ents, min_score=min_score)
         total += len(pt_set)
         matched += len(pt_set & ox_set)
     return 1.0 if total == 0 else matched / total
+
+
+def resolve_quantized_onnx(onnx_subdir: Path) -> Path:
+    """Normaliza el artefacto cuantizado a onnx/model_int8.onnx o falla explícitamente."""
+    quantized_candidates = sorted(onnx_subdir.glob("*quantized*.onnx"))
+    target_int8 = onnx_subdir / "model_int8.onnx"
+    if quantized_candidates:
+        quantized_candidates[0].replace(target_int8)
+    elif not target_int8.exists():
+        raise FileNotFoundError(
+            f"La cuantización no generó ningún archivo ONNX INT8 en {onnx_subdir}."
+        )
+    return target_int8
 
 
 def export_and_quantize(source_model: str, output_dir: Path, run_parity: bool = True) -> Path:
@@ -58,41 +71,40 @@ def export_and_quantize(source_model: str, output_dir: Path, run_parity: bool = 
     onnx_subdir = output_dir / "onnx"
     onnx_subdir.mkdir(parents=True, exist_ok=True)
 
-    tokenizer = AutoTokenizer.from_pretrained(source_model)
-    ort_model = ORTModelForTokenClassification.from_pretrained(source_model, export=True)
-    ort_model.save_pretrained(fp32_dir)
-    tokenizer.save_pretrained(output_dir)
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(source_model)
+        ort_model = ORTModelForTokenClassification.from_pretrained(source_model, export=True)
+        ort_model.save_pretrained(fp32_dir)
+        tokenizer.save_pretrained(output_dir)
 
-    for cfg_name in ("config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "vocab.json", "merges.txt"):
-        src = fp32_dir / cfg_name
-        if src.exists():
-            shutil.copy2(src, output_dir / cfg_name)
+        for cfg_name in ("config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "vocab.json", "merges.txt"):
+            src = fp32_dir / cfg_name
+            if src.exists():
+                shutil.copy2(src, output_dir / cfg_name)
 
-    quantizer = ORTQuantizer.from_pretrained(fp32_dir)
-    qconfig = AutoQuantizationConfig.avx2(is_static=False, per_channel=False)
-    quantizer.quantize(save_dir=onnx_subdir, quantization_config=qconfig)
+        quantizer = ORTQuantizer.from_pretrained(fp32_dir)
+        qconfig = AutoQuantizationConfig.avx2(is_static=False, per_channel=False)
+        quantizer.quantize(save_dir=onnx_subdir, quantization_config=qconfig)
 
-    quantized_candidates = list(onnx_subdir.glob("*quantized*.onnx"))
-    target_int8 = onnx_subdir / "model_int8.onnx"
-    if quantized_candidates:
-        quantized_candidates[0].replace(target_int8)
+        target_int8 = resolve_quantized_onnx(onnx_subdir)
+        shutil.rmtree(fp32_dir, ignore_errors=True)
 
-    shutil.rmtree(fp32_dir, ignore_errors=True)
+        if run_parity:
+            pt_model = AutoModelForTokenClassification.from_pretrained(source_model)
+            pt_pipe = pipeline("token-classification", model=pt_model, tokenizer=tokenizer, aggregation_strategy="simple")
+            ort_q_model = ORTModelForTokenClassification.from_pretrained(
+                output_dir, file_name="onnx/model_int8.onnx"
+            )
+            ox_pipe = pipeline("token-classification", model=ort_q_model, tokenizer=tokenizer, aggregation_strategy="simple")
 
-    if run_parity:
-        pt_model = AutoModelForTokenClassification.from_pretrained(source_model)
-        pt_pipe = pipeline("token-classification", model=pt_model, tokenizer=tokenizer, aggregation_strategy="simple")
-        ort_q_model = ORTModelForTokenClassification.from_pretrained(
-            output_dir, file_name="onnx/model_int8.onnx"
-        )
-        ox_pipe = pipeline("token-classification", model=ort_q_model, tokenizer=tokenizer, aggregation_strategy="simple")
-
-        pt_runs = [pt_pipe(s) for s in PARITY_SENTENCES]
-        ox_runs = [ox_pipe(s) for s in PARITY_SENTENCES]
-        parity = compute_entity_parity(pt_runs, ox_runs, min_score=0.65)
-        print(f"Paridad PyTorch FP32 vs ONNX INT8: {parity * 100:.1f}%")
-        if parity < 0.95:
-            raise RuntimeError(f"Paridad insuficiente ({parity:.3f} < 0.95); abortando.")
+            pt_runs = [pt_pipe(s) for s in PARITY_SENTENCES]
+            ox_runs = [ox_pipe(s) for s in PARITY_SENTENCES]
+            parity = compute_entity_parity(pt_runs, ox_runs, min_score=0.65)
+            print(f"Paridad PyTorch FP32 vs ONNX INT8: {parity * 100:.1f}%")
+            if parity < 0.95:
+                raise RuntimeError(f"Paridad insuficiente ({parity:.3f} < 0.95); abortando.")
+    finally:
+        shutil.rmtree(fp32_dir, ignore_errors=True)
 
     print(f"\nExportación lista en: {output_dir}")
     print("Para subir a tu Hugging Face público:")
