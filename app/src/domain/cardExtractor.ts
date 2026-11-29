@@ -1,4 +1,10 @@
 import { normalizeCalloutMarkdownEscapes, resolveBracketCallout } from './callouts'
+import {
+  extractProseCardsStatistical,
+  splitParagraphSentences,
+  stripMarkdownBold,
+  type ProseCandidateInput,
+} from './cardProseExtractor'
 
 export interface ExtractedCard {
   front: string
@@ -6,72 +12,262 @@ export interface ExtractedCard {
   sourceType: 'structural' | 'manual' | 'cloud_ai' | 'local_ai'
 }
 
+const IGNORED_SECTIONS = new Set([
+  'resumen',
+  'notas',
+  'referencias',
+  'bibliografía',
+  'bibliografia',
+])
+
+const PLACEHOLDER_LINE_RE = /^(?:escrib[ae]\s+aqu[ií]\.?|tbd|ref:\s*\d+\..*)$/i
+
+interface CleanLine {
+  text: string
+  h2Section: string
+  leafSection: string
+}
+
+function normalizeSectionKey(section: string): string {
+  return section.trim().toLowerCase()
+}
+
+function isIgnoredSection(heading: string): boolean {
+  return IGNORED_SECTIONS.has(normalizeSectionKey(heading))
+}
+
+function stripTrailingPunct(text: string): string {
+  return text.replace(/[.,:;]+$/, '').trim()
+}
+
 /**
- * Extrae flashcards a partir de la estructura común de un artículo médico en Markdown.
+ * Limpia el Markdown quitando bloques fenced (`mermaid`, código), secciones bibliográficas
+ * y líneas placeholder de plantilla, preservando la jerarquía de encabezados por línea.
+ */
+function parseCleanLines(markdown: string, articleTitle: string): CleanLine[] {
+  const rawLines = markdown.split(/\r?\n/)
+  const out: CleanLine[] = []
+  const stack = [articleTitle, '', '', '']
+  let inCode = false
+
+  for (const raw of rawLines) {
+    const trimmed = raw.trim()
+    if (trimmed.startsWith('```')) {
+      inCode = !inCode
+      continue
+    }
+    if (inCode) continue
+
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/)
+    if (headingMatch) {
+      const level = headingMatch[1].length - 1
+      stack[level] = headingMatch[2].trim()
+      for (let k = level + 1; k < 4; k++) stack[k] = ''
+      out.push({
+        text: raw,
+        h2Section: stack[1] || articleTitle,
+        leafSection: stack[3] || stack[2] || stack[1] || articleTitle,
+      })
+      continue
+    }
+
+    if (stack[1] && isIgnoredSection(stack[1])) continue
+    if (PLACEHOLDER_LINE_RE.test(trimmed)) continue
+
+    out.push({
+      text: raw,
+      h2Section: stack[1] || articleTitle,
+      leafSection: stack[3] || stack[2] || stack[1] || articleTitle,
+    })
+  }
+
+  return out
+}
+
+function stripLeadingSectionNumber(section: string): string {
+  return section.replace(/^\d+\.\s+/, '').trim()
+}
+
+function lowerFirst(text: string): string {
+  if (!text) return text
+  // Conservar acrónimos totalmente en mayúsculas como ECG o TAC
+  if (/^[A-ZÁÉÍÓÚÑ]{2,}\b/.test(text)) return text
+  return text.charAt(0).toLowerCase() + text.slice(1)
+}
+
+function resolveLeadInSubject(
+  prevSentence: string | undefined,
+  leafSection: string,
+  articleTitle: string,
+): string {
+  if (prevSentence) {
+    // Evitar tomar negritas ubicadas dentro de subordinadas de condición/riesgo
+    const mainClause = prevSentence.split(/\b(?:cuando|porque|debido|ya que|excepto)\b/i)[0] || ''
+    const boldMatch = mainClause.match(/\*\*([^*]{3,65})\*\*/)
+    if (boldMatch) {
+      const shortTerm = boldMatch[1].split(/\s+o\s+/i)[0].trim()
+      return stripTrailingPunct(shortTerm)
+    }
+  }
+  return stripLeadingSectionNumber(leafSection) || articleTitle
+}
+
+interface LeadInContext {
+  articleTitle: string
+  cleanSection: string
+  subject: string
+}
+
+const LEAD_IN_RULES: Array<{
+  pattern: RegExp
+  build: (m: RegExpMatchArray, ctx: LeadInContext) => string
+}> = [
+  {
+    pattern: /^(.+?)\s+puede\s+estar\s+(indicad[oa])\s+cuando\s+existen?$/i,
+    build: (m, ctx) =>
+      `En ${ctx.articleTitle}, ¿cuándo está ${m[2].toLowerCase()} **${lowerFirst(m[1].trim())}**?`,
+  },
+  {
+    pattern: /^(.+?)\s+puede\s+utilizarse\s+cuando$/i,
+    build: (m, ctx) =>
+      `En ${ctx.articleTitle} (${ctx.cleanSection}), ¿cuándo puede utilizarse **${lowerFirst(m[1].trim())}**?`,
+  },
+  {
+    pattern: /^debe\s+sospecharse\s+cuando\s+existen?$/i,
+    build: (_m, ctx) =>
+      `En ${ctx.articleTitle}, ¿cuándo debe sospecharse **${lowerFirst(ctx.subject)}**?`,
+  },
+  {
+    pattern: /^(.+?)\s+debe\s+incluir(?:\s+especialmente)?$/i,
+    build: (m, ctx) =>
+      `En ${ctx.articleTitle}, ¿qué debe incluir **${lowerFirst(m[1].trim())}**?`,
+  },
+  {
+    pattern: /^(.+?)\s+deben\s+ajustarse\s+seg[uú]n$/i,
+    build: (m, ctx) =>
+      `En ${ctx.articleTitle}, ¿según qué criterios deben ajustarse **${lowerFirst(m[1].trim())}**?`,
+  },
+  {
+    pattern: /^nunca\s+deben\s+utilizarse\s+como$/i,
+    build: (_m, ctx) =>
+      `En ${ctx.articleTitle} (${ctx.cleanSection}), ¿para qué **nunca** debe utilizarse **${lowerFirst(ctx.subject)}**?`,
+  },
+  {
+    pattern: /^(.+?)\s+puede\s+(clasificarse|manifestarse|presentarse)\s+(?:en|con|cuando)$/i,
+    build: (m, ctx) =>
+      `En ${ctx.articleTitle} (${ctx.cleanSection}), ¿cómo puede ${m[2].toLowerCase()} **${lowerFirst(m[1].trim())}**?`,
+  },
+  {
+    pattern: /^(?:se\s+recomienda|debe\s+vigilarse)$/i,
+    build: (m, ctx) => `En **${ctx.cleanSection}** (${ctx.articleTitle}), ¿qué ${m[0].toLowerCase()}?`,
+  },
+  {
+    pattern: /^pueden\s+utilizarse$/i,
+    build: (_m, ctx) =>
+      `En **${ctx.cleanSection}** (${ctx.articleTitle}), ¿qué opciones pueden utilizarse?`,
+  },
+]
+
+function formatLeadInQuestion(
+  lead: string,
+  prevSentence: string | undefined,
+  articleTitle: string,
+  leafSection: string,
+): string {
+  const cleanLead = stripTrailingPunct(stripMarkdownBold(lead))
+  const ctx: LeadInContext = {
+    articleTitle,
+    cleanSection: stripLeadingSectionNumber(leafSection),
+    subject: resolveLeadInSubject(prevSentence, leafSection, articleTitle),
+  }
+  for (const rule of LEAD_IN_RULES) {
+    const m = cleanLead.match(rule.pattern)
+    if (m) return rule.build(m, ctx)
+  }
+  return `${articleTitle} (${ctx.cleanSection}) — ${cleanLead}:`
+}
+
+/**
+ * Extrae flashcards a partir de la estructura común de un artículo médico en Markdown,
+ * combinando reglas deterministas, listas con oración introductoria, Reverse QG y Cloze estadístico.
  */
 export function extractCardsFromMarkdown(articleTitle: string, markdown: string): ExtractedCard[] {
   if (!markdown || !markdown.trim()) return []
 
   const title = articleTitle.trim() || 'Artículo'
   const cards: ExtractedCard[] = []
-  const seenFronts = new Set<string>()
+  const seenKeys = new Set<string>()
+  const coveredH2Sections = new Set<string>()
+  const cardTextsForDedup: string[] = []
 
-  function addCard(front: string, back: string) {
+  function addCard(
+    front: string,
+    back: string,
+    h2Section?: string,
+    dedupTextOverride?: string,
+  ): boolean {
     const cleanFront = front.replace(/\s+/g, ' ').trim()
     const cleanBack = back.trim()
 
-    if (cleanFront.length < 5 || cleanBack.length < 3) return
-    const key = cleanFront.toLowerCase()
-    if (seenFronts.has(key)) return
-    seenFronts.add(key)
+    if (cleanFront.length < 5 || cleanBack.length < 3) return false
+    const key = `${cleanFront.toLowerCase()}:::${cleanBack.toLowerCase()}`
+    if (seenKeys.has(key)) return false
+    seenKeys.add(key)
 
     cards.push({
       front: cleanFront,
       back: cleanBack,
       sourceType: 'structural',
     })
+    cardTextsForDedup.push(dedupTextOverride || `${cleanFront} ${cleanBack}`)
+    if (h2Section) {
+      coveredH2Sections.add(normalizeSectionKey(h2Section))
+    }
+    return true
   }
 
-  // 1. Detección de pares explícitos Q: / A: o P: / R:
-  const qaRegex = /(?:^|\n)(?:Q|P|\*\*P\*\*|\*\*Pregunta\*\*):\s*([^\n]+)\n+(?:A|R|\*\*R\*\*|\*\*Respuesta\*\*):\s*([^\n]+(?:\n(?!(?:Q|P|\*\*P\*\*|#))[^\n]+)*)/gi
+  const cleanLines = parseCleanLines(markdown, title)
+  const cleanMarkdown = cleanLines.map((l) => l.text).join('\n')
+
+  // 1. Pares explícitos Q:/A: o P:/R:
+  const qaRegex =
+    /(?:^|\n)(?:Q|P|\*\*P\*\*|\*\*Pregunta\*\*):\s*([^\n]+)\n+(?:A|R|\*\*R\*\*|\*\*Respuesta\*\*):\s*([^\n]+(?:\n(?!(?:Q|P|\*\*P\*\*|#))[^\n]+)*)/gi
   let match: RegExpExecArray | null
-  while ((match = qaRegex.exec(markdown)) !== null) {
-    const q = match[1]
-    const a = match[2]
-    if (q && a) {
-      addCard(q, a)
+  while ((match = qaRegex.exec(cleanMarkdown)) !== null) {
+    if (match[1] && match[2]) {
+      addCard(match[1], match[2])
     }
   }
 
-  // 2. Callouts médicos (> [!PERLA], > [!PEARL], > [!PERLA: Nombre], > [!Nombre], > [!WARNING], > [!TIP], etc.)
-  const mdLines = markdown.split(/\r?\n/)
-  for (let li = 0; li < mdLines.length; li++) {
-    const trimmedLine = mdLines[li].trim()
+  // 2. Callouts médicos (> [!PERLA], > [!WARNING], etc.)
+  for (let i = 0; i < cleanLines.length; i++) {
+    const trimmedLine = cleanLines[i].text.trim()
     const normalizedStart = normalizeCalloutMarkdownEscapes(trimmedLine)
     if (!/^>\s*\[![^\]]+\]/.test(normalizedStart)) continue
 
     const firstLine = trimmedLine.replace(/^>\s?/, '').trim()
     const bodyLines: string[] = []
-    let lj = li + 1
-    while (lj < mdLines.length && mdLines[lj].trim().startsWith('>')) {
-      const peek = normalizeCalloutMarkdownEscapes(mdLines[lj].trim())
+    let j = i + 1
+    while (j < cleanLines.length && cleanLines[j].text.trim().startsWith('>')) {
+      const peek = normalizeCalloutMarkdownEscapes(cleanLines[j].text.trim())
       if (/^>\s*\[![^\]]+\]/.test(peek)) break
-      bodyLines.push(mdLines[lj].trim().replace(/^>\s?/, ''))
-      lj++
+      bodyLines.push(cleanLines[j].text.trim().replace(/^>\s?/, ''))
+      j++
     }
-    li = lj - 1
+    const h2 = cleanLines[i].h2Section
+    i = j - 1
 
     const resolved = resolveBracketCallout(firstLine, bodyLines)
     if (!resolved || !resolved.text) continue
 
     if (resolved.kind === 'tip') {
-      if (resolved.rawTag === 'PEARL' && resolved.hasCustomTitle) {
-        addCard(`${title} — 💡 Perla Clínica: ${resolved.title}`, resolved.text)
-      } else if (resolved.hasCustomTitle) {
-        addCard(`${title} — 💡 ${resolved.title}`, resolved.text)
-      } else {
-        addCard(`${title} — 💡 Perla Clínica`, resolved.text)
-      }
+      const front =
+        resolved.rawTag === 'PEARL' && resolved.hasCustomTitle
+          ? `${title} — 💡 Perla Clínica: ${resolved.title}`
+          : resolved.hasCustomTitle
+            ? `${title} — 💡 ${resolved.title}`
+            : `${title} — 💡 Perla Clínica`
+      addCard(front, resolved.text, h2)
       continue
     }
 
@@ -79,89 +275,173 @@ export function extractCardsFromMarkdown(articleTitle: string, markdown: string)
       resolved.kind === 'warning'
         ? '⚠️ Advertencia'
         : resolved.kind === 'dosage'
-        ? '💊 Dosificación'
-        : resolved.kind === 'important'
-        ? '📋 Importante'
-        : '📌 Clave'
+          ? '💊 Dosificación'
+          : resolved.kind === 'important'
+            ? '📋 Importante'
+            : '📌 Clave'
     const front = resolved.hasCustomTitle
       ? `${title} — ${categoryPrefix}: ${resolved.title}`
       : `${title} — ${categoryPrefix}`
-    addCard(front, resolved.text)
+    addCard(front, resolved.text, h2)
   }
 
-  // 3. Listas con conceptos en negrita: - **Término:** Definición o - **Término**: Definición
-  const boldListRegex = /^[ \t]*[-*+][ \t]+\*\*([^*\n]+)\*\*(?::|\s*[-–—])?\s*([^\n]+)$/gm
-  while ((match = boldListRegex.exec(markdown)) !== null) {
-    const rawTerm = match[1].trim()
-    const term = rawTerm.replace(/:$/, '').trim()
-    const definition = match[2].trim()
+  // 3. Listas con conceptos en negrita (estrictamente en una línea, con separador real)
+  const boldColonInlineRe = /^[ \t]*[-*+][ \t]+\*\*([^*\n]+)\*\*[ \t]*:[ \t]*([^\n]+)$/
+  const boldColonInsideRe = /^[ \t]*[-*+][ \t]+\*\*([^*\n]+):\*\*[ \t]*([^\n]+)$/
+  const boldDashOrCommaRe = /^[ \t]*[-*+][ \t]+\*\*([^*\n]+)\*\*[ \t]*(?:[-–—]+|,)[ \t]*([^\n]+)$/
+
+  for (const lineObj of cleanLines) {
+    const raw = lineObj.text
+    const m =
+      raw.match(boldColonInsideRe) ||
+      raw.match(boldColonInlineRe) ||
+      raw.match(boldDashOrCommaRe)
+    if (!m) continue
+
+    const term = m[1].replace(/:$/, '').trim()
+    const definition = m[2].replace(/^[,;:\s]+/, '').trim()
     if (term.length >= 3 && definition.length >= 5) {
-      const front = `${title} — ¿Qué es / Qué indica **${term}**?`
-      addCard(front, definition)
+      addCard(`${title} — ¿Qué es / Qué indica **${term}**?`, definition, lineObj.h2Section)
     }
   }
 
-  // 4. Filas de tablas médicas Markdown
-  const lines = markdown.split('\n')
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim()
-    if (line.startsWith('|') && line.endsWith('|') && i + 2 < lines.length) {
-      const headerLine = line
-      const separatorLine = lines[i + 1].trim()
+  // 4. Filas de tablas Markdown (dedup por front + back; ignora filas vacías)
+  for (let i = 0; i < cleanLines.length; i++) {
+    const line = cleanLines[i].text.trim()
+    if (!line.startsWith('|') || !line.endsWith('|') || i + 2 >= cleanLines.length) continue
 
-      if (separatorLine.startsWith('|') && separatorLine.includes('---')) {
-        const headers = headerLine
-          .split('|')
-          .slice(1, -1)
-          .map((h) => h.trim())
+    const separatorLine = cleanLines[i + 1].text.trim()
+    if (!separatorLine.startsWith('|') || !separatorLine.includes('---')) continue
 
-        if (headers.length >= 2) {
-          let rowIndex = i + 2
-          while (rowIndex < lines.length && lines[rowIndex].trim().startsWith('|')) {
-            const rowLine = lines[rowIndex].trim()
-            const cols = rowLine
-              .split('|')
-              .slice(1, -1)
-              .map((c) => c.trim())
+    const headers = line
+      .split('|')
+      .slice(1, -1)
+      .map((h) => h.trim())
+    if (headers.length < 2) continue
 
-            if (cols.length >= 2 && cols[0].length >= 2) {
-              const term = cols[0]
-              const details = cols
-                .slice(1)
-                .map((val, idx) => {
-                  const h = headers[idx + 1] || ''
-                  return h ? `**${h}:** ${val}` : val
-                })
-                .join('\n')
+    let rowIndex = i + 2
+    while (rowIndex < cleanLines.length && cleanLines[rowIndex].text.trim().startsWith('|')) {
+      const cols = cleanLines[rowIndex].text
+        .trim()
+        .split('|')
+        .slice(1, -1)
+        .map((c) => c.trim())
+      const nonEmpty = cols.some((c) => c.length > 0 && !/^-+$/.test(c))
+      if (nonEmpty && cols.length >= 2 && stripMarkdownBold(cols[0]).length >= 2) {
+        const term = cols[0]
+        const details = cols
+          .slice(1)
+          .map((val, idx) => {
+            const h = headers[idx + 1] || ''
+            return h ? `**${h}:** ${val}` : val
+          })
+          .join('\n')
+        const front = `${title} — ${term} (${headers.slice(1).join(', ')})`
+        addCard(front, details, cleanLines[rowIndex].h2Section, cols.join(' '))
+      }
+      rowIndex++
+    }
+    i = rowIndex - 1
+  }
 
-              const front = `${title} — ${term} (${headers.slice(1).join(', ')})`
-              addCard(front, details)
-            }
-            rowIndex++
-          }
-          i = rowIndex
+  // 5. Listas con oración introductoria (`:` + viñetas/numeradas) y recolección de prosa
+  const proseInputs: ProseCandidateInput[] = []
+  let lastRawSentenceInSection = ''
+  let lastLeafSection = ''
+
+  for (let i = 0; i < cleanLines.length; i++) {
+    const line = cleanLines[i].text.trim()
+    const { h2Section, leafSection } = cleanLines[i]
+    if (!line || line.startsWith('#') || line.startsWith('>') || line.startsWith('|')) {
+      if (line.startsWith('#')) {
+        lastRawSentenceInSection = ''
+        lastLeafSection = leafSection
+      }
+      continue
+    }
+
+    if (leafSection !== lastLeafSection) {
+      lastRawSentenceInSection = ''
+      lastLeafSection = leafSection
+    }
+
+    // Listas con oración introductoria terminada en ':'
+    if (line.endsWith(':') && !/^(?:[-*+]|\d+\.)/.test(line)) {
+      let j = i + 1
+      while (j < cleanLines.length && !cleanLines[j].text.trim()) j++
+
+      const listItems: string[] = []
+      let hasBoldDefinitionItems = false
+      while (j < cleanLines.length) {
+        const itemRaw = cleanLines[j].text.trim()
+        const bm = itemRaw.match(/^(?:[-*+]|\d+\.)\s+(.+)$/)
+        if (!bm) break
+        if (
+          boldColonInsideRe.test(cleanLines[j].text) ||
+          boldColonInlineRe.test(cleanLines[j].text)
+        ) {
+          hasBoldDefinitionItems = true
         }
+        listItems.push(stripMarkdownBold(bm[1].trim()))
+        j++
+      }
+
+      if (listItems.length >= 2 && !hasBoldDefinitionItems && line.length >= 12) {
+        const front = formatLeadInQuestion(
+          line.slice(0, -1),
+          lastRawSentenceInSection,
+          title,
+          leafSection,
+        )
+        const back = listItems.map((it) => `- ${it}`).join('\n')
+        addCard(front, back, h2Section)
+        i = j - 1
+        continue
       }
     }
+
+    if (/^(?:[-*+]|\d+\.)\s+/.test(line)) continue
+
+    // Prosa clínica: partir en oraciones y guardar contexto previo intra-sección
+    const sentences = splitParagraphSentences(line)
+    for (const rawSentence of sentences) {
+      proseInputs.push({
+        articleTitle: title,
+        h2Section,
+        sectionTitle: leafSection,
+        rawSentence,
+        prevPlainSentence: lastRawSentenceInSection
+          ? stripMarkdownBold(lastRawSentenceInSection)
+          : undefined,
+      })
+      lastRawSentenceInSection = rawSentence
+    }
   }
 
-  // 5. Encabezados de sección clínica (## Sección)
-  const sections = markdown.split(/\n(?=##\s+)/)
+  // 6. Prosa de alto rendimiento (TF-IDF + saliencia clínica + Reverse QG + Cloze)
+  const estimate = estimateFlashcardsFromWords(cleanMarkdown)
+  const proseBudget = Math.max(8, estimate.estimatedCards)
+  const proseCards = extractProseCardsStatistical(proseInputs, cardTextsForDedup, proseBudget)
+
+  for (const pc of proseCards) {
+    addCard(pc.front, pc.back, pc.h2Section)
+  }
+
+  // 7. Fallback controlado para secciones `##` que no generaron tarjetas atómicas
+  const sections = cleanMarkdown.split(/\n(?=##\s+)/)
   for (const sec of sections) {
     const secLines = sec.trim().split('\n')
     const headLine = secLines[0]
-    if (headLine.startsWith('## ')) {
-      const heading = headLine.replace(/^##\s+/, '').trim()
-      // Omitir encabezados genéricos o muy cortos
-      if (heading.length >= 3 && !['resumen', 'notas', 'referencias', 'bibliografía'].includes(heading.toLowerCase())) {
-        const contentLines = secLines.slice(1).filter((l) => l.trim() && !l.startsWith('#'))
-        const content = contentLines.slice(0, 6).join('\n').trim()
+    if (!headLine.startsWith('## ')) continue
 
-        if (content.length >= 20) {
-          const front = `${title} — ¿Qué destaca en: **${heading}**?`
-          addCard(front, content)
-        }
-      }
+    const heading = headLine.replace(/^##\s+/, '').trim()
+    if (heading.length < 3 || isIgnoredSection(heading)) continue
+    if (coveredH2Sections.has(normalizeSectionKey(heading))) continue
+
+    const contentLines = secLines.slice(1).filter((l) => l.trim() && !l.startsWith('#'))
+    const content = contentLines.slice(0, 6).join('\n').trim()
+    if (content.length >= 20) {
+      addCard(`${title} — ¿Qué destaca en: **${heading}**?`, content, heading)
     }
   }
 

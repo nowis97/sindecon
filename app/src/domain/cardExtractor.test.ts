@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { extractCardsFromMarkdown, estimateFlashcardsFromWords } from './cardExtractor'
+import { isCloze } from './cloze'
 
 describe('Structural Flashcard Extractor', () => {
   it('extracts explicit Q/A and P/R pairs', () => {
@@ -79,6 +80,202 @@ Se requieren 2 criterios mayores o 1 mayor y 2 menores.
 `
     const cards = extractCardsFromMarkdown('Insuficiencia Cardíaca', md)
     expect(cards.some((c) => c.front.includes('Criterios de Framingham'))).toBe(true)
+  })
+
+  it('ignores bold bullets without inline definitions instead of capturing the next line', () => {
+    const md = `
+# Agitación Psicomotora
+## Etiología
+La agitación puede clasificarse en:
+
+- **Orgánicas.**
+- **Psiquiátricas.**
+- **Reactivas.**
+
+### Orgánicas
+Contenido posterior.
+`
+    const cards = extractCardsFromMarkdown('Agitación Psicomotora', md)
+    expect(cards.some((c) => c.front.includes('**Orgánicas.**'))).toBe(false)
+    expect(cards.some((c) => c.front.includes('**Reactivas.**'))).toBe(false)
+    expect(cards.some((c) => c.back.trim() === '### Orgánicas')).toBe(false)
+  })
+
+  it('cleans leading punctuation after bold term in bullet items', () => {
+    const md = `
+# Agitación Psicomotora
+- **Haloperidol 5 mg + lorazepam 2 mg**, por vía oral o intramuscular según situación clínica.
+`
+    const cards = extractCardsFromMarkdown('Agitación Psicomotora', md)
+    const hit = cards.find((c) => c.front.includes('Haloperidol 5 mg + lorazepam 2 mg'))
+    expect(hit).toBeDefined()
+    expect(hit!.back.startsWith(',')).toBe(false)
+    expect(hit!.back).toMatch(/^por vía oral/i)
+  })
+
+  it('preserves distinct table rows with the same first column and skips empty rows', () => {
+    const md = `
+# Agitación Psicomotora
+| Medicamento | Vía y dosis orientativa |
+|---|---|
+| **Olanzapina** | VO 5–10 mg |
+| **Olanzapina** | IM 10 mg |
+|   |   |
+`
+    const cards = extractCardsFromMarkdown('Agitación Psicomotora', md)
+    const olanzapinaCards = cards.filter((c) => c.front.includes('Olanzapina'))
+    expect(olanzapinaCards).toHaveLength(2)
+    expect(olanzapinaCards.some((c) => c.back.includes('VO 5–10 mg'))).toBe(true)
+    expect(olanzapinaCards.some((c) => c.back.includes('IM 10 mg'))).toBe(true)
+  })
+
+  it('ignores fenced mermaid code blocks, placeholder templates, and bibliography sections', () => {
+    const md = `
+# Protocolo Clínico
+## Definición
+Escribe aquí.
+
+## Conducta práctica
+\`\`\`mermaid
+flowchart TD
+    A["Paciente"] --> B["Seguridad"]
+\`\`\`
+
+## Bibliografía
+1. Ministerio de Salud. Guía clínica extensa sobre manejo en urgencias. 2025.
+`
+    const cards = extractCardsFromMarkdown('Protocolo Clínico', md)
+    expect(cards.some((c) => c.back.includes('flowchart TD'))).toBe(false)
+    expect(cards.some((c) => c.back.includes('Escribe aquí.'))).toBe(false)
+    expect(cards.some((c) => c.back.includes('Ministerio de Salud'))).toBe(false)
+  })
+
+  it('extracts lead-in colon lists as Q/A cards and resolves subject from previous sentence', () => {
+    const md = `
+# Agitación Psicomotora
+## Etiología
+### Orgánicas
+Una de las causas orgánicas más importantes es el **delirium o síndrome confusional agudo**.
+
+Debe sospecharse cuando existen:
+
+- Inicio agudo.
+- Curso fluctuante.
+- Alteración de la atención.
+
+## TAC de cerebro
+Una TAC cerebral sin contraste puede estar indicada cuando existen:
+
+- Déficit neurológico focal.
+- Traumatismo craneoencefálico.
+`
+    const cards = extractCardsFromMarkdown('Agitación Psicomotora', md)
+    const deliriumList = cards.find((c) => c.back.includes('Inicio agudo') && c.back.includes('Curso fluctuante'))
+    expect(deliriumList).toBeDefined()
+    expect(deliriumList!.front.toLowerCase()).toContain('delirium')
+
+    const tacList = cards.find((c) => c.back.includes('Déficit neurológico focal'))
+    expect(tacList).toBeDefined()
+    expect(tacList!.front.toLowerCase()).toContain('tac cerebral sin contraste')
+  })
+
+  it('preserves gender in indicado/indicada and avoids grabbing subordinate bold risk as list subject', () => {
+    const md = `
+# Agitación Psicomotora
+## Electrocardiograma
+El ECG puede estar indicado cuando existen:
+- Antecedentes cardiovasculares.
+- Uso de fármacos que prolongan QT.
+
+## 3. Contención física o mecánica
+Solo debe utilizarse cuando existe un **riesgo real e inminente para el paciente o terceros** y otras medidas fallaron.
+
+Nunca deben utilizarse como:
+- Castigo.
+- Medida disciplinaria.
+`
+    const cards = extractCardsFromMarkdown('Agitación Psicomotora', md)
+    const ecgCard = cards.find((c) => c.back.includes('Antecedentes cardiovasculares'))
+    expect(ecgCard).toBeDefined()
+    expect(ecgCard!.front.toLowerCase()).toContain('indicado')
+
+    const restraintCard = cards.find((c) => c.back.includes('Castigo'))
+    expect(restraintCard).toBeDefined()
+    expect(restraintCard!.front.toLowerCase()).not.toContain('riesgo real')
+    expect(restraintCard!.front.toLowerCase()).toContain('contención física o mecánica')
+  })
+
+  it('extracts Reverse QG cards from high-yield clinical prose patterns', () => {
+    const md = `
+# Agitación Psicomotora
+## Anamnesis y evaluación
+La combinación de **agitación + inatención + alteración de conciencia** obliga a sospechar delirium.
+
+## Vía intravenosa
+El **haloperidol intravenoso no constituye una vía rutinaria para la agitación** y puede asociarse a mayor riesgo de prolongación del QT y arritmias.
+
+## Delirium
+Las benzodiacepinas generalmente deben evitarse en delirium porque pueden empeorar la confusión, **excepto cuando el delirium está relacionado con abstinencia de alcohol o benzodiacepinas**.
+
+## Screening toxicológico
+Una **orina completa convencional no detecta metabolitos de cocaína**.
+`
+    const cards = extractCardsFromMarkdown('Agitación Psicomotora', md)
+    expect(
+      cards.some(
+        (c) =>
+          c.front.toLowerCase().includes('delirium') &&
+          c.back.toLowerCase().includes('agitación + inatención'),
+      ),
+    ).toBe(true)
+    expect(cards.some((c) => c.front.toLowerCase().includes('haloperidol intravenoso') && c.back.includes('QT'))).toBe(true)
+    expect(cards.some((c) => c.front.toLowerCase().includes('benzodiacepinas') && c.back.includes('abstinencia'))).toBe(true)
+    expect(cards.some((c) => c.front.toLowerCase().includes('orina completa') && c.back.toLowerCase().includes('cocaína'))).toBe(true)
+    expect(cards.some((c) => c.front.includes('¿Qué destaca en:'))).toBe(false)
+  })
+
+  it('generates {{c1::cloze}} cards with context for high-yield prose without QG pattern', () => {
+    const md = `
+# Agitación Psicomotora
+## Lorazepam y función hepática
+Al no depender de manera importante del metabolismo oxidativo por CYP450, puede presentar ventajas frente a otras benzodiacepinas en enfermedad hepática. Sin embargo, las benzodiacepinas pueden **agravar la alteración neurológica en encefalopatía hepática**, por lo que lorazepam no debe considerarse automáticamente de elección.
+
+## Adulto mayor
+En adultos mayores debe existir un **alto índice de sospecha de delirium**, ya que infecciones como neumonía o infección urinaria pueden presentarse de forma atípica.
+`
+    const cards = extractCardsFromMarkdown('Agitación Psicomotora', md)
+    const clozeCards = cards.filter((c) => isCloze(c.front))
+    expect(clozeCards.length).toBeGreaterThanOrEqual(1)
+    for (const card of clozeCards) {
+      expect(card.back.trim().length).toBeGreaterThan(5)
+    }
+    expect(
+      clozeCards.some((c) => c.front.includes('{{c1::agravar la alteración neurológica en encefalopatía hepática}}')) ||
+        clozeCards.some((c) => c.front.includes('{{c1::alto índice de sospecha de delirium}}')),
+    ).toBe(true)
+  })
+
+  it('filters low-yield filler prose and deduplicates prose already covered by a table', () => {
+    const md = `
+# Manejo de Agitación
+## Fármacos
+| Medicamento | Vía y dosis orientativa |
+|---|---|
+| **Olanzapina** | VO 5–10 mg |
+| **Haloperidol** | IM 5 mg |
+
+La olanzapina puede utilizarse por vía oral 5–10 mg en pacientes colaboradores.
+Existen diversas situaciones cotidianas en las cuales las personas pueden conversar normalmente con el equipo durante la espera en sala.
+En agitación severa, debe evitarse la administración simultánea de **olanzapina intramuscular y benzodiacepinas parenterales**, debido al riesgo de sedación excesiva y depresión cardiorrespiratoria.
+`
+    const cards = extractCardsFromMarkdown('Manejo de Agitación', md)
+    expect(cards.some((c) => c.back.includes('VO 5–10 mg'))).toBe(true)
+    expect(cards.some((c) => c.front.includes('sala') || c.back.includes('espera en sala'))).toBe(false)
+    const olanzapinaVoClozes = cards.filter(
+      (c) => !c.front.includes('Olanzapina (') && c.front.toLowerCase().includes('olanzapina') && c.front.includes('5–10 mg'),
+    )
+    expect(olanzapinaVoClozes).toHaveLength(0)
+    expect(cards.some((c) => c.front.toLowerCase().includes('olanzapina') && c.back.toLowerCase().includes('depresión cardiorrespiratoria'))).toBe(true)
   })
 
   it('estimates flashcards based on medical word count rules', () => {
