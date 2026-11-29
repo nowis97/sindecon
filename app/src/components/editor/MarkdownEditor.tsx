@@ -180,8 +180,16 @@ export function MarkdownEditor({
 
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer)
-      if (latestMarkdown !== null) {
-        onChangeForNode(nodeIdRef.current, latestMarkdown)
+      // Al desmontar (p. ej. al volver atrás) hay que guardar el contenido
+      // actual del editor, no solo el último markdownUpdated debounced.
+      let markdownToSave = latestMarkdown
+      if (markdownToSave === null) {
+        try {
+          markdownToSave = crepe.getMarkdown()
+        } catch {}
+      }
+      if (markdownToSave !== null) {
+        onChangeForNode(nodeIdRef.current, markdownToSave)
         latestMarkdown = null
       }
       if (editorRef) editorRef.current = null

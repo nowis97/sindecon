@@ -324,7 +324,9 @@ function App() {
   // Para el artículo recién creado o importado: guardamos el body en local state
   // para evitar la carrera con useLiveQuery (el editor podría montar
   // brevemente con body vacío y sobrescribir el contenido sembrado).
-  const [seedBody, setSeedBody] = useState<string | null>(null)
+  const [seedBody, setSeedBody] = useState<{ nodeId: string; body: string } | null>(
+    null,
+  )
   const [editorRevision, setEditorRevision] = useState(0)
 
   useEffect(() => {
@@ -481,14 +483,18 @@ function App() {
   const inboxFolder = nodes.find(
     (n) => n.kind === 'folder' && n.title === 'Inbox' && n.parent_id === null,
   )
+  const seedForSelected =
+    seedBody && selected?.id === seedBody.nodeId ? seedBody.body : null
   const isArticleReady =
     selected?.kind === 'article' &&
-    (seedBody !== null || article === null || article?.node_id === selected.id)
+    (seedForSelected !== null ||
+      article === null ||
+      article?.node_id === selected.id)
   const currentBody =
     (selected?.kind === 'article' && article?.node_id === selected.id
       ? article.body_md
       : null) ??
-    seedBody ??
+    seedForSelected ??
     ''
 
   const targetFolderId = selected
@@ -509,6 +515,13 @@ function App() {
       setIsEditMode(false)
     }
   }, [isPdfArticle, isEditMode])
+
+  // El cuerpo sembrado pertenece solo al artículo que se acaba de crear.
+  // Si se navega a otro nodo, no debe usarse como fallback de currentBody
+  // (podría montar el editor con el texto viejo y sobrescribir el nuevo).
+  useEffect(() => {
+    setSeedBody(null)
+  }, [selectedId])
 
   const selectArticle = (id: string) => {
     setSelectedId(id)
@@ -631,7 +644,7 @@ function App() {
           parent_id: promptState.parentId,
         })
         await saveArticle(node.id, body)
-        setSeedBody(body)
+        setSeedBody({ nodeId: node.id, body })
         setSelectedId(node.id)
         setIsEditMode(true)
       } else if (promptState.type === 'rename-node') {
@@ -706,7 +719,7 @@ function App() {
       })
       const copiedBody = sourceArt?.body_md ?? (selected?.id === nodeId ? currentBody : '')
       await saveArticle(newNode.id, copiedBody, sourceArt?.tags)
-      setSeedBody(copiedBody)
+      setSeedBody({ nodeId: newNode.id, body: copiedBody })
       setSelectedId(newNode.id)
       setIsEditMode(true)
       setToastMessage(`Protocolo duplicado como "${dupTitle}"`)
@@ -723,13 +736,13 @@ function App() {
       ? `${current.trim()}\n\n---\n\n${additionalMarkdown.trim()}`
       : additionalMarkdown.trim()
     await saveArticle(articleId, updated)
-    setSeedBody(updated)
+    setSeedBody({ nodeId: articleId, body: updated })
     setEditorRevision((r) => r + 1)
   }
 
   const handleReplaceCurrentArticle = async (articleId: string, newMarkdown: string) => {
     await saveArticle(articleId, newMarkdown)
-    setSeedBody(newMarkdown)
+    setSeedBody({ nodeId: articleId, body: newMarkdown })
     setEditorRevision((r) => r + 1)
   }
 
@@ -744,7 +757,7 @@ function App() {
       parent_id: parentId,
     })
     await saveArticle(node.id, markdown)
-    setSeedBody(markdown)
+    setSeedBody({ nodeId: node.id, body: markdown })
     setSelectedId(node.id)
     setIsEditMode(false)
   }
