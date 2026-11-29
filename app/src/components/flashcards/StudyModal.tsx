@@ -165,7 +165,10 @@ export const StudyModal: React.FC<StudyModalProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {currentCard && currentCard.node_id && onOpenArticle && (
+            {currentCard &&
+              currentCard.node_id &&
+              currentCard.node_id !== 'global' &&
+              onOpenArticle && (
               <button
                 type="button"
                 className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--ch-border-subtle)] bg-[var(--ch-bg-secondary)] px-3 text-xs font-semibold text-[var(--ch-text-secondary)] transition hover:border-[var(--ch-accent)] hover:text-[var(--ch-accent)]"
