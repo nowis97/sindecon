@@ -50,7 +50,7 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//, /^\/privacy\.html$/, /^\/ort\//],
         runtimeCaching: [
           {
-            urlPattern: /^\/ort\/.*/,
+            urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith('/ort/'),
             handler: 'CacheFirst',
             options: {
               cacheName: 'ort-wasm-runtime',
