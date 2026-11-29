@@ -9,7 +9,23 @@ import {
 export interface ExtractedCard {
   front: string
   back: string
-  sourceType: 'structural' | 'manual' | 'cloud_ai' | 'local_ai'
+  sourceType: 'structural' | 'manual' | 'cloud_ai' | 'local_ai' | 'local_ml'
+}
+
+export interface StructuredExtractionItem {
+  card: ExtractedCard
+  h2Section: string
+  leafSection: string
+}
+
+export interface StructuredExtractionResult {
+  structuralCards: ExtractedCard[]
+  structuralItems: StructuredExtractionItem[]
+  cardTextsForDedup: string[]
+  tableDedupTexts: string[]
+  proseInputs: ProseCandidateInput[]
+  coveredH2Sections: Set<string>
+  cleanMarkdown: string
 }
 
 const IGNORED_SECTIONS = new Set([
@@ -187,39 +203,69 @@ function formatLeadInQuestion(
   return `${articleTitle} (${ctx.cleanSection}) — ${cleanLead}:`
 }
 
+function normalizeCardCandidate(
+  front: string,
+  back: string,
+): { front: string; back: string; key: string } | null {
+  const cleanFront = front.replace(/\s+/g, ' ').trim()
+  const cleanBack = back.trim()
+  if (cleanFront.length < 5 || cleanBack.length < 3) return null
+  return {
+    front: cleanFront,
+    back: cleanBack,
+    key: `${cleanFront.toLowerCase()}:::${cleanBack.toLowerCase()}`,
+  }
+}
+
 /**
- * Extrae flashcards a partir de la estructura común de un artículo médico en Markdown,
- * combinando reglas deterministas, listas con oración introductoria, Reverse QG y Cloze estadístico.
+ * Ejecuta las etapas deterministas (Q/A, callouts, listas en negrita, tablas, listas con `:`)
+ * y recolecta las oraciones candidatas de prosa sin ejecutar el extractor estadístico ni el fallback `##`.
  */
-export function extractCardsFromMarkdown(articleTitle: string, markdown: string): ExtractedCard[] {
-  if (!markdown || !markdown.trim()) return []
+export function extractStructuredAtomsAndProse(
+  articleTitle: string,
+  markdown: string,
+): StructuredExtractionResult {
+  if (!markdown || !markdown.trim()) {
+    return {
+      structuralCards: [],
+      structuralItems: [],
+      cardTextsForDedup: [],
+      tableDedupTexts: [],
+      proseInputs: [],
+      coveredH2Sections: new Set(),
+      cleanMarkdown: '',
+    }
+  }
 
   const title = articleTitle.trim() || 'Artículo'
-  const cards: ExtractedCard[] = []
+  const structuralItems: StructuredExtractionItem[] = []
   const seenKeys = new Set<string>()
   const coveredH2Sections = new Set<string>()
   const cardTextsForDedup: string[] = []
+  const tableDedupTexts: string[] = []
 
   function addCard(
     front: string,
     back: string,
     h2Section?: string,
+    leafSection?: string,
     dedupTextOverride?: string,
   ): boolean {
-    const cleanFront = front.replace(/\s+/g, ' ').trim()
-    const cleanBack = back.trim()
+    const candidate = normalizeCardCandidate(front, back)
+    if (!candidate || seenKeys.has(candidate.key)) return false
+    seenKeys.add(candidate.key)
 
-    if (cleanFront.length < 5 || cleanBack.length < 3) return false
-    const key = `${cleanFront.toLowerCase()}:::${cleanBack.toLowerCase()}`
-    if (seenKeys.has(key)) return false
-    seenKeys.add(key)
-
-    cards.push({
-      front: cleanFront,
-      back: cleanBack,
+    const card: ExtractedCard = {
+      front: candidate.front,
+      back: candidate.back,
       sourceType: 'structural',
+    }
+    structuralItems.push({
+      card,
+      h2Section: h2Section || title,
+      leafSection: leafSection || h2Section || title,
     })
-    cardTextsForDedup.push(dedupTextOverride || `${cleanFront} ${cleanBack}`)
+    cardTextsForDedup.push(dedupTextOverride || `${candidate.front} ${candidate.back}`)
     if (h2Section) {
       coveredH2Sections.add(normalizeSectionKey(h2Section))
     }
@@ -255,6 +301,7 @@ export function extractCardsFromMarkdown(articleTitle: string, markdown: string)
       j++
     }
     const h2 = cleanLines[i].h2Section
+    const leaf = cleanLines[i].leafSection
     i = j - 1
 
     const resolved = resolveBracketCallout(firstLine, bodyLines)
@@ -267,7 +314,7 @@ export function extractCardsFromMarkdown(articleTitle: string, markdown: string)
           : resolved.hasCustomTitle
             ? `${title} — 💡 ${resolved.title}`
             : `${title} — 💡 Perla Clínica`
-      addCard(front, resolved.text, h2)
+      addCard(front, resolved.text, h2, leaf)
       continue
     }
 
@@ -282,7 +329,7 @@ export function extractCardsFromMarkdown(articleTitle: string, markdown: string)
     const front = resolved.hasCustomTitle
       ? `${title} — ${categoryPrefix}: ${resolved.title}`
       : `${title} — ${categoryPrefix}`
-    addCard(front, resolved.text, h2)
+    addCard(front, resolved.text, h2, leaf)
   }
 
   // 3. Listas con conceptos en negrita (estrictamente en una línea, con separador real)
@@ -301,7 +348,12 @@ export function extractCardsFromMarkdown(articleTitle: string, markdown: string)
     const term = m[1].replace(/:$/, '').trim()
     const definition = m[2].replace(/^[,;:\s]+/, '').trim()
     if (term.length >= 3 && definition.length >= 5) {
-      addCard(`${title} — ¿Qué es / Qué indica **${term}**?`, definition, lineObj.h2Section)
+      addCard(
+        `${title} — ¿Qué es / Qué indica **${term}**?`,
+        definition,
+        lineObj.h2Section,
+        lineObj.leafSection,
+      )
     }
   }
 
@@ -337,7 +389,18 @@ export function extractCardsFromMarkdown(articleTitle: string, markdown: string)
           })
           .join('\n')
         const front = `${title} — ${term} (${headers.slice(1).join(', ')})`
-        addCard(front, details, cleanLines[rowIndex].h2Section, cols.join(' '))
+        const rowDedupText = cols.join(' ')
+        if (
+          addCard(
+            front,
+            details,
+            cleanLines[rowIndex].h2Section,
+            cleanLines[rowIndex].leafSection,
+            rowDedupText,
+          )
+        ) {
+          tableDedupTexts.push(rowDedupText)
+        }
       }
       rowIndex++
     }
@@ -394,7 +457,7 @@ export function extractCardsFromMarkdown(articleTitle: string, markdown: string)
           leafSection,
         )
         const back = listItems.map((it) => `- ${it}`).join('\n')
-        addCard(front, back, h2Section)
+        addCard(front, back, h2Section, leafSection)
         i = j - 1
         continue
       }
@@ -418,17 +481,62 @@ export function extractCardsFromMarkdown(articleTitle: string, markdown: string)
     }
   }
 
+  return {
+    structuralCards: structuralItems.map((item) => item.card),
+    structuralItems,
+    cardTextsForDedup,
+    tableDedupTexts,
+    proseInputs,
+    coveredH2Sections,
+    cleanMarkdown,
+  }
+}
+
+/**
+ * Extrae flashcards a partir de la estructura común de un artículo médico en Markdown,
+ * combinando reglas deterministas, listas con oración introductoria, Reverse QG y Cloze estadístico.
+ */
+export function extractCardsFromMarkdown(articleTitle: string, markdown: string): ExtractedCard[] {
+  if (!markdown || !markdown.trim()) return []
+
+  const title = articleTitle.trim() || 'Artículo'
+  const structured = extractStructuredAtomsAndProse(title, markdown)
+  const cards: ExtractedCard[] = [...structured.structuralCards]
+  const seenKeys = new Set<string>(
+    cards.map((c) => `${c.front.toLowerCase()}:::${c.back.toLowerCase()}`),
+  )
+  const coveredH2Sections = new Set<string>(structured.coveredH2Sections)
+
+  function addCard(front: string, back: string, h2Section?: string): void {
+    const candidate = normalizeCardCandidate(front, back)
+    if (!candidate || seenKeys.has(candidate.key)) return
+    seenKeys.add(candidate.key)
+
+    cards.push({
+      front: candidate.front,
+      back: candidate.back,
+      sourceType: 'structural',
+    })
+    if (h2Section) {
+      coveredH2Sections.add(normalizeSectionKey(h2Section))
+    }
+  }
+
   // 6. Prosa de alto rendimiento (TF-IDF + saliencia clínica + Reverse QG + Cloze)
-  const estimate = estimateFlashcardsFromWords(cleanMarkdown)
+  const estimate = estimateFlashcardsFromWords(structured.cleanMarkdown)
   const proseBudget = Math.max(8, estimate.estimatedCards)
-  const proseCards = extractProseCardsStatistical(proseInputs, cardTextsForDedup, proseBudget)
+  const proseCards = extractProseCardsStatistical(
+    structured.proseInputs,
+    structured.cardTextsForDedup,
+    proseBudget,
+  )
 
   for (const pc of proseCards) {
     addCard(pc.front, pc.back, pc.h2Section)
   }
 
   // 7. Fallback controlado para secciones `##` que no generaron tarjetas atómicas
-  const sections = cleanMarkdown.split(/\n(?=##\s+)/)
+  const sections = structured.cleanMarkdown.split(/\n(?=##\s+)/)
   for (const sec of sections) {
     const secLines = sec.trim().split('\n')
     const headLine = secLines[0]
