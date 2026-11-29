@@ -1,0 +1,6 @@
+# scripts/requirements-onnx.txt
+torch>=2.4.0
+transformers>=4.46.0
+optimum[onnxruntime]>=1.23.0
+onnxruntime>=1.19.0
+huggingface-hub>=0.26.0
