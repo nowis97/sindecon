@@ -8,7 +8,7 @@ interface AssetImageProps {
   className?: string
 }
 
-export function AssetImage({ src, alt, caption, className = '' }: AssetImageProps) {
+function useAssetDisplayUrl(src: string): string | null {
   const assetId = src.startsWith('asset://') ? src.slice('asset://'.length) : null
   const [resolvedAsset, setResolvedAsset] = useState<{ id: string; url: string } | null>(null)
 
@@ -37,7 +37,15 @@ export function AssetImage({ src, alt, caption, className = '' }: AssetImageProp
     }
   }, [assetId])
 
-  const displayUrl = assetId ? (resolvedAsset?.id === assetId ? resolvedAsset.url : null) : src
+  return assetId
+    ? resolvedAsset?.id === assetId
+      ? resolvedAsset.url
+      : null
+    : src
+}
+
+export function AssetImage({ src, alt, caption, className = '' }: AssetImageProps) {
+  const displayUrl = useAssetDisplayUrl(src)
 
   if (!displayUrl) {
     return <div className="image-placeholder">Cargando imagen…</div>
@@ -48,5 +56,22 @@ export function AssetImage({ src, alt, caption, className = '' }: AssetImageProp
       <img src={displayUrl} alt={alt || 'Imagen médica'} className="reader-image" />
       {caption && <figcaption className="reader-caption">{caption}</figcaption>}
     </figure>
+  )
+}
+
+/** Imagen dentro de un párrafo (`texto ![alt](asset://id) texto`). */
+export function InlineAssetImage({ src, alt }: { src: string; alt?: string }) {
+  const displayUrl = useAssetDisplayUrl(src)
+
+  if (!displayUrl) {
+    return <span className="image-placeholder">Cargando imagen…</span>
+  }
+
+  return (
+    <img
+      src={displayUrl}
+      alt={alt || 'Imagen médica'}
+      className="reader-image-inline"
+    />
   )
 }

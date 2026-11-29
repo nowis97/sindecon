@@ -2830,6 +2830,20 @@ body {
   background: var(--bg-card);
 }
 
+/* Imagen embebida dentro de un párrafo (Markdown del importador de PDF). */
+.reader-image-inline {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+  margin: 12px auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-subtle);
+  background: var(--bg-card);
+  break-inside: avoid;
+}
+
 /* Prevención de corte de bloques en columnas */
 .article-reader-view .reader-heading,
 .article-reader-view .reader-callout,

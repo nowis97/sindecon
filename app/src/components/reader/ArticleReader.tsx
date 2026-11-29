@@ -9,7 +9,7 @@ import {
   FileOutput,
 } from 'lucide-react'
 import { MermaidViewer } from './MermaidViewer'
-import { AssetImage } from './AssetImage'
+import { AssetImage, InlineAssetImage } from './AssetImage'
 import { PdfDocumentViewer } from './PdfDocumentViewer'
 import { WIKI_LINK_REGEX } from '../../domain/wikiLinks'
 import { stripOuterMarkdownFence } from '../../domain/smartImport'
@@ -1115,7 +1115,7 @@ function renderFormattedInline(
   return <>{parts}</>
 }
 
-function renderBasicFormatting(segment: string): React.ReactNode {
+function renderTextTokens(segment: string): React.ReactNode {
   const tokens = segment.split(/(\*\*.*?\*\*|\*.*?\*|`.*?`)/g)
   return (
     <>
@@ -1137,6 +1137,41 @@ function renderBasicFormatting(segment: string): React.ReactNode {
       })}
     </>
   )
+}
+
+function renderBasicFormatting(segment: string): React.ReactNode {
+  const imageRe = /!\[([^\]]*)\]\(([^)]+)\)/g
+  const images = [...segment.matchAll(imageRe)]
+  if (images.length === 0) return renderTextTokens(segment)
+
+  const parts: React.ReactNode[] = []
+  let lastIndex = 0
+  for (const match of images) {
+    const index = match.index ?? 0
+    if (index > lastIndex) {
+      parts.push(
+        <React.Fragment key={`txt-${lastIndex}`}>
+          {renderTextTokens(segment.slice(lastIndex, index))}
+        </React.Fragment>,
+      )
+    }
+    parts.push(
+      <InlineAssetImage
+        key={`img-${index}`}
+        src={match[2]}
+        alt={match[1]}
+      />,
+    )
+    lastIndex = index + match[0].length
+  }
+  if (lastIndex < segment.length) {
+    parts.push(
+      <React.Fragment key={`txt-${lastIndex}`}>
+        {renderTextTokens(segment.slice(lastIndex))}
+      </React.Fragment>,
+    )
+  }
+  return <>{parts}</>
 }
 
 function renderListItems(
