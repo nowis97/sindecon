@@ -59,6 +59,7 @@ import {
   DOCK_BTN_IDLE,
 } from '../common/ClinicalBottomDock'
 import { ClinicalStationHeader } from '../common/ClinicalStationHeader'
+import { APP_VERSION } from '../../version'
 import { CalendarGuardCard } from '../calendar/CalendarGuardCard'
 import { AlertDialog } from '../common/DialogModal'
 
@@ -496,6 +497,8 @@ export function Dashboard({
                   <span>
                     {dueFlashcardsCount} {dueFlashcardsCount === 1 ? 'repaso SM-2' : 'repasos SM-2'}
                   </span>
+                  <span>·</span>
+                  <span title="Versión de SINDECON">v{APP_VERSION}</span>
                 </p>
               </div>
             </div>

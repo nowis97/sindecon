@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Sun,
 } from 'lucide-react'
+import { APP_VERSION } from '../../version'
 import type { AuthUser } from '../../domain/auth'
 import { isWebAuthnSupported } from '../../domain/fidoAuth'
 import { useAuth } from '../../hooks/useAuth'
@@ -800,6 +801,9 @@ export function LoginView({
           >
             Política de Privacidad y Uso de Datos Google
           </a>
+          <p className="mt-1 mb-0 font-mono text-[10px]" title="Versión de SINDECON">
+            v{APP_VERSION}
+          </p>
         </footer>
       </div>
       </div>
