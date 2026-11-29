@@ -111,6 +111,14 @@ export function BulkImportModal({
 
   const handleStartImport = async () => {
     if (parsedItems.length === 0 || isImporting) return
+    if (collisionStrategy === 'overwrite') {
+      const folderLabel =
+        folders.find((folder) => folder.id === selectedFolderId)?.title ?? 'la raíz'
+      const confirmed = window.confirm(
+        `Se sobrescribirán los artículos existentes con el mismo título en «${folderLabel}».\n\n¿Continuar?`,
+      )
+      if (!confirmed) return
+    }
     setIsImporting(true)
     setErrorMessage(null)
     setProgress({ current: 0, total: parsedItems.length })

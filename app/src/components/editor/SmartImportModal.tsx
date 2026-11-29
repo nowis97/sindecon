@@ -125,6 +125,12 @@ export function SmartImportModal({
 
   const handleApply = async () => {
     if (!processedMarkdown.trim()) return
+    if (destination === 'replace' && currentArticle) {
+      const confirmed = window.confirm(
+        `¿Reemplazar todo el contenido de «${currentArticle.title}»?\n\nEsta acción no se puede deshacer.`,
+      )
+      if (!confirmed) return
+    }
     setIsProcessing(true)
     setErrorMessage(null)
 
