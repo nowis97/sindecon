@@ -20,7 +20,10 @@ import {
 import { getAssetBlob } from '../db/assets'
 import { sanitizeFileName } from './exportmd'
 import { APUNTES_COLORS } from './gdocs/docxClinicalStyles'
-import { renderMermaidToPngBuffer } from './gdocs/mermaidPngRenderer'
+import {
+  renderMermaidToPngBuffer,
+  sanitizeMermaidSvgForRaster,
+} from './gdocs/mermaidPngRenderer'
 import { WIKI_LINK_REGEX } from './wikiLinks'
 
 export interface PdfBatchArticleInput {
@@ -61,6 +64,7 @@ const FLOW_PAGE_HEIGHT_BUDGET = 1480
 export function normalizePdfText(raw: string): string {
   if (!raw) return ''
   return raw
+    .replace(/<br\s*\/?>/gi, '\n')
     .replace(/[\u2192\u2794\u279C]/g, '->')
     .replace(/\u2190/g, '<-')
     .replace(/\u2194/g, '<->')
@@ -226,19 +230,29 @@ async function blobToPdfImageDataUrl(blob: Blob): Promise<string | null> {
 
   if (typeof document === 'undefined') return null
 
+  let sourceUrl: string
+  let shouldRevoke = false
+  if (mime === 'image/svg+xml') {
+    const rawSvg = await blob.text()
+    const cleanSvg = sanitizeMermaidSvgForRaster(rawSvg)
+    sourceUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleanSvg)}`
+  } else {
+    sourceUrl = URL.createObjectURL(blob)
+    shouldRevoke = true
+  }
+
   return new Promise<string | null>((resolve) => {
-    const url = URL.createObjectURL(blob)
     const img = new Image()
     img.onload = () => {
       try {
-        const w = img.naturalWidth || 600
-        const h = img.naturalHeight || 400
+        const w = Math.max(img.naturalWidth || 600, 1)
+        const h = Math.max(img.naturalHeight || 400, 1)
         const canvas = document.createElement('canvas')
         canvas.width = w
         canvas.height = h
         const ctx = canvas.getContext('2d')
         if (!ctx) {
-          URL.revokeObjectURL(url)
+          if (shouldRevoke) URL.revokeObjectURL(sourceUrl)
           resolve(null)
           return
         }
@@ -246,18 +260,18 @@ async function blobToPdfImageDataUrl(blob: Blob): Promise<string | null> {
         ctx.fillRect(0, 0, w, h)
         ctx.drawImage(img, 0, 0, w, h)
         const pngDataUrl = canvas.toDataURL('image/png')
-        URL.revokeObjectURL(url)
+        if (shouldRevoke) URL.revokeObjectURL(sourceUrl)
         resolve(pngDataUrl)
       } catch {
-        URL.revokeObjectURL(url)
+        if (shouldRevoke) URL.revokeObjectURL(sourceUrl)
         resolve(null)
       }
     }
     img.onerror = () => {
-      URL.revokeObjectURL(url)
+      if (shouldRevoke) URL.revokeObjectURL(sourceUrl)
       resolve(null)
     }
-    img.src = url
+    img.src = sourceUrl
   })
 }
 
@@ -266,17 +280,44 @@ async function defaultResolveImageDataUrl(src: string): Promise<string | null> {
   if (src.startsWith('data:image/png;') || src.startsWith('data:image/jpeg;')) {
     return src
   }
+  if (src.startsWith('data:image/jpg;')) {
+    return `data:image/jpeg;${src.slice('data:image/jpg;'.length)}`
+  }
+  if (src.startsWith('data:image/') || src.startsWith('blob:')) {
+    try {
+      const res = await fetch(src)
+      if (!res.ok) return null
+      return await blobToPdfImageDataUrl(await res.blob())
+    } catch {
+      return null
+    }
+  }
   if (src.startsWith('asset://')) {
     const id = src.slice('asset://'.length)
     const blob = await getAssetBlob(id)
     if (!blob) return null
     return blobToPdfImageDataUrl(blob)
   }
+  if (src.startsWith('https://') || src.startsWith('http://')) {
+    try {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+      const timer = controller ? setTimeout(() => controller.abort(), 2500) : null
+      try {
+        const res = await fetch(src, controller ? { signal: controller.signal } : undefined)
+        if (!res.ok) return null
+        return await blobToPdfImageDataUrl(await res.blob())
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
+    } catch {
+      return null
+    }
+  }
   return null
 }
 
 async function defaultRenderMermaidDataUrl(code: string): Promise<string | null> {
-  const res = await renderMermaidToPngBuffer(code, 2.5)
+  const res = await renderMermaidToPngBuffer(code, 3)
   if (!res) return null
   return `data:image/png;base64,${arrayBufferToBase64(res.buffer)}`
 }
@@ -379,10 +420,15 @@ function buildListNode(
 function computeTableWidths(headers: string[], rows: string[][]): string[] {
   const colCount = Math.max(headers.length, ...rows.map((r) => r.length), 1)
   if (colCount === 1) return ['100%']
+  const minWeight = colCount <= 4 ? 12 : 9
   const weights = Array.from({ length: colCount }, (_, colIdx) => {
-    const headerLen = (headers[colIdx] ?? '').length
-    const maxCellLen = rows.reduce((max, r) => Math.max(max, (r[colIdx] ?? '').length), 0)
-    const effective = Math.min(42, Math.max(headerLen, Math.min(maxCellLen, 36), 6))
+    const headerLen = (headers[colIdx] ?? '').replace(/<br\s*\/?>/gi, ' ').length
+    const maxCellLen = rows.reduce((max, r) => {
+      const cell = (r[colIdx] ?? '').replace(/<br\s*\/?>/gi, '\n')
+      const longestLine = cell.split('\n').reduce((m, line) => Math.max(m, line.length), 0)
+      return Math.max(max, longestLine)
+    }, 0)
+    const effective = Math.min(44, Math.max(headerLen + 2, Math.min(maxCellLen, 38), minWeight))
     return effective
   })
   const total = weights.reduce((a, b) => a + b, 0) || colCount
@@ -894,14 +940,69 @@ function estimateUnitPx(unit: EditorialUnit): number {
   return unit.blocks.reduce((sum, b) => sum + estimateBlockHeight(b), 0)
 }
 
+interface FlowGroup {
+  units: EditorialUnit[]
+  height: number
+  keepTogether: boolean
+}
+
+function buildFlowGroups(units: EditorialUnit[]): FlowGroup[] {
+  const groups: FlowGroup[] = []
+  let i = 0
+  while (i < units.length) {
+    const curr = units[i]
+    const next = units[i + 1]
+    // Mantener siempre unido un encabezado con su imagen, tabla o bloque inmediato
+    if (
+      curr.blocks[0]?.type === 'header' &&
+      next &&
+      next.blocks[0]?.type !== 'header' &&
+      next.kind !== 'hr'
+    ) {
+      const nextHeight = estimateUnitPx(next)
+      groups.push({
+        units: [curr, next],
+        height: estimateUnitPx(curr) + nextHeight,
+        keepTogether: nextHeight <= 420,
+      })
+      i += 2
+      continue
+    }
+    groups.push({
+      units: [curr],
+      height: estimateUnitPx(curr),
+      keepTogether: false,
+    })
+    i += 1
+  }
+  return groups
+}
+
+function renderFlowGroupToPdfNodes(
+  group: FlowGroup,
+  media: { images: Map<string, string>; mermaids: Map<string, string> },
+  maxWidthPt: number,
+): Content[] {
+  const nodes = group.units.flatMap((u) => unitToPdfNodes(u, media, maxWidthPt))
+  if (nodes.length > 1 && group.keepTogether) {
+    return [{ stack: nodes, unbreakable: true }]
+  }
+  return nodes
+}
+
 function balanceFlowChunkToColumns(
   chunk: EditorialUnit[],
   media: { images: Map<string, string>; mermaids: Map<string, string> },
 ): ContentColumns {
-  if (chunk.length === 1) {
+  const groups = buildFlowGroups(chunk)
+
+  if (groups.length <= 1) {
     return {
       columns: [
-        { width: '*', stack: unitToPdfNodes(chunk[0], media, TWO_COL_WIDTH_PT) },
+        {
+          width: '*',
+          stack: groups.flatMap((g) => renderFlowGroupToPdfNodes(g, media, TWO_COL_WIDTH_PT)),
+        },
         { width: '*', text: '' },
       ],
       columnGap: COLUMN_GAP_PT,
@@ -909,32 +1010,28 @@ function balanceFlowChunkToColumns(
     }
   }
 
-  const heights = chunk.map(estimateUnitPx)
-  const total = heights.reduce((a, b) => a + b, 0)
+  const total = groups.reduce((a, g) => a + g.height, 0)
   const target = total / 2
 
-  let bestSplit = Math.ceil(chunk.length / 2)
+  let bestSplit = Math.ceil(groups.length / 2)
   let bestDiff = Infinity
   let acc = 0
 
-  for (let i = 1; i < chunk.length; i++) {
-    acc += heights[i - 1]
-    const prevBlock = chunk[i - 1].blocks[0]
-    // Evitar dejar un título huérfano al final de la columna izquierda
-    const penalty = prevBlock?.type === 'header' ? 300 : 0
-    const diff = Math.abs(target - acc) + penalty
+  for (let i = 1; i < groups.length; i++) {
+    acc += groups[i - 1].height
+    const diff = Math.abs(target - acc)
     if (diff < bestDiff) {
       bestDiff = diff
       bestSplit = i
     }
   }
 
-  const leftNodes = chunk
+  const leftNodes = groups
     .slice(0, bestSplit)
-    .flatMap((u) => unitToPdfNodes(u, media, TWO_COL_WIDTH_PT))
-  const rightNodes = chunk
+    .flatMap((g) => renderFlowGroupToPdfNodes(g, media, TWO_COL_WIDTH_PT))
+  const rightNodes = groups
     .slice(bestSplit)
-    .flatMap((u) => unitToPdfNodes(u, media, TWO_COL_WIDTH_PT))
+    .flatMap((g) => renderFlowGroupToPdfNodes(g, media, TWO_COL_WIDTH_PT))
 
   return {
     columns: [
@@ -1052,14 +1149,24 @@ export async function buildArticlePdfDefinition(
   }
 
   if (options.columns === '1') {
+    let sectionBuffer: EditorialUnit[] = []
+    const flushSection = () => {
+      if (sectionBuffer.length === 0) return
+      const groups = buildFlowGroups(sectionBuffer)
+      for (const group of groups) {
+        appendBodyNodes(renderFlowGroupToPdfNodes(group, media, CONTENT_WIDTH_PT))
+      }
+      sectionBuffer = []
+    }
     for (const unit of units) {
       if (unit.kind === 'hr') {
-        // En SINDECON "---" equivale a salto de hoja en Vista Lector
+        flushSection()
         if (hasBodyContent) pendingPageBreak = true
         continue
       }
-      appendBodyNodes(unitToPdfNodes(unit, media, CONTENT_WIDTH_PT))
+      sectionBuffer.push(unit)
     }
+    flushSection()
   } else {
     let flowBuffer: EditorialUnit[] = []
     const flushBuffer = () => {
@@ -1190,10 +1297,35 @@ export async function buildPdfBatchZip(
   const filenames = buildUniquePdfFilenames(items)
   const pdfMake = await getPdfMakeRuntime()
 
+  // Caché compartida en el lote para evitar re-renderizar imágenes o diagramas repetidos
+  const imageCache = new Map<string, Promise<string | null>>()
+  const mermaidCache = new Map<string, Promise<string | null>>()
+  const resolveBase = helpers.resolveImageDataUrl ?? defaultResolveImageDataUrl
+  const renderMermaidBase = helpers.renderMermaidDataUrl ?? defaultRenderMermaidDataUrl
+
+  const batchHelpers: PdfBatchAssetHelpers = {
+    ...helpers,
+    resolveImageDataUrl: (src) => {
+      const cached = imageCache.get(src)
+      if (cached) return cached
+      const p = resolveBase(src)
+      imageCache.set(src, p)
+      return p
+    },
+    renderMermaidDataUrl: (code) => {
+      const key = code.trim()
+      const cached = mermaidCache.get(key)
+      if (cached) return cached
+      const p = renderMermaidBase(code)
+      mermaidCache.set(key, p)
+      return p
+    },
+  }
+
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
     helpers.onProgress?.({ current: i + 1, total: items.length, title: item.title })
-    const docDef = await buildArticlePdfDefinition(item, options, helpers)
+    const docDef = await buildArticlePdfDefinition(item, options, batchHelpers)
     const created = pdfMake.createPdf(docDef)
     const rawBuffer = await created.getBuffer()
     const bytes = rawBuffer instanceof Uint8Array ? rawBuffer : new Uint8Array(rawBuffer)

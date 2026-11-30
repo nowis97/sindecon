@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Maximize2, X } from 'lucide-react'
+import { enqueueMermaidRender } from '../../domain/gdocs/mermaidPngRenderer'
 
 let mermaidIdCounter = 0
 
@@ -23,9 +24,6 @@ export async function getMermaid() {
   return mermaidInitPromise
 }
 
-// Cola secuencial de renderizado para evitar colisiones internas en el DOM de Mermaid
-let renderQueue = Promise.resolve()
-
 export async function renderMermaidSvg(code: string): Promise<string> {
   const trimmed = code.trim()
   if (!trimmed) return ''
@@ -33,23 +31,14 @@ export async function renderMermaidSvg(code: string): Promise<string> {
   const cached = mermaidSvgCache.get(trimmed)
   if (cached) return cached
 
-  return new Promise<string>((resolve, reject) => {
-    renderQueue = renderQueue.then(async () => {
-      const existing = mermaidSvgCache.get(trimmed)
-      if (existing) {
-        resolve(existing)
-        return
-      }
-      try {
-        const mermaid = await getMermaid()
-        const id = `reader-mmd-${++mermaidIdCounter}-${Date.now()}`
-        const { svg } = await mermaid.render(id, trimmed)
-        mermaidSvgCache.set(trimmed, svg)
-        resolve(svg)
-      } catch (err) {
-        reject(err)
-      }
-    })
+  return enqueueMermaidRender(async () => {
+    const existing = mermaidSvgCache.get(trimmed)
+    if (existing) return existing
+    const mermaid = await getMermaid()
+    const id = `reader-mmd-${++mermaidIdCounter}-${Date.now()}`
+    const { svg } = await mermaid.render(id, trimmed)
+    mermaidSvgCache.set(trimmed, svg)
+    return svg
   })
 }
 

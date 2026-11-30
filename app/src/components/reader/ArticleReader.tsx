@@ -441,15 +441,33 @@ export function parseMarkdownBlocks(md: string): Block[] {
   if (!md) return []
   // Normalizar tags <br /> / <br> generados por ProseMirror/Milkdown, espacios y caracteres escapados por Markdown serializer
   const unwrapped = stripOuterMarkdownFence(md)
-  const normalizedMd = unwrapped
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/\\+:/g, ':')
-    .replace(/\\+\|/g, '|')
-    .replace(/\\+\[/g, '[')
-    .replace(/\\+\]/g, ']')
-    .replace(/\\+(\r?\n)/g, '$1')
-    .replace(/\\+([>@#\-*+])/g, '$1')
+  const preLines = unwrapped.split(/\r?\n/)
+  let insideFence = false
+  const processedLines = preLines.map((rawLine) => {
+    const t = rawLine.trim()
+    if (t.startsWith('```')) {
+      insideFence = !insideFence
+      return rawLine
+    }
+    if (insideFence) return rawLine
+
+    const cleaned = rawLine
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/\\+:/g, ':')
+      .replace(/\\+\|/g, '|')
+      .replace(/\\+\[/g, '[')
+      .replace(/\\+\]/g, ']')
+      .replace(/\\+([>@#\-*+])/g, '$1')
+      // Si el editor pegó dos filas de tabla con <br/> entre pipes ("| ... |<br/>| ... |"), restaurar salto de fila
+      .replace(/(\|\s*)<br\s*\/?>(\s*\|)/gi, '$1\n$2')
+
+    // Conservar <br/> dentro de una fila de tabla Markdown para no partir la fila antes de parsear celdas
+    if (/^\s*\|.*\|\s*$/.test(cleaned)) {
+      return cleaned
+    }
+    return cleaned.replace(/<br\s*\/?>/gi, '\n')
+  })
+  const normalizedMd = processedLines.join('\n').replace(/\\+(\r?\n)/g, '$1')
   const rawLines = normalizedMd.split(/\r?\n/)
   const blocks: Block[] = []
   let pendingFullWidth = false
@@ -1269,10 +1287,13 @@ function renderFormattedInline(
 }
 
 function renderTextTokens(segment: string): React.ReactNode {
-  const tokens = segment.split(/(\*\*.*?\*\*|\*.*?\*|`.*?`)/g)
+  const tokens = segment.split(/(<br\s*\/?>|\*\*.*?\*\*|\*.*?\*|`.*?`)/gi)
   return (
     <>
       {tokens.map((tok, idx) => {
+        if (/^<br\s*\/?>$/i.test(tok)) {
+          return <br key={idx} />
+        }
         if (tok.startsWith('**') && tok.endsWith('**') && tok.length >= 4) {
           return <strong key={idx}>{tok.slice(2, -2)}</strong>
         }

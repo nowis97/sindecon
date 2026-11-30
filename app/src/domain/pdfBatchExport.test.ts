@@ -149,4 +149,82 @@ describe('pdfBatchExport - Múltiples PDFs separados y pie de página', () => {
     expect(parsed2.numPages).toBe(1)
     expect(parsed2.pageTexts[0]).toContain('Página 1')
   })
+
+  it('reutiliza caché de diagramas Mermaid e imágenes en un mismo lote y normaliza <br/> en tablas', async () => {
+    let mermaidRenderCalls = 0
+    let imageResolveCalls = 0
+
+    const sharedMd = [
+      '# Protocolo Repetido',
+      '',
+      '| Fármaco | Dosis |',
+      '| --- | --- |',
+      '| Adrenalina | 1 mg IV<br/>cada 3-5 min |',
+      '',
+      '![ECG](asset://ecg-shared)',
+      '',
+      '```mermaid',
+      'flowchart TD',
+      '  A-->B',
+      '```',
+    ].join('\n')
+
+    const zip = await buildPdfBatchZip(
+      [
+        { id: 'r1', title: 'Nota 1', markdown: sharedMd },
+        { id: 'r2', title: 'Nota 2', markdown: sharedMd },
+      ],
+      { columns: '2', includeHeader: true, includeTags: false },
+      {
+        resolveImageDataUrl: async () => {
+          imageResolveCalls++
+          return SAMPLE_PNG_DATA_URL
+        },
+        renderMermaidDataUrl: async () => {
+          mermaidRenderCalls++
+          return SAMPLE_PNG_DATA_URL
+        },
+      },
+    )
+
+    expect(imageResolveCalls).toBe(1)
+    expect(mermaidRenderCalls).toBe(1)
+
+    const bytes1 = await zip.file('Nota 1.pdf')!.async('uint8array')
+    const parsed = await extractPdfText(bytes1)
+    expect(parsed.pageTexts[0]).not.toContain('<br/>')
+    expect(parsed.pageTexts[0]).toContain('cada 3-5 min')
+  })
+
+  it('agrupa encabezado con imagen siguiente para no dejarlo huérfano en otra columna o página', async () => {
+    const md = [
+      '# Prueba Layout',
+      '',
+      '```mermaid',
+      'flowchart TD',
+      '  A-->B',
+      '```',
+      '',
+      '## Electrocardiograma',
+      '![ECG](asset://ecg-1)',
+      '*FIGURA 1:* Trazado normal.',
+    ].join('\n')
+
+    const def = await buildArticlePdfDefinition(
+      { id: 'orphan-test', title: 'Prueba Layout', markdown: md },
+      { columns: '2', includeHeader: true, includeTags: false },
+      {
+        resolveImageDataUrl: async () => SAMPLE_PNG_DATA_URL,
+        renderMermaidDataUrl: async () => SAMPLE_PNG_DATA_URL,
+      },
+    )
+
+    const content = Array.isArray(def.content) ? def.content : []
+    const lastCol = content[content.length - 1] as { columns?: Array<{ stack?: unknown[] }> }
+    expect(lastCol.columns).toBeDefined()
+    expect(lastCol.columns?.[0]?.stack?.length).toBe(1)
+    const groupedStack = lastCol.columns?.[0]?.stack?.[0] as { unbreakable?: boolean; stack?: unknown[] }
+    expect(groupedStack.unbreakable).toBe(true)
+    expect(groupedStack.stack?.length).toBeGreaterThanOrEqual(2)
+  })
 })
