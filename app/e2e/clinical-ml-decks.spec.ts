@@ -56,7 +56,7 @@ async function installClinicalMlMocks(
         queueMicrotask(() => {
           if (workerFailMessage) {
             this.onmessage?.({
-              data: { id: msg.id, ok: false, type: msg.type, error: workerFailMessage },
+              data: { id: msg.id, ok: false, error: workerFailMessage },
             } as MessageEvent)
             return
           }
@@ -126,7 +126,6 @@ async function onboardWithPin4(page: Page): Promise<void> {
       const req = indexedDB.deleteDatabase('cuaderno-medico')
       req.onsuccess = () => resolve()
       req.onerror = () => resolve()
-      req.onblocked = () => resolve()
     })
   })
   await page.reload()
@@ -225,20 +224,33 @@ async function verifyClozeStudyCard(page: Page): Promise<void> {
   const studyDialog = page.getByRole('dialog', { name: 'Repaso Activo SM-2' })
   await expect(studyDialog).toBeVisible({ timeout: 10000 })
 
+  const progressLabel = studyDialog.getByText(/^Tarjeta \d+ de \d+$/)
+  const showAnswerBtn = studyDialog.getByRole('button', { name: /Mostrar Respuesta/ })
   const frontFace = studyDialog.locator('.flashcard-front')
-  for (let attempt = 0; attempt < 3; attempt++) {
+
+  while (true) {
+    await expect(showAnswerBtn).toBeVisible({ timeout: 10000 })
+    const prevProgress = (await progressLabel.innerText()).trim()
     const frontText = (await frontFace.textContent()) ?? ''
-    if (frontText.includes('prolongación del QT')) {
+    if (frontText.includes('[…]')) {
       break
     }
-    await studyDialog.getByRole('button', { name: /Mostrar Respuesta/ }).click()
+
+    const match = /^Tarjeta (\d+) de (\d+)$/.exec(prevProgress)
+    expect(match).not.toBeNull()
+    const current = Number(match?.[1] ?? 0)
+    const total = Number(match?.[2] ?? 0)
+    expect(current).toBeLessThan(total)
+
+    await showAnswerBtn.click()
     await studyDialog.getByRole('button', { name: /Bueno/ }).click()
+    await expect(progressLabel).not.toHaveText(prevProgress, { timeout: 10000 })
   }
 
   await expect(frontFace).toContainText('[…]')
   await expect(frontFace).toContainText('prolongación del QT')
 
-  await studyDialog.getByRole('button', { name: /Mostrar Respuesta/ }).click()
+  await showAnswerBtn.click()
   await expect(frontFace).toContainText('haloperidol intravenoso')
   await expect(studyDialog.locator('.flashcard-back')).toContainText('haloperidol intravenoso')
 
@@ -414,6 +426,9 @@ test.describe('Mazos ML Clínico ONNX (Artículo y Carpeta)', () => {
 
     await page.getByRole('button', { name: 'Abrir Urgencias ML' }).click()
     await page.getByRole('button', { name: 'Intoxicación Aguda' }).first().click()
+    await expect(
+      page.getByRole('region', { name: 'Vista de lectura de ficha clínica' }),
+    ).toContainText('prolongación del QT', { timeout: 10000 })
 
     await page.getByRole('button', { name: 'Flashcards' }).click()
     await page.getByRole('button', { name: /Generar Flashcards con IA/ }).click()
@@ -470,6 +485,9 @@ test.describe('Mazos ML Clínico ONNX (Artículo y Carpeta)', () => {
 
     await page.getByRole('button', { name: 'Abrir Toxicología ML' }).click()
     await page.getByRole('button', { name: 'Manejo Inicial' }).first().click()
+    await expect(
+      page.getByRole('region', { name: 'Vista de lectura de ficha clínica' }),
+    ).toContainText('Asegurar vía aérea', { timeout: 10000 })
 
     await page.getByRole('button', { name: 'Flashcards' }).click()
     await page.getByRole('button', { name: /Generar Flashcards con IA/ }).click()
