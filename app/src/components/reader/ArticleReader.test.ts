@@ -896,6 +896,56 @@ describe('Perlas con nombre dado y entre corchetes (Opción A con respaldo)', ()
     expect(html).toContain('Archivo: cap67_p01_1.png')
     expect(html).toContain('<figcaption class="reader-caption">')
   })
+
+  it('extrae imágenes pegadas dentro de citas > o dentro de > [!IMAGEN] para no envolverlas en reader-blockquote', () => {
+    const md = [
+      '# Estudio HSG',
+      '',
+      '> ![HSG comparativa](https://example.com/hsg.png)',
+      '> *FIGURA:* Hallazgos tubáricos.',
+      '',
+      '> [!IMAGEN]',
+      '> ![Ecografía TV](https://example.com/eco.png)',
+      '',
+      '> Cita médica real sin imágenes.',
+    ].join('\n')
+
+    const parsed = parseMarkdownBlocks(md)
+    expect(parsed[1]).toMatchObject({
+      type: 'image',
+      alt: 'HSG comparativa',
+      src: 'https://example.com/hsg.png',
+    })
+    expect(parsed[2]).toMatchObject({
+      type: 'paragraph',
+      variant: 'caption',
+      text: '*FIGURA:* Hallazgos tubáricos.',
+    })
+    expect(parsed[3]).toMatchObject({
+      type: 'image',
+      alt: 'Ecografía TV',
+      src: 'https://example.com/eco.png',
+    })
+    expect(parsed[4]).toMatchObject({
+      type: 'blockquote',
+      text: 'Cita médica real sin imágenes.',
+    })
+
+    const html = renderToStaticMarkup(
+      React.createElement(ArticleReader, {
+        markdown: md,
+        onWikiLinkClick: () => {},
+        articleTitle: 'Estudio HSG',
+        isPrintView: true,
+        suppressDocHeader: true,
+      }),
+    )
+
+    expect(html).not.toContain('reader-image-placeholder')
+    expect(html.match(/class="reader-blockquote"/g)).toHaveLength(1)
+    expect(html).toContain('<img src="https://example.com/hsg.png"')
+    expect(html).toContain('<img src="https://example.com/eco.png"')
+  })
 })
 
 
