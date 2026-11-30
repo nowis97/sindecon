@@ -1,4 +1,5 @@
 ﻿import { useEffect, useRef, useState, useCallback, useMemo, lazy, Suspense } from 'react'
+import { Loader2, Printer, SkipForward, X } from 'lucide-react'
 import {
   useAllNodes,
   useArticle,
@@ -83,6 +84,7 @@ import {
   preloadMermaidInArticles,
   waitForPrintReady,
 } from './utils/printUtils'
+import { sanitizeFileName } from './domain/exportmd'
 
 type PromptState =
   | {
@@ -232,6 +234,16 @@ function App() {
   const [bulkPrintState, setBulkPrintState] = useState<{
     active: boolean
     items: Array<{ node: NodeRow; article?: ArticleRow }>
+    options: BulkExportPdfOptions
+  } | null>(null)
+  const [pdfBatchProgress, setPdfBatchProgress] = useState<{
+    current: number
+    total: number
+    title: string
+  } | null>(null)
+  const [separatePrintQueue, setSeparatePrintQueue] = useState<{
+    items: Array<{ node: NodeRow; article?: ArticleRow }>
+    index: number
     options: BulkExportPdfOptions
   } | null>(null)
 
@@ -419,6 +431,67 @@ function App() {
     setIsBulkExportPdfOpen(true)
   }
 
+  const printQueueItemAt = useCallback(
+    async (
+      items: Array<{ node: NodeRow; article?: ArticleRow }>,
+      index: number,
+      options: BulkExportPdfOptions,
+    ) => {
+      const current = items[index]
+      if (!current) {
+        setSeparatePrintQueue(null)
+        return
+      }
+
+      const md = current.article?.body_md || ''
+      await preloadMermaidInArticles([md])
+      setBulkPrintState({
+        active: true,
+        items: [current],
+        options: { ...options, pageBreakBetween: false },
+      })
+
+      const previousTitle = document.title
+      const cleanTitle = sanitizeFileName(current.node.title || 'Artículo')
+      document.title = cleanTitle
+
+      document.body.classList.remove('print-columns-1', 'print-columns-2', 'print-break-between')
+      document.body.classList.add(
+        'printing-active',
+        options.columns === '2' ? 'print-columns-2' : 'print-columns-1',
+      )
+
+      let cleaned = false
+      const finishPrint = () => {
+        if (cleaned) return
+        cleaned = true
+        document.body.classList.remove(
+          'printing-active',
+          'print-columns-1',
+          'print-columns-2',
+          'print-break-between',
+        )
+        document.title = previousTitle
+        setBulkPrintState(null)
+        window.removeEventListener('afterprint', finishPrint)
+
+        if (index + 1 < items.length) {
+          setSeparatePrintQueue({ items, index: index + 1, options })
+        } else {
+          setSeparatePrintQueue(null)
+          setToastMessage(`Cola de exportación completada (${items.length} PDFs)`)
+        }
+      }
+
+      window.addEventListener('afterprint', finishPrint)
+      await waitForPrintReady('print-bulk-document')
+      document.title = cleanTitle
+      window.print()
+      setTimeout(finishPrint, 1200)
+    },
+    [],
+  )
+
   const handleConfirmBulkExportPdf = async (
     selectedNodeIds: string[],
     options: BulkExportPdfOptions,
@@ -431,6 +504,53 @@ function App() {
       const articleMap = new Map(articles.map((a) => [a.node_id, a]))
       const selectedNodes = nodes.filter((n) => selectedNodeIds.includes(n.id))
       const items = selectedNodes.map((node) => ({ node, article: articleMap.get(node.id) }))
+
+      if (options.exportMode === 'separate-zip') {
+        const batchInputs = items.map(({ node, article: artItem }) => ({
+          id: node.id,
+          title: node.title,
+          markdown: artItem?.body_md ?? '',
+          folderPath:
+            pathTo(nodes, node.id)
+              .slice(0, -1)
+              .map((n) => n.title)
+              .join(' · ') || undefined,
+          tags: artItem?.tags ?? [],
+        }))
+
+        setPdfBatchProgress({
+          current: 0,
+          total: batchInputs.length,
+          title: 'Preparando PDFs…',
+        })
+        try {
+          const { downloadPdfBatchZip } = await import('./domain/pdfBatchExport')
+          await downloadPdfBatchZip(
+            batchInputs,
+            options.compilationTitle || 'Apuntes-SINDECON',
+            {
+              columns: options.columns,
+              includeHeader: options.includeHeader,
+              includeTags: options.includeTags,
+            },
+            {
+              onProgress: (prog) => setPdfBatchProgress(prog),
+            },
+          )
+          setToastMessage(
+            `ZIP descargado con ${batchInputs.length} ${batchInputs.length === 1 ? 'PDF separado' : 'PDFs separados'}`,
+          )
+        } finally {
+          setPdfBatchProgress(null)
+        }
+        return
+      }
+
+      if (options.exportMode === 'separate-print') {
+        setSeparatePrintQueue({ items, index: 0, options })
+        await printQueueItemAt(items, 0, options)
+        return
+      }
 
       // 1. Precargar y renderizar en caché todos los diagramas mermaid de los artículos
       const markdowns = items.map((it) => it.article?.body_md || '')
@@ -475,7 +595,8 @@ function App() {
       window.print()
       setTimeout(cleanupPrint, 1000)
     } catch (err) {
-      console.error('Error preparando compendio PDF:', err)
+      console.error('Error preparando exportación PDF:', err)
+      setPdfBatchProgress(null)
       setToastMessage('Ocurrió un error al preparar los artículos para exportar a PDF')
     }
   }
@@ -1392,6 +1513,86 @@ function App() {
           }
         }}
       />
+
+      {/* Progreso de generación de ZIP con PDFs separados */}
+      {pdfBatchProgress && (
+        <div
+          className="bulk-print-queue-bar fixed right-4 bottom-20 left-4 z-[70] mx-auto flex max-w-md items-center gap-3 rounded-2xl border border-[var(--ch-border-strong)] bg-[var(--ch-bg-elevated)] px-4 py-3 text-[var(--ch-text-primary)] shadow-[var(--ch-shadow-modal)] sm:left-auto"
+          role="status"
+          aria-live="polite"
+        >
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--ch-accent)]" />
+          <div className="min-w-0 flex-1">
+            <strong className="block font-display text-xs font-semibold">
+              Generando ZIP ({pdfBatchProgress.current}/{pdfBatchProgress.total})
+            </strong>
+            <span className="block truncate text-[11px] text-[var(--ch-text-muted)]">
+              {pdfBatchProgress.title}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Cola guiada para exportar PDFs separados con Imprimir/Guardar PDF */}
+      {separatePrintQueue && separatePrintQueue.items[separatePrintQueue.index] && (
+        <div
+          className="bulk-print-queue-bar fixed right-4 bottom-20 left-4 z-[70] mx-auto flex max-w-lg flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ch-border-strong)] bg-[var(--ch-bg-elevated)] px-4 py-3 text-[var(--ch-text-primary)] shadow-[var(--ch-shadow-modal)] sm:left-auto"
+          role="region"
+          aria-label="Cola de exportación PDF separada"
+        >
+          <div className="min-w-0 flex-1">
+            <span className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--ch-accent)]">
+              PDF {separatePrintQueue.index + 1} de {separatePrintQueue.items.length}
+            </span>
+            <strong className="block truncate font-display text-xs font-semibold">
+              {separatePrintQueue.items[separatePrintQueue.index].node.title}
+            </strong>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--ch-accent-solid)] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-95"
+              onClick={() =>
+                void printQueueItemAt(
+                  separatePrintQueue.items,
+                  separatePrintQueue.index,
+                  separatePrintQueue.options,
+                )
+              }
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>Guardar PDF</span>
+            </button>
+            <button
+              type="button"
+              className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--ch-border-subtle)] bg-[var(--ch-bg-secondary)] px-2.5 text-xs font-medium text-[var(--ch-text-secondary)] hover:text-[var(--ch-text-primary)]"
+              onClick={() => {
+                if (separatePrintQueue.index + 1 < separatePrintQueue.items.length) {
+                  setSeparatePrintQueue({
+                    ...separatePrintQueue,
+                    index: separatePrintQueue.index + 1,
+                  })
+                } else {
+                  setSeparatePrintQueue(null)
+                }
+              }}
+              title="Omitir este apunte y pasar al siguiente"
+            >
+              <SkipForward className="h-3.5 w-3.5" />
+              <span>Saltar</span>
+            </button>
+            <button
+              type="button"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--ch-border-subtle)] bg-[var(--ch-bg-secondary)] text-[var(--ch-text-muted)] hover:text-[var(--ch-text-primary)]"
+              onClick={() => setSeparatePrintQueue(null)}
+              aria-label="Cerrar cola de impresión"
+              title="Cerrar cola"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Aviso Flotante de Actualización PWA */}
       <UpdateToast

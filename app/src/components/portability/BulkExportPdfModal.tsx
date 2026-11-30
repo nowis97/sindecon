@@ -8,6 +8,8 @@ import {
   Columns2,
   Check,
   X,
+  FileArchive,
+  Layers,
 } from 'lucide-react'
 import type { NodeRow } from '../../db/db'
 import { db } from '../../db/db'
@@ -20,7 +22,10 @@ import {
   CLINICAL_FIELD_CLASS,
 } from '../common/DialogModal'
 
+export type BulkPdfExportMode = 'compendium' | 'separate-zip' | 'separate-print'
+
 export interface BulkExportPdfOptions {
+  exportMode: BulkPdfExportMode
   columns: '1' | '2'
   includeHeader: boolean
   includeTags: boolean
@@ -39,6 +44,7 @@ export interface BulkExportPdfModalProps {
 
 const PDF_LAYOUT_KEY = 'sindecon_pdf_layout_columns'
 const BULK_PAGE_BREAK_KEY = 'sindecon_bulk_pdf_page_break'
+const BULK_EXPORT_MODE_KEY = 'sindecon_bulk_pdf_mode'
 
 /**
  * Filtra los artículos según los criterios de búsqueda por texto, carpeta y etiqueta.
@@ -99,6 +105,7 @@ export const BulkExportPdfModal: React.FC<BulkExportPdfModalProps> = ({
   initialSelectedIds = null,
   onConfirmExport,
 }) => {
+  const [exportMode, setExportMode] = useState<BulkPdfExportMode>('compendium')
   const [columns, setColumns] = useState<'1' | '2'>('2')
   const [includeHeader, setIncludeHeader] = useState(true)
   const [includeTags, setIncludeTags] = useState(true)
@@ -156,6 +163,10 @@ export const BulkExportPdfModal: React.FC<BulkExportPdfModalProps> = ({
         const savedBreak = localStorage.getItem(BULK_PAGE_BREAK_KEY)
         if (savedBreak !== null) {
           setPageBreakBetween(savedBreak === 'true')
+        }
+        const savedMode = localStorage.getItem(BULK_EXPORT_MODE_KEY)
+        if (savedMode === 'compendium' || savedMode === 'separate-zip' || savedMode === 'separate-print') {
+          setExportMode(savedMode)
         }
       } catch {}
 
@@ -255,9 +266,17 @@ export const BulkExportPdfModal: React.FC<BulkExportPdfModalProps> = ({
     } catch {}
   }
 
+  const handleSelectExportMode = (mode: BulkPdfExportMode) => {
+    setExportMode(mode)
+    try {
+      localStorage.setItem(BULK_EXPORT_MODE_KEY, mode)
+    } catch {}
+  }
+
   const handleConfirm = () => {
     if (selectedIds.size === 0) return
     onConfirmExport(Array.from(selectedIds), {
+      exportMode,
       columns,
       includeHeader,
       includeTags,
@@ -266,12 +285,19 @@ export const BulkExportPdfModal: React.FC<BulkExportPdfModalProps> = ({
     })
   }
 
+  const confirmLabel =
+    exportMode === 'separate-zip'
+      ? `Descargar ZIP (${selectedIds.size} ${selectedIds.size === 1 ? 'PDF' : 'PDFs'})`
+      : exportMode === 'separate-print'
+        ? `Iniciar cola (${selectedIds.size} ${selectedIds.size === 1 ? 'PDF' : 'PDFs'})`
+        : `Imprimir Compendio (${selectedIds.size} ${selectedIds.size === 1 ? 'nota' : 'notas'})`
+
   return (
     <BaseModal
       isOpen={isOpen}
       onClose={onClose}
       title="Exportación Masiva a PDF"
-      subtitle="Combina múltiples protocolos médicos en un único compendio clínico."
+      subtitle="Exporta cada artículo en su propio PDF separado (ZIP o impresión uno por uno) o únelos en un compendio."
       icon={<Printer className="h-5 w-5" />}
       maxWidthClass="max-w-3xl"
       footer={
@@ -285,32 +311,101 @@ export const BulkExportPdfModal: React.FC<BulkExportPdfModalProps> = ({
             disabled={selectedIds.size === 0}
             onClick={handleConfirm}
           >
-            <Printer className="h-3.5 w-3.5" />
-            <span>
-              Imprimir Compendio ({selectedIds.size} {selectedIds.size === 1 ? 'nota' : 'notas'})
-            </span>
+            {exportMode === 'separate-zip' ? (
+              <FileArchive className="h-3.5 w-3.5" />
+            ) : (
+              <Printer className="h-3.5 w-3.5" />
+            )}
+            <span>{confirmLabel}</span>
           </button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
-        {/* Compilation Title */}
-        <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="compilation-title-input"
-            className="text-xs font-semibold text-[var(--ch-text-secondary)]"
+        {/* Export Mode Selector */}
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <button
+            type="button"
+            onClick={() => handleSelectExportMode('separate-zip')}
+            className={`flex items-start gap-2.5 rounded-2xl border p-3 text-left transition ${
+              exportMode === 'separate-zip'
+                ? 'border-[var(--ch-accent)] bg-[var(--ch-accent-soft)]'
+                : 'border-[var(--ch-border-subtle)] bg-[var(--ch-bg-secondary)]/50 hover:border-[var(--ch-accent)]/50'
+            }`}
           >
-            Título del compendio (nombre sugerido del PDF)
-          </label>
-          <input
-            id="compilation-title-input"
-            type="text"
-            className={PILL_INPUT_CLASS}
-            value={compilationTitle}
-            onChange={(e) => setCompilationTitle(e.target.value)}
-            placeholder="Ej. Compendio de Infectología Pediátrica"
-          />
+            <FileArchive className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ch-accent)]" />
+            <div>
+              <strong className="block font-display text-xs font-semibold text-[var(--ch-text-primary)]">
+                ZIP (PDFs separados)
+              </strong>
+              <span className="text-[11px] text-[var(--ch-text-muted)]">
+                1 clic: un .pdf por apunte con pie Página X de Y.
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectExportMode('separate-print')}
+            className={`flex items-start gap-2.5 rounded-2xl border p-3 text-left transition ${
+              exportMode === 'separate-print'
+                ? 'border-[var(--ch-accent)] bg-[var(--ch-accent-soft)]'
+                : 'border-[var(--ch-border-subtle)] bg-[var(--ch-bg-secondary)]/50 hover:border-[var(--ch-accent)]/50'
+            }`}
+          >
+            <Printer className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ch-accent)]" />
+            <div>
+              <strong className="block font-display text-xs font-semibold text-[var(--ch-text-primary)]">
+                Cola de impresión (1 a 1)
+              </strong>
+              <span className="text-[11px] text-[var(--ch-text-muted)]">
+                Fidelidad 100% Modo Vista (KaTeX y SVG) archivo por archivo.
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectExportMode('compendium')}
+            className={`flex items-start gap-2.5 rounded-2xl border p-3 text-left transition ${
+              exportMode === 'compendium'
+                ? 'border-[var(--ch-accent)] bg-[var(--ch-accent-soft)]'
+                : 'border-[var(--ch-border-subtle)] bg-[var(--ch-bg-secondary)]/50 hover:border-[var(--ch-accent)]/50'
+            }`}
+          >
+            <Layers className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ch-accent)]" />
+            <div>
+              <strong className="block font-display text-xs font-semibold text-[var(--ch-text-primary)]">
+                Compendio único (juntos)
+              </strong>
+              <span className="text-[11px] text-[var(--ch-text-muted)]">
+                Combina todos los artículos en un solo PDF.
+              </span>
+            </div>
+          </button>
         </div>
+
+        {/* Archive / Compilation Title */}
+        {exportMode !== 'separate-print' && (
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor="compilation-title-input"
+              className="text-xs font-semibold text-[var(--ch-text-secondary)]"
+            >
+              {exportMode === 'separate-zip'
+                ? 'Nombre del archivo .zip (cada PDF usará el título de su apunte)'
+                : 'Título del compendio (nombre sugerido del PDF)'}
+            </label>
+            <input
+              id="compilation-title-input"
+              type="text"
+              className={PILL_INPUT_CLASS}
+              value={compilationTitle}
+              onChange={(e) => setCompilationTitle(e.target.value)}
+              placeholder="Ej. Compendio de Infectología Pediátrica"
+            />
+          </div>
+        )}
 
         {/* Filters */}
         <div className="grid grid-cols-1 gap-3 rounded-2xl border border-[var(--ch-border-subtle)] bg-[var(--ch-bg-secondary)]/60 p-3.5 sm:grid-cols-3">
@@ -514,15 +609,17 @@ export const BulkExportPdfModal: React.FC<BulkExportPdfModalProps> = ({
 
         {/* Compilation Options */}
         <div className="flex flex-col gap-2 rounded-2xl border border-[var(--ch-border-subtle)] bg-[var(--ch-bg-secondary)]/50 p-3">
-          <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-[var(--ch-text-primary)]">
-            <input
-              type="checkbox"
-              checked={pageBreakBetween}
-              onChange={(e) => handleTogglePageBreak(e.target.checked)}
-              className="h-4 w-4 accent-[var(--ch-accent)]"
-            />
-            <span>Separar cada artículo en una página nueva (salto de página)</span>
-          </label>
+          {exportMode === 'compendium' && (
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-[var(--ch-text-primary)]">
+              <input
+                type="checkbox"
+                checked={pageBreakBetween}
+                onChange={(e) => handleTogglePageBreak(e.target.checked)}
+                className="h-4 w-4 accent-[var(--ch-accent)]"
+              />
+              <span>Separar cada artículo en una página nueva (salto de página)</span>
+            </label>
+          )}
           <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-[var(--ch-text-primary)]">
             <input
               type="checkbox"
