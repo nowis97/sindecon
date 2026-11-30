@@ -118,6 +118,13 @@ function pushResolvedCallout(
   }
 
   if (resolved.directive === 'image-placeholder') {
+    const innerSource = (rawInnerMarkdown ?? resolved.text).trim()
+    if (/!\[[^\]]*\]\([^)]+\)/.test(innerSource)) {
+      for (const ib of parseMarkdownBlocks(innerSource)) {
+        pushBlock(ib)
+      }
+      return false
+    }
     pushBlock({
       type: 'image-placeholder',
       title: resolved.title,
@@ -164,6 +171,17 @@ function isFigureCaptionLine(trimmed: string): boolean {
 function extractSubtitleMarker(trimmed: string): string | null {
   const m = trimmed.match(/^@SUBT[IÍ]TULO\s*:\s*(.*)$/i)
   return m ? m[1].trim() : null
+}
+
+function matchStandaloneImageLine(trimmed: string): { alt: string; src: string } | null {
+  const m = trimmed.match(/^!\[(.*?)\]\((.*?)\)$/)
+  if (!m) return null
+  const rawSrc = m[2].trim()
+  const titleMatch = rawSrc.match(/^(\S+)\s+(?:"[^"]*"|'[^']*')$/)
+  return {
+    alt: m[1],
+    src: titleMatch ? titleMatch[1] : rawSrc,
+  }
 }
 
 function extractRefMarker(trimmed: string): string | null {
@@ -518,12 +536,12 @@ export function parseMarkdownBlocks(md: string): Block[] {
     }
 
     // 5. Imágenes standalone ![alt](src)
-    const imgMatch = trimmed.match(/^!\[(.*?)\]\((.*?)\)$/)
+    const imgMatch = matchStandaloneImageLine(trimmed)
     if (imgMatch) {
       pushBlock({
         type: 'image',
-        alt: imgMatch[1],
-        src: imgMatch[2],
+        alt: imgMatch.alt,
+        src: imgMatch.src,
       })
       i++
       continue
@@ -550,6 +568,41 @@ export function parseMarkdownBlocks(md: string): Block[] {
           .filter(Boolean)
           .join('\n')
         pendingFullWidth = pushResolvedCallout(resolvedCallout, pushBlock, rawInner) || pendingFullWidth
+      } else if (quoteLines.some((ql) => matchStandaloneImageLine(ql.trim()) !== null)) {
+        // Si alguien pegó una imagen dentro de una cita `>` (p. ej. al reemplazar `> [!IMAGEN]`),
+        // promoverla fuera del blockquote para no dibujarle el cuadro gris-azulado de cita.
+        let textAcc: string[] = []
+        const flushQuoteText = () => {
+          const joined = textAcc.join('\n').trim()
+          if (joined) {
+            pushBlock({
+              type: 'blockquote',
+              text: joined,
+            })
+          }
+          textAcc = []
+        }
+        for (const ql of quoteLines) {
+          const qt = ql.trim()
+          const quoteImg = matchStandaloneImageLine(qt)
+          if (quoteImg) {
+            flushQuoteText()
+            pushBlock({
+              type: 'image',
+              alt: quoteImg.alt,
+              src: quoteImg.src,
+            })
+          } else if (isFigureCaptionLine(qt) && textAcc.length === 0) {
+            pushBlock({
+              type: 'paragraph',
+              text: qt,
+              variant: 'caption',
+            })
+          } else if (qt) {
+            textAcc.push(ql)
+          }
+        }
+        flushQuoteText()
       } else {
         pushBlock({
           type: 'blockquote',
