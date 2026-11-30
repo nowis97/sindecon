@@ -9,7 +9,6 @@ import type {
   TDocumentDefinitions,
 } from 'pdfmake/interfaces'
 import {
-  estimateBlockHeight,
   groupEditorialUnits,
   parseMarkdownBlocks,
   prepareTemplateDocument,
@@ -58,7 +57,7 @@ const PAGE_MARGIN_PT = 51 // ~18mm
 const CONTENT_WIDTH_PT = 595.28 - PAGE_MARGIN_PT * 2
 const COLUMN_GAP_PT = 20
 const TWO_COL_WIDTH_PT = (CONTENT_WIDTH_PT - COLUMN_GAP_PT) / 2
-const FLOW_PAGE_HEIGHT_BUDGET = 1480
+const FLOW_BAND_PT_BUDGET = 520
 
 /** Normaliza glifos que Roboto (vfs_fonts de pdfmake) no incluye para evitar recuadros vacíos. */
 export function normalizePdfText(raw: string): string {
@@ -372,6 +371,7 @@ function buildCalloutBodyNodes(
         if (!m) break
         listItems.push({
           text: renderInlineToPdfRuns(m[1], baseStyle),
+          alignment: 'justify',
           margin: [0, 1, 0, 1],
         })
         idx++
@@ -386,6 +386,7 @@ function buildCalloutBodyNodes(
 
     nodes.push({
       text: renderInlineToPdfRuns(lines[idx], baseStyle),
+      alignment: 'justify',
       margin: [0, idx === 0 ? 0 : 3, 0, 0],
     })
     idx++
@@ -402,7 +403,9 @@ function buildListNode(
   const mapped: Content[] = items.map((item) => {
     const itemNode: Content = {
       text: renderInlineToPdfRuns(item.text, { fontSize: 10, color: `#${APUNTES_COLORS.bodyText}` }),
-      margin: [0, 1, 0, 1],
+      alignment: 'justify',
+      lineHeight: 1.15,
+      margin: [0, 1.5, 0, 1.5],
     }
     if (item.children.length > 0) {
       return {
@@ -417,22 +420,74 @@ function buildListNode(
     : { ul: mapped, margin: [6, 0, 0, marginBottom] }
 }
 
-function computeTableWidths(headers: string[], rows: string[][]): string[] {
+function computeTableWidths(
+  headers: string[],
+  rows: string[][],
+  maxWidthPt: number = CONTENT_WIDTH_PT,
+): string[] {
   const colCount = Math.max(headers.length, ...rows.map((r) => r.length), 1)
   if (colCount === 1) return ['100%']
   const minWeight = colCount <= 4 ? 12 : 9
+
   const weights = Array.from({ length: colCount }, (_, colIdx) => {
-    const headerLen = (headers[colIdx] ?? '').replace(/<br\s*\/?>/gi, ' ').length
+    const cleanHeader = (headers[colIdx] ?? '').replace(/<br\s*\/?>/gi, ' ')
+    const headerLen = cleanHeader.length
+    let longestWordLen = cleanHeader
+      .split(/\s+/)
+      .reduce((m, w) => Math.max(m, w.length), 0)
+
     const maxCellLen = rows.reduce((max, r) => {
       const cell = (r[colIdx] ?? '').replace(/<br\s*\/?>/gi, '\n')
-      const longestLine = cell.split('\n').reduce((m, line) => Math.max(m, line.length), 0)
+      const lines = cell.split('\n')
+      for (const line of lines) {
+        for (const word of line.split(/\s+/)) {
+          if (word.length > longestWordLen) longestWordLen = word.length
+        }
+      }
+      const longestLine = lines.reduce((m, line) => Math.max(m, line.length), 0)
       return Math.max(max, longestLine)
     }, 0)
-    const effective = Math.min(44, Math.max(headerLen + 2, Math.min(maxCellLen, 38), minWeight))
-    return effective
+
+    // Evitar que palabras médicas largas (ej. "Papanicolaou", "Colposcopía") se partan en columnas estrechas
+    const cappedWordLen = Math.min(16, longestWordLen)
+    const minPtForWord = cappedWordLen * 5.2 + 14
+    const minWordWeight = (minPtForWord / Math.max(maxWidthPt, 120)) * (colCount * 22)
+    const effective = Math.min(
+      44,
+      Math.max(headerLen + 2, Math.min(maxCellLen, 38), minWeight, minWordWeight),
+    )
+    return { effective, minPct: Math.min(44, (minPtForWord / Math.max(maxWidthPt, 120)) * 100) }
   })
-  const total = weights.reduce((a, b) => a + b, 0) || colCount
-  return weights.map((w) => `${((w / total) * 100).toFixed(1)}%`)
+
+  const totalWeight = weights.reduce((a, b) => a + b.effective, 0) || colCount
+  const rawPcts = weights.map((w) => (w.effective / totalWeight) * 100)
+  const totalMinPct = weights.reduce((a, b) => a + b.minPct, 0)
+
+  if (totalMinPct <= 95) {
+    // Garantizar el mínimo por palabra sin romper la suma 100%
+    const finalPcts = [...rawPcts]
+    let deficit = 0
+    for (let i = 0; i < colCount; i++) {
+      if (finalPcts[i] < weights[i].minPct) {
+        deficit += weights[i].minPct - finalPcts[i]
+        finalPcts[i] = weights[i].minPct
+      }
+    }
+    if (deficit > 0) {
+      const surplusIndices = finalPcts
+        .map((p, idx) => ({ idx, spare: Math.max(0, p - weights[idx].minPct) }))
+        .filter((s) => s.spare > 0)
+      const totalSpare = surplusIndices.reduce((a, s) => a + s.spare, 0)
+      if (totalSpare > 0) {
+        for (const s of surplusIndices) {
+          finalPcts[s.idx] -= (s.spare / totalSpare) * deficit
+        }
+      }
+    }
+    return finalPcts.map((p) => `${p.toFixed(1)}%`)
+  }
+
+  return rawPcts.map((p) => `${p.toFixed(1)}%`)
 }
 
 const APUNTES_TABLE_LAYOUT: CustomTableLayout = {
@@ -446,11 +501,73 @@ const APUNTES_TABLE_LAYOUT: CustomTableLayout = {
   paddingBottom: () => 3.5,
 }
 
+function decodeBase64Bytes(b64: string, maxBytes: number = 65536): Uint8Array | null {
+  try {
+    const sliceLen = Math.min(b64.length, Math.ceil((maxBytes * 4) / 3) + 4)
+    const slice = b64.slice(0, sliceLen)
+    const pad = slice.length % 4 === 0 ? slice : slice.slice(0, slice.length - (slice.length % 4))
+    if (typeof Buffer !== 'undefined') {
+      return new Uint8Array(Buffer.from(pad, 'base64'))
+    }
+    const bin = atob(pad)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    return bytes
+  } catch {
+    return null
+  }
+}
+
+function measurePngOrJpegDimensions(
+  dataUrl: string,
+): { width: number; height: number } | null {
+  const commaIdx = dataUrl.indexOf(',')
+  if (commaIdx === -1) return null
+  const header = dataUrl.slice(0, commaIdx).toLowerCase()
+  const bytes = decodeBase64Bytes(dataUrl.slice(commaIdx + 1))
+  if (!bytes || bytes.length < 24) return null
+
+  // PNG: firma + IHDR (bytes 16..23: width BE, height BE)
+  if (header.includes('image/png') && bytes[0] === 0x89 && bytes[1] === 0x50) {
+    const width = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]
+    const height = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]
+    if (width > 0 && height > 0) return { width, height }
+  }
+
+  // JPEG: recorrer marcadores hasta SOF0..SOF3
+  if (header.includes('image/jpeg') && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let offset = 2
+    while (offset + 9 < bytes.length) {
+      if (bytes[offset] !== 0xff) {
+        offset++
+        continue
+      }
+      const marker = bytes[offset + 1]
+      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) {
+        offset += 2
+        continue
+      }
+      if (offset + 4 >= bytes.length) break
+      const segLen = (bytes[offset + 2] << 8) | bytes[offset + 3]
+      if (marker >= 0xc0 && marker <= 0xc3 && offset + 8 < bytes.length) {
+        const height = (bytes[offset + 5] << 8) | bytes[offset + 6]
+        const width = (bytes[offset + 7] << 8) | bytes[offset + 8]
+        if (width > 0 && height > 0) return { width, height }
+      }
+      if (segLen < 2) break
+      offset += 2 + segLen
+    }
+  }
+
+  return null
+}
+
 async function resolveArticleMedia(
   blocks: Block[],
   helpers: PdfBatchAssetHelpers,
 ): Promise<{
   images: Map<string, string>
+  imageDimensions: Map<string, { width: number; height: number }>
   mermaids: Map<string, string>
 }> {
   const resolveImage = helpers.resolveImageDataUrl ?? defaultResolveImageDataUrl
@@ -469,11 +586,16 @@ async function resolveArticleMedia(
   collect(blocks)
 
   const images = new Map<string, string>()
+  const imageDimensions = new Map<string, { width: number; height: number }>()
   await Promise.all(
     Array.from(imageSrcs).map(async (src) => {
       try {
         const dataUrl = await resolveImage(src)
-        if (dataUrl) images.set(src, dataUrl)
+        if (dataUrl) {
+          images.set(src, dataUrl)
+          const dims = measurePngOrJpegDimensions(dataUrl)
+          if (dims) imageDimensions.set(src, dims)
+        }
       } catch {
         // Ignorar imágenes inaccesibles
       }
@@ -490,12 +612,16 @@ async function resolveArticleMedia(
     }
   }
 
-  return { images, mermaids }
+  return { images, imageDimensions, mermaids }
 }
 
 function blockToPdfContent(
   block: Block,
-  media: { images: Map<string, string>; mermaids: Map<string, string> },
+  media: {
+    images: Map<string, string>
+    imageDimensions?: Map<string, { width: number; height: number }>
+    mermaids: Map<string, string>
+  },
   maxWidthPt: number,
   caption?: Extract<Block, { type: 'paragraph' }>,
 ): Content | null {
@@ -510,10 +636,14 @@ function blockToPdfContent(
       const color = block.level >= 4 ? bodyColor : headingColor
       const node: Content = {
         text: renderInlineToPdfRuns(block.text, { fontSize, bold: true, color }),
+        alignment: 'left',
+        headlineLevel: block.level,
         margin: [0, block.level === 1 ? 8 : 7, 0, 3],
       }
       if (block.level === 1) {
         return {
+          headlineLevel: 1,
+          unbreakable: true,
           stack: [
             node,
             {
@@ -580,11 +710,13 @@ function blockToPdfContent(
       if (block.variant === 'bibliography') {
         return {
           text: renderInlineToPdfRuns(block.text, { fontSize: 8.5, color: bodyColor }),
+          alignment: 'justify',
           margin: [10, 0, 0, 2],
         }
       }
       return {
         text: renderInlineToPdfRuns(block.text, { fontSize: 10, color: bodyColor }),
+        alignment: 'justify',
         lineHeight: 1.15,
         margin: [0, 0, 0, 4.5],
       }
@@ -598,6 +730,7 @@ function blockToPdfContent(
               { text: `${start + idx}. `, fontSize: 8.5, bold: true, color: bodyColor },
               ...renderInlineToPdfRuns(item.text, { fontSize: 8.5, color: bodyColor }),
             ],
+            alignment: 'justify',
             margin: [0, 0, 0, 2],
           })),
           margin: [0, 0, 0, 4],
@@ -638,6 +771,7 @@ function blockToPdfContent(
               { ...baseStyle, text: `${normalizePdfText(titleLabel)} `, bold: true },
               ...renderInlineToPdfRuns(firstLine, baseStyle),
             ],
+            alignment: 'justify',
           })
           if (rest.length > 0) {
             stackNodes.push(...buildCalloutBodyNodes(rest.join('\n'), baseStyle))
@@ -695,6 +829,7 @@ function blockToPdfContent(
                     italics: true,
                     color: '#475569',
                   }),
+                  alignment: 'justify',
                   margin: [0, 1, 0, 1],
                 })),
                 fillColor: '#F8FAFC',
@@ -757,8 +892,9 @@ function blockToPdfContent(
       return {
         table: {
           headerRows: 1,
+          keepWithHeaderRows: block.rows.length > 0 ? 1 : undefined,
           dontBreakRows: true,
-          widths: computeTableWidths(block.headers, block.rows),
+          widths: computeTableWidths(block.headers, block.rows, maxWidthPt),
           body,
         },
         layout: APUNTES_TABLE_LAYOUT,
@@ -851,7 +987,7 @@ function blockToPdfContent(
       if (dataUrl) {
         return {
           image: dataUrl,
-          fit: [maxWidthPt, 440],
+          fit: [maxWidthPt, maxWidthPt > 300 ? 540 : 280],
           alignment: 'center',
           margin: [0, 4, 0, 6],
         }
@@ -895,9 +1031,15 @@ function blockToPdfContent(
   }
 }
 
+interface ResolvedMedia {
+  images: Map<string, string>
+  imageDimensions: Map<string, { width: number; height: number }>
+  mermaids: Map<string, string>
+}
+
 function unitToPdfNodes(
   unit: EditorialUnit,
-  media: { images: Map<string, string>; mermaids: Map<string, string> },
+  media: ResolvedMedia,
   maxWidthPt: number,
 ): Content[] {
   if (unit.kind === 'hr') {
@@ -936,8 +1078,75 @@ function unitToPdfNodes(
   return node ? [node] : []
 }
 
-function estimateUnitPx(unit: EditorialUnit): number {
-  return unit.blocks.reduce((sum, b) => sum + estimateBlockHeight(b), 0)
+function estimateBlockPdfPt(
+  block: Block,
+  media: ResolvedMedia,
+  colWidthPt: number,
+): number {
+  switch (block.type) {
+    case 'header':
+      return (block.level === 1 ? 26 : block.level === 2 ? 20 : 16) + 10
+    case 'paragraph': {
+      const charsPerLine = Math.max(24, Math.floor(colWidthPt / 5.4))
+      const lines = block.text
+        .split('\n')
+        .reduce((sum, l) => sum + Math.max(1, Math.ceil(l.length / charsPerLine)), 0)
+      return lines * 12 + 6
+    }
+    case 'list': {
+      const charsPerLine = Math.max(22, Math.floor((colWidthPt - 12) / 5.4))
+      const sumItems = (items: NestedListItem[]): number =>
+        items.reduce(
+          (acc, it) =>
+            acc +
+            Math.max(1, Math.ceil(it.text.length / charsPerLine)) * 12 +
+            3 +
+            sumItems(it.children),
+          0,
+        )
+      return sumItems(block.items) + 6
+    }
+    case 'callout':
+    case 'blockquote': {
+      const charsPerLine = Math.max(22, Math.floor((colWidthPt - 16) / 5.1))
+      const lines = block.text
+        .split('\n')
+        .reduce((sum, l) => sum + Math.max(1, Math.ceil(l.length / charsPerLine)), 0)
+      return (block.type === 'callout' ? 18 : 8) + lines * 11.5 + 10
+    }
+    case 'table':
+      return (1 + block.rows.length) * 23 + 12
+    case 'image': {
+      const dims = media.imageDimensions.get(block.src)
+      if (dims && dims.width > 0) {
+        const renderW = Math.min(colWidthPt, dims.width)
+        const scaledH = (dims.height / dims.width) * renderW
+        return Math.min(scaledH, colWidthPt > 300 ? 340 : 250) + 12
+      }
+      return 190
+    }
+    case 'image-placeholder':
+      return 90
+    case 'mermaid':
+      return colWidthPt > 300 ? 280 : 200
+    default:
+      return 30
+  }
+}
+
+function estimateUnitPdfPt(
+  unit: EditorialUnit,
+  media: ResolvedMedia,
+  colWidthPt: number = TWO_COL_WIDTH_PT,
+): number {
+  return unit.blocks.reduce((sum, b) => sum + estimateBlockPdfPt(b, media, colWidthPt), 0)
+}
+
+function isPanoramicImageUnit(unit: EditorialUnit, media: ResolvedMedia): boolean {
+  if (unit.kind !== 'image-figure') return false
+  const dims = media.imageDimensions.get(unit.image.src)
+  if (!dims || dims.height <= 0) return false
+  return dims.width >= 480 && dims.width / dims.height >= 1.9
 }
 
 interface FlowGroup {
@@ -946,7 +1155,11 @@ interface FlowGroup {
   keepTogether: boolean
 }
 
-function buildFlowGroups(units: EditorialUnit[]): FlowGroup[] {
+function buildFlowGroups(
+  units: EditorialUnit[],
+  media: ResolvedMedia,
+  colWidthPt: number,
+): FlowGroup[] {
   const groups: FlowGroup[] = []
   let i = 0
   while (i < units.length) {
@@ -959,18 +1172,19 @@ function buildFlowGroups(units: EditorialUnit[]): FlowGroup[] {
       next.blocks[0]?.type !== 'header' &&
       next.kind !== 'hr'
     ) {
-      const nextHeight = estimateUnitPx(next)
+      const nextHeight = estimateUnitPdfPt(next, media, colWidthPt)
       groups.push({
         units: [curr, next],
-        height: estimateUnitPx(curr) + nextHeight,
-        keepTogether: nextHeight <= 420,
+        height: estimateUnitPdfPt(curr, media, colWidthPt) + nextHeight,
+        keepTogether: nextHeight <= 340,
       })
       i += 2
       continue
     }
+    const h = estimateUnitPdfPt(curr, media, colWidthPt)
     groups.push({
       units: [curr],
-      height: estimateUnitPx(curr),
+      height: h,
       keepTogether: false,
     })
     i += 1
@@ -980,7 +1194,7 @@ function buildFlowGroups(units: EditorialUnit[]): FlowGroup[] {
 
 function renderFlowGroupToPdfNodes(
   group: FlowGroup,
-  media: { images: Map<string, string>; mermaids: Map<string, string> },
+  media: ResolvedMedia,
   maxWidthPt: number,
 ): Content[] {
   const nodes = group.units.flatMap((u) => unitToPdfNodes(u, media, maxWidthPt))
@@ -990,13 +1204,12 @@ function renderFlowGroupToPdfNodes(
   return nodes
 }
 
-function balanceFlowChunkToColumns(
-  chunk: EditorialUnit[],
-  media: { images: Map<string, string>; mermaids: Map<string, string> },
+function balanceFlowGroupBandToColumns(
+  groups: FlowGroup[],
+  media: ResolvedMedia,
 ): ContentColumns {
-  const groups = buildFlowGroups(chunk)
-
   if (groups.length <= 1) {
+    const bandHeight = groups[0]?.height ?? 0
     return {
       columns: [
         {
@@ -1007,6 +1220,7 @@ function balanceFlowChunkToColumns(
       ],
       columnGap: COLUMN_GAP_PT,
       margin: [0, 0, 0, 4],
+      ...(bandHeight > 0 && bandHeight <= 275 ? { unbreakable: true } : {}),
     }
   }
 
@@ -1015,16 +1229,20 @@ function balanceFlowChunkToColumns(
 
   let bestSplit = Math.ceil(groups.length / 2)
   let bestDiff = Infinity
-  let acc = 0
+  let leftSum = 0
 
   for (let i = 1; i < groups.length; i++) {
-    acc += groups[i - 1].height
-    const diff = Math.abs(target - acc)
+    leftSum += groups[i - 1].height
+    const diff = Math.abs(target - leftSum)
     if (diff < bestDiff) {
       bestDiff = diff
       bestSplit = i
     }
   }
+
+  const leftHeight = groups.slice(0, bestSplit).reduce((a, g) => a + g.height, 0)
+  const rightHeight = groups.slice(bestSplit).reduce((a, g) => a + g.height, 0)
+  const maxColHeight = Math.max(leftHeight, rightHeight)
 
   const leftNodes = groups
     .slice(0, bestSplit)
@@ -1040,39 +1258,54 @@ function balanceFlowChunkToColumns(
     ],
     columnGap: COLUMN_GAP_PT,
     margin: [0, 0, 0, 4],
+    // Evitar que bandas compactas de 2 columnas se partan en paralelo entre páginas
+    ...(maxColHeight <= 295 ? { unbreakable: true } : {}),
   }
 }
 
 function flushFlowBand(
   flowUnits: EditorialUnit[],
-  media: { images: Map<string, string>; mermaids: Map<string, string> },
+  media: ResolvedMedia,
 ): Content[] {
   if (flowUnits.length === 0) return []
 
-  const chunks: EditorialUnit[][] = [[]]
+  const groups = buildFlowGroups(flowUnits, media, TWO_COL_WIDTH_PT)
+  const bands: FlowGroup[][] = [[]]
   let currentHeight = 0
 
-  for (let idx = 0; idx < flowUnits.length; idx++) {
-    const unit = flowUnits[idx]
-    const h = estimateUnitPx(unit)
-    const currentChunk = chunks[chunks.length - 1]
-    const prevWasHeader =
-      currentChunk.length > 0 && currentChunk[currentChunk.length - 1].blocks[0]?.type === 'header'
+  for (const group of groups) {
+    const currentBand = bands[bands.length - 1]
+    const firstBlock = group.units[0]?.blocks[0]
+    const startsMajorSection = firstBlock?.type === 'header' && firstBlock.level <= 2
 
     if (
-      currentChunk.length > 0 &&
-      !prevWasHeader &&
-      currentHeight + h > FLOW_PAGE_HEIGHT_BUDGET
+      currentBand.length > 0 &&
+      (currentHeight + group.height > FLOW_BAND_PT_BUDGET ||
+        (startsMajorSection && currentHeight >= 260))
     ) {
-      chunks.push([unit])
-      currentHeight = h
+      bands.push([group])
+      currentHeight = group.height
     } else {
-      currentChunk.push(unit)
-      currentHeight += h
+      currentBand.push(group)
+      currentHeight += group.height
     }
   }
 
-  return chunks.map((chunk) => balanceFlowChunkToColumns(chunk, media))
+  // Si la última banda quedó con 1 solo grupo corto, unirla a la banda anterior para evitar huecos de media columna
+  if (bands.length >= 2) {
+    const lastBand = bands[bands.length - 1]
+    const prevBand = bands[bands.length - 2]
+    if (lastBand.length === 1) {
+      const prevH = prevBand.reduce((a, g) => a + g.height, 0)
+      const lastH = lastBand[0].height
+      if (prevH + lastH <= 600) {
+        prevBand.push(lastBand[0])
+        bands.pop()
+      }
+    }
+  }
+
+  return bands.map((bandGroups) => balanceFlowGroupBandToColumns(bandGroups, media))
 }
 
 /** Construye la definición de pdfmake fiel a Apuntes 5to-2 con pie "Página X de Y". */
@@ -1152,7 +1385,7 @@ export async function buildArticlePdfDefinition(
     let sectionBuffer: EditorialUnit[] = []
     const flushSection = () => {
       if (sectionBuffer.length === 0) return
-      const groups = buildFlowGroups(sectionBuffer)
+      const groups = buildFlowGroups(sectionBuffer, media, CONTENT_WIDTH_PT)
       for (const group of groups) {
         appendBodyNodes(renderFlowGroupToPdfNodes(group, media, CONTENT_WIDTH_PT))
       }
@@ -1181,9 +1414,30 @@ export async function buildArticlePdfDefinition(
         if (hasBodyContent) pendingPageBreak = true
         continue
       }
-      if (unit.kind === 'fullwidth') {
+      if (unit.kind === 'fullwidth' || isPanoramicImageUnit(unit, media)) {
+        // Si justo antes de una imagen panorámica o bloque ancho venía un título, mantenerlo unido
+        let trailingHeader: EditorialUnit | undefined
+        if (
+          flowBuffer.length > 0 &&
+          flowBuffer[flowBuffer.length - 1].blocks[0]?.type === 'header'
+        ) {
+          trailingHeader = flowBuffer.pop()
+        }
         flushBuffer()
-        appendBodyNodes(unitToPdfNodes(unit, media, CONTENT_WIDTH_PT))
+        const fullNodes = [
+          ...(trailingHeader ? unitToPdfNodes(trailingHeader, media, CONTENT_WIDTH_PT) : []),
+          ...unitToPdfNodes(unit, media, CONTENT_WIDTH_PT),
+        ]
+        const canKeepTogether =
+          unit.kind === 'image-figure' ||
+          unit.kind === 'image-placeholder-figure' ||
+          (unit.blocks[0]?.type === 'table' && unit.blocks[0].rows.length <= 5) ||
+          unit.blocks[0]?.type === 'mermaid'
+        if (trailingHeader && fullNodes.length > 1 && canKeepTogether) {
+          appendBodyNodes([{ stack: fullNodes, unbreakable: true }])
+        } else {
+          appendBodyNodes(fullNodes)
+        }
       } else {
         flowBuffer.push(unit)
       }
@@ -1211,6 +1465,16 @@ export async function buildArticlePdfDefinition(
       font: 'Roboto',
       fontSize: 10,
       color: `#${APUNTES_COLORS.bodyText}`,
+    },
+    pageBreakBefore: (currentNode, nodeQueries) => {
+      // Evitar encabezados huérfanos al pie de página (p. ej. sobre una tabla que salta a la siguiente página)
+      if (currentNode.headlineLevel && currentNode.headlineLevel > 0) {
+        return (
+          nodeQueries.getFollowingNodesOnPage().length === 0 &&
+          nodeQueries.getNodesOnNextPage().length > 0
+        )
+      }
+      return false
     },
     footer: (currentPage: number, pageCount: number): Content => ({
       text: pageCount > 1 ? `Página ${currentPage} de ${pageCount}` : `Página ${currentPage}`,

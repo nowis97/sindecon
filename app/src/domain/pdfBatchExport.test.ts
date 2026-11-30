@@ -227,4 +227,52 @@ describe('pdfBatchExport - Múltiples PDFs separados y pie de página', () => {
     expect(groupedStack.unbreakable).toBe(true)
     expect(groupedStack.stack?.length).toBeGreaterThanOrEqual(2)
   })
+
+  it('justifica párrafos y listas, protege tablas con keepWithHeaderRows y evita partir palabras clave', async () => {
+    const md = [
+      '# Texto Justificado',
+      '',
+      'Párrafo clínico de prueba suficientemente largo para justificar márgenes correctamente.',
+      '',
+      '- Elemento de lista clínico justificado.',
+      '',
+      '| Examen | Función |',
+      '| --- | --- |',
+      '| Papanicolaou | Tamizaje de alteraciones citológicas en mujeres entre 25 y 64 años |',
+      '| Colposcopía | Identificación de lesiones cervicales sospechosas en zona de transformación |',
+    ].join('\n')
+
+    const def = await buildArticlePdfDefinition(
+      { id: 'just-1', title: 'Texto Justificado', markdown: md },
+      { columns: '2', includeHeader: true, includeTags: false },
+    )
+
+    expect(typeof def.pageBreakBefore).toBe('function')
+    const serialized = JSON.stringify(def.content)
+    expect(serialized).toContain('"alignment":"justify"')
+    expect(serialized).toContain('"keepWithHeaderRows":1')
+
+    const findTable = (node: unknown): { widths?: string[] } | null => {
+      if (!node || typeof node !== 'object') return null
+      if ('table' in node && (node as { table?: { widths?: string[] } }).table) {
+        return (node as { table: { widths?: string[] } }).table
+      }
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          const found = findTable(item)
+          if (found) return found
+        }
+      } else {
+        for (const v of Object.values(node)) {
+          const found = findTable(v)
+          if (found) return found
+        }
+      }
+      return null
+    }
+
+    const tbl = findTable(def.content)
+    const firstColPct = parseFloat((tbl?.widths?.[0] ?? '0').replace('%', ''))
+    expect(firstColPct).toBeGreaterThanOrEqual(28)
+  })
 })
