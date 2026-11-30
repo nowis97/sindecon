@@ -93,7 +93,7 @@ def export_and_quantize(source_model: str, output_dir: Path, run_parity: bool = 
             pt_model = AutoModelForTokenClassification.from_pretrained(source_model)
             pt_pipe = pipeline("token-classification", model=pt_model, tokenizer=tokenizer, aggregation_strategy="simple")
             ort_q_model = ORTModelForTokenClassification.from_pretrained(
-                output_dir, file_name="onnx/model_int8.onnx"
+                output_dir, subfolder="onnx", file_name="model_int8.onnx"
             )
             ox_pipe = pipeline("token-classification", model=ort_q_model, tokenizer=tokenizer, aggregation_strategy="simple")
 
