@@ -2818,29 +2818,25 @@ body {
   width: 100%;
 }
 
-.reader-image {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  object-fit: contain;
-  margin: 0 auto;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-subtle);
-  background: var(--bg-card);
-}
-
-/* Imagen embebida dentro de un párrafo (Markdown del importador de PDF). */
+.reader-image,
 .reader-image-inline {
   display: block;
   max-width: 100%;
   height: auto;
   object-fit: contain;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.reader-image {
+  margin: 0 auto;
+}
+
+/* Imagen embebida dentro de un párrafo (Markdown del importador de PDF). */
+.reader-image-inline {
   margin: 12px auto;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-subtle);
-  background: var(--bg-card);
   break-inside: avoid;
 }
 
@@ -5883,15 +5879,26 @@ select.dialog-input {
     page-break-inside: avoid !important;
   }
 
-  .reader-image {
+  .reader-image,
+  .reader-image-inline {
     display: block !important;
     max-width: 100% !important;
     height: auto !important;
     object-fit: contain !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+  }
+
+  .reader-image {
     margin: 0 auto !important;
-    border-radius: 4pt !important;
-    border: 1px solid #cbd5e1 !important;
-    background: #ffffff !important;
+  }
+
+  .reader-image-inline {
+    margin: 6pt auto !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   .reader-image-figure.reader-image-placeholder {
