@@ -34,6 +34,10 @@ import type { SavedPdfArticleResult } from './db/pdfArticles'
 import { StudyModal } from './components/flashcards/StudyModal'
 import { DecksModal } from './components/decks/DecksModal'
 import { ArticleFlashcardsModal } from './components/flashcards/ArticleFlashcardsModal'
+import {
+  GenerateFlashcardsModal,
+  type FolderDeckArticleInput,
+} from './components/flashcards/GenerateFlashcardsModal'
 import { AiSettingsModal } from './components/settings/AiSettingsModal'
 import { getDueFlashcards, getAllFlashcards } from './db/flashcards'
 import type {
@@ -62,7 +66,7 @@ import {
 } from './components/common/DialogModal'
 import { Toast } from './components/common/Toast'
 import { ensurePersistentStorage } from './pwa/persistence'
-import { pathTo } from './domain/tree'
+import { collectDescendantIds, pathTo } from './domain/tree'
 import { db } from './db/db'
 import {
   createNode,
@@ -215,6 +219,11 @@ function App() {
   const [isDecksModalOpen, setIsDecksModalOpen] = useState(false)
   const [studyDeck, setStudyDeck] = useState<FlashcardRow[]>([])
   const [isArticleFlashcardsOpen, setIsArticleFlashcardsOpen] = useState(false)
+  const [folderDeckContext, setFolderDeckContext] = useState<{
+    folderId: string
+    folderTitle: string
+    articles: FolderDeckArticleInput[]
+  } | null>(null)
   const [isAiSettingsOpen, setIsAiSettingsOpen] = useState(false)
   const [dueFlashcardsCount, setDueFlashcardsCount] = useState(0)
   const [totalFlashcardsCount, setTotalFlashcardsCount] = useState(0)
@@ -417,6 +426,101 @@ function App() {
       selectedIds && selectedIds.length > 0 ? [...selectedIds] : null,
     )
     setIsBulkExportPdfOpen(true)
+  }
+
+  const handleOpenFolderDeck = async (folderId: string, selectedIds?: string[]) => {
+    const folderNode = nodes.find((n) => n.id === folderId && n.deleted_at === null)
+    const folderTitle = folderNode?.title || 'Carpeta'
+    const nodeById = new Map(nodes.map((n) => [n.id, n]))
+    const isTemplateNode = (node: NodeRow): boolean => {
+      if (node.system === 'templates') return true
+      let parentId = node.parent_id
+      while (parentId) {
+        const parent = nodeById.get(parentId)
+        if (!parent) break
+        if (parent.system === 'templates') return true
+        parentId = parent.parent_id
+      }
+      return false
+    }
+
+    const candidateIds: string[] = []
+    if (selectedIds && selectedIds.length > 0) {
+      for (const id of selectedIds) {
+        const node = nodeById.get(id)
+        if (!node || node.deleted_at !== null || isTemplateNode(node)) continue
+        if (node.kind === 'folder') {
+          candidateIds.push(...collectDescendantIds(nodes, node.id))
+        } else if (node.kind === 'article') {
+          candidateIds.push(node.id)
+        }
+      }
+    } else {
+      candidateIds.push(...collectDescendantIds(nodes, folderId))
+    }
+
+    const seenIds = new Set<string>()
+    const targetArticleNodes: NodeRow[] = []
+    for (const id of candidateIds) {
+      if (seenIds.has(id)) continue
+      seenIds.add(id)
+      const node = nodeById.get(id)
+      if (
+        node &&
+        node.kind === 'article' &&
+        node.deleted_at === null &&
+        !isTemplateNode(node)
+      ) {
+        targetArticleNodes.push(node)
+      }
+    }
+
+    if (targetArticleNodes.length === 0) {
+      setToastMessage('No hay artículos válidos en esta carpeta o selección para crear un mazo.')
+      return
+    }
+
+    try {
+      const targetIds = targetArticleNodes.map((n) => n.id)
+      const articleRows = await db.articles.where('node_id').anyOf(targetIds).toArray()
+      const bodyByNodeId = new Map(articleRows.map((row) => [row.node_id, row.body_md]))
+
+      const validArticles: FolderDeckArticleInput[] = []
+      for (const node of targetArticleNodes) {
+        const bodyMd = bodyByNodeId.get(node.id) ?? ''
+        const trimmed = bodyMd.trim()
+        if (!trimmed || matchPdfBlock(trimmed) !== null) continue
+        const hasMarkdownContent = trimmed
+          .split(/\r?\n/)
+          .some((line) => {
+            const lineTrimmed = line.trim()
+            return lineTrimmed.length > 0 && matchPdfBlock(lineTrimmed) === null
+          })
+        if (!hasMarkdownContent) continue
+
+        validArticles.push({
+          nodeId: node.id,
+          articleTitle: node.title,
+          bodyMd,
+        })
+      }
+
+      if (validArticles.length === 0) {
+        setToastMessage(
+          'Esta carpeta solo contiene notas vacías o PDFs sin texto Markdown extraíble.',
+        )
+        return
+      }
+
+      setFolderDeckContext({
+        folderId,
+        folderTitle,
+        articles: validArticles,
+      })
+    } catch (err) {
+      console.error('Error preparando mazo de carpeta:', err)
+      setToastMessage('Ocurrió un error al preparar los artículos de la carpeta.')
+    }
   }
 
   const handleConfirmBulkExportPdf = async (
@@ -973,6 +1077,9 @@ function App() {
                   onBulkExportPdf={(folderId, selectedIds) =>
                     handleOpenBulkExportPdf(folderId, selectedIds)
                   }
+                  onGenerateFolderDeck={(folderId, selectedIds) =>
+                    void handleOpenFolderDeck(folderId, selectedIds)
+                  }
                   onUploadPdf={(folderId) => handleOpenUploadPdf(folderId)}
                   onSortFolderAlphabetically={handleSortFolderAlphabetically}
                   onToggleFavorite={toggleFavorite}
@@ -1439,6 +1546,26 @@ function App() {
             setStudyDeck(cards)
             setIsStudyModalOpen(true)
           }}
+          onOpenAiSettings={() => setIsAiSettingsOpen(true)}
+        />
+      )}
+
+      {/* Modal de Generación de Mazo por Carpeta (ML Clínico ONNX) */}
+      {folderDeckContext && (
+        <GenerateFlashcardsModal
+          isOpen={true}
+          onClose={() => {
+            setFolderDeckContext(null)
+            refreshFlashcardCounts()
+          }}
+          nodeId={folderDeckContext.folderId}
+          articleTitle={folderDeckContext.folderTitle}
+          bodyMd=""
+          folderDeckContext={{
+            folderTitle: folderDeckContext.folderTitle,
+            articles: folderDeckContext.articles,
+          }}
+          onCardsAdded={refreshFlashcardCounts}
           onOpenAiSettings={() => setIsAiSettingsOpen(true)}
         />
       )}
