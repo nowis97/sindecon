@@ -29,7 +29,7 @@ export function Toast({ message, action, duration = 4000, onClose }: ToastProps)
 
   return (
     <div
-      className={`fixed bottom-20 left-1/2 z-50 -translate-x-1/2 transition-all duration-300 ${
+      className={`no-print fixed bottom-20 left-1/2 z-50 -translate-x-1/2 transition-all duration-300 ${
         visible ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0'
       }`}
       role="status"

@@ -11,7 +11,7 @@ export function UpdateToast({ needRefresh, onUpdate, onDismiss }: UpdateToastPro
 
   return (
     <div
-      className="clinical-home fixed right-4 bottom-20 left-4 z-50 mx-auto flex max-w-lg flex-wrap items-center justify-between gap-3 rounded-[22px] border border-[var(--ch-border-strong)] bg-[var(--ch-bg-elevated)] px-4 py-3 text-[var(--ch-text-primary)] shadow-[var(--ch-shadow-modal)] sm:left-auto"
+      className="no-print clinical-home fixed right-4 bottom-20 left-4 z-50 mx-auto flex max-w-lg flex-wrap items-center justify-between gap-3 rounded-[22px] border border-[var(--ch-border-strong)] bg-[var(--ch-bg-elevated)] px-4 py-3 text-[var(--ch-text-primary)] shadow-[var(--ch-shadow-modal)] sm:left-auto"
       role="alert"
       aria-live="polite"
     >

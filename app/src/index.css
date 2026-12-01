@@ -5460,6 +5460,8 @@ select.dialog-input {
   .modal-overlay,
   .toast-container,
   .pwa-update-toast,
+  .no-print,
+  .bulk-print-queue-bar,
   .btn-mode,
   .view-mode-toggle,
   .reader-toolbar-row,
@@ -5488,6 +5490,10 @@ select.dialog-input {
     width: 100% !important;
     display: block !important;
     margin-bottom: 24pt !important;
+  }
+
+  .print-bulk-article-item:last-child {
+    margin-bottom: 0 !important;
   }
 
   /* En compendio con salto de página, no dejar margen inferior innecesario antes del salto */
@@ -6217,6 +6223,16 @@ select.dialog-input {
   @page {
     margin: 18mm;
     size: A4;
+
+    @bottom-center {
+      content: "Página " counter(page) " de " counter(pages);
+      font-family: 'Inter', system-ui, sans-serif;
+      font-size: 8pt;
+      color: #666666;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.02em;
+      vertical-align: middle;
+    }
   }
 }
 

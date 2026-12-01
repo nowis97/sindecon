@@ -152,4 +152,25 @@ describe('BulkExportPdfModal Logic & Helpers', () => {
       expect(ids).toEqual(['art-2'])
     })
   })
+
+  describe('renderizado de modos de exportación', () => {
+    it('muestra las 3 opciones de exportación (ZIP separado, cola 1 a 1 y compendio)', async () => {
+      const React = await import('react')
+      const { renderToStaticMarkup } = await import('react-dom/server')
+      const { BulkExportPdfModal } = await import('./BulkExportPdfModal')
+
+      const html = renderToStaticMarkup(
+        React.createElement(BulkExportPdfModal, {
+          isOpen: true,
+          onClose: () => {},
+          nodes: mockNodes,
+          onConfirmExport: () => {},
+        }),
+      )
+
+      expect(html).toContain('ZIP (PDFs separados)')
+      expect(html).toContain('Cola de impresión (1 a 1)')
+      expect(html).toContain('Compendio único (juntos)')
+    })
+  })
 })

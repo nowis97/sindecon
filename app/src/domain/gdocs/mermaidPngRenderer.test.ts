@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { renderMermaidToPngBuffer } from './mermaidPngRenderer'
+import { renderMermaidToPngBuffer, sanitizeMermaidSvgForRaster } from './mermaidPngRenderer'
 import mermaid from 'mermaid'
 
 describe('mermaidPngRenderer', () => {
@@ -65,5 +65,13 @@ describe('mermaidPngRenderer', () => {
     })
 
     expect(result).toBeNull()
+  })
+
+  it('elimina foreignObject al sanitizar SVG para rasterización segura sin contaminar canvas', () => {
+    const dirtySvg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"><rect/><foreignObject x="10" y="10" width="80" height="30"><div>PAM &lt; 65</div></foreignObject></svg>'
+    const clean = sanitizeMermaidSvgForRaster(dirtySvg)
+    expect(clean.toLowerCase()).not.toContain('<foreignobject')
+    expect(clean).toContain('<svg')
   })
 })

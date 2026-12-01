@@ -946,6 +946,33 @@ describe('Perlas con nombre dado y entre corchetes (Opción A con respaldo)', ()
     expect(html).toContain('<img src="https://example.com/hsg.png"')
     expect(html).toContain('<img src="https://example.com/eco.png"')
   })
+
+  it('conserva tablas con <br/> dentro de celdas sin romper filas Markdown', () => {
+    const md = [
+      '| Fármaco | Vía<br/>Intervalo | Observación |',
+      '| --- | --- | --- |',
+      '| Vancomicina | EV<br/>c/8-12h | Niveles valle 15-20 |',
+    ].join('\n')
+
+    const blocks = parseMarkdownBlocks(md)
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]).toMatchObject({
+      type: 'table',
+      headers: ['Fármaco', 'Vía<br/>Intervalo', 'Observación'],
+      rows: [['Vancomicina', 'EV<br/>c/8-12h', 'Niveles valle 15-20']],
+    })
+
+    const html = renderToStaticMarkup(
+      React.createElement(ArticleReader, {
+        markdown: md,
+        onWikiLinkClick: () => {},
+        articleTitle: 'Tablas con saltos',
+        suppressDocHeader: true,
+      }),
+    )
+    expect(html).toContain('<table class="reader-table">')
+    expect(html).toContain('EV<br/>c/8-12h')
+  })
 })
 
 
