@@ -973,6 +973,47 @@ describe('Perlas con nombre dado y entre corchetes (Opción A con respaldo)', ()
     expect(html).toContain('<table class="reader-table">')
     expect(html).toContain('EV<br/>c/8-12h')
   })
+
+  it('limpia escapes \\<, fórmulas multilínea $$...$$ con \\frac anidado e ignora citas > vacías sin ocultar precios $', () => {
+    const md = [
+      '# Restricción Fetal',
+      '',
+      '- Estimación de peso fetal \\<p10 o \\<p3 según criterios.',
+      '- Costo referencial entre $50 y $100 dólares.',
+      '',
+      '$$',
+      '\\text{Discordancia}(%)=',
+      '\\frac{\\text{Peso mayor}-\\text{Peso menor}}',
+      '{\\text{Peso mayor}}\\times100',
+      '$$',
+      '',
+      '>',
+      '',
+      '> [!TIP]',
+      '> Perla final.',
+    ].join('\n')
+
+    const blocks = parseMarkdownBlocks(md)
+    expect(blocks.some((b) => b.type === 'blockquote')).toBe(false)
+
+    const html = renderToStaticMarkup(
+      React.createElement(ArticleReader, {
+        markdown: md,
+        onWikiLinkClick: () => {},
+        articleTitle: 'Restricción Fetal',
+        suppressDocHeader: true,
+      }),
+    )
+
+    expect(html).toContain('&lt;p10')
+    expect(html).toContain('&lt;p3')
+    expect(html).not.toContain('\\&lt;')
+    expect(html).toContain('$50 y $100')
+    expect(html).toContain('Discordancia(%)= (Peso mayor-Peso menor)/(Peso mayor)×100')
+    expect(html).not.toContain('\\frac')
+    expect(html).not.toContain('\\times')
+    expect(html).not.toContain('reader-blockquote')
+  })
 })
 
 

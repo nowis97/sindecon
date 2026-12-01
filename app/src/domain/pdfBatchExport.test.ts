@@ -11,6 +11,42 @@ import {
 const SAMPLE_PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
 
+async function extractPdfPositionedLines(
+  bytes: Uint8Array,
+): Promise<{ numPages: number; lines: Array<{ page: number; x: number; y: number; text: string }> }> {
+  const doc = await pdfjsLib.getDocument({ data: bytes, verbosity: 0 }).promise
+  const lines: Array<{ page: number; x: number; y: number; text: string }> = []
+  for (let p = 1; p <= doc.numPages; p++) {
+    const page = await doc.getPage(p)
+    const textContent = await page.getTextContent()
+    const lineMap = new Map<string, { page: number; x: number; y: number; parts: string[] }>()
+    for (const item of textContent.items) {
+      if (!('str' in item) || !item.str) continue
+      const x = item.transform[4]
+      const y = item.transform[5]
+      const colBucket = x < 290 ? 'L' : 'R'
+      const key = `${p}-${colBucket}-${Math.round(y / 2)}`
+      const existing = lineMap.get(key)
+      if (existing) {
+        existing.parts.push(item.str)
+        existing.x = Math.min(existing.x, x)
+      } else {
+        lineMap.set(key, { page: p, x, y, parts: [item.str] })
+      }
+    }
+    for (const entry of lineMap.values()) {
+      lines.push({
+        page: entry.page,
+        x: entry.x,
+        y: entry.y,
+        text: entry.parts.join('').replace(/\s+/g, ' ').trim(),
+      })
+    }
+  }
+  await doc.destroy()
+  return { numPages: doc.numPages, lines }
+}
+
 async function extractPdfText(bytes: Uint8Array): Promise<{ numPages: number; pageTexts: string[] }> {
   const loadingTask = pdfjsLib.getDocument({ data: bytes, verbosity: 0 })
   const doc = await loadingTask.promise
@@ -274,5 +310,220 @@ describe('pdfBatchExport - Múltiples PDFs separados y pie de página', () => {
     const tbl = findTable(def.content)
     const firstColPct = parseFloat((tbl?.widths?.[0] ?? '0').replace('%', ''))
     expect(firstColPct).toBeGreaterThanOrEqual(28)
+  })
+
+  it('mantiene flujo vertical continuo izquierda->derecha por hoja sin zigzags intermedios y ancla tablas anchas debajo del texto previo', async () => {
+    const preParas = Array.from({ length: 10 }, (_, idx) => {
+      const n = String(idx + 1).padStart(2, '0')
+      return `## Sección P${n}\nBloque clínico S${n} con explicación fisiopatológica detallada y manejo obstétrico inicial para ocupar altura real en una columna de dos.`
+    }).join('\n\n')
+
+    const md = [
+      '# Embarazo Gemelar',
+      '@SUBTÍTULO: Ginecología y Obstetricia',
+      '',
+      preParas,
+      '',
+      'Cierre previo a tabla completa para asegurar separación de unidad.',
+      '',
+      '| División posfecundación | Tipo monocigótico | Frecuencia |',
+      '| --- | --- | --- |',
+      '| Días 1-3 | Bicorial-biamniótico | 20-30% |',
+      '| Días 4-8 | Monocorial-biamniótico | 70-80% |',
+      '',
+      'Texto posterior A después de la tabla completa para verificar orden estricto debajo.',
+      '',
+      'Texto posterior B que acompaña la segunda columna tras la tabla completa.',
+    ].join('\n')
+
+    const def = await buildArticlePdfDefinition(
+      { id: 'order-1', title: 'Embarazo Gemelar', markdown: md },
+      { columns: '2', includeHeader: true, includeTags: false },
+    )
+
+    const content = Array.isArray(def.content) ? def.content : []
+    const tableIdx = content.findIndex(
+      (node) => typeof node === 'object' && node !== null && 'table' in node,
+    )
+    expect(tableIdx).toBeGreaterThan(0)
+
+    const colNodesBeforeTable = content
+      .slice(0, tableIdx)
+      .filter((node) => typeof node === 'object' && node !== null && 'columns' in node)
+    expect(colNodesBeforeTable).toHaveLength(1)
+
+    const zip = await buildPdfBatchZip(
+      [{ id: 'order-1', title: 'Embarazo Gemelar', markdown: md }],
+      { columns: '2', includeHeader: true, includeTags: false },
+    )
+    const pdfBytes = await zip.file('Embarazo Gemelar.pdf')!.async('uint8array')
+    const { lines: linesByPageAndBand } = await extractPdfPositionedLines(pdfBytes)
+
+    const findPos = (marker: string) => {
+      const found = linesByPageAndBand.find((l) => l.text.includes(marker))
+      if (!found) {
+        throw new Error(`Marker not found in rendered PDF: ${marker}`)
+      }
+      return found
+    }
+
+    const p01 = findPos('Sección P01')
+    const p02 = findPos('Sección P02')
+    const p08 = findPos('Sección P08')
+    const p10 = findPos('Sección P10')
+    const tbl = findPos('División posfecundación')
+    const postA = findPos('Texto posterior A')
+    const postB = findPos('Texto posterior B')
+
+    expect(p01.page).toBe(1)
+    expect(p01.x).toBeLessThan(290)
+    expect(p02.x).toBeLessThan(290)
+    expect(p08.x).toBeGreaterThan(290)
+    expect(p10.x).toBeGreaterThan(290)
+    expect(p08.y).toBeGreaterThan(p10.y)
+
+    const comparePos = (a: { page: number; y: number }, b: { page: number; y: number }) =>
+      a.page !== b.page ? a.page - b.page : b.y - a.y
+    expect(comparePos(p10, tbl)).toBeLessThan(0)
+    expect(comparePos(tbl, postA)).toBeLessThan(0)
+    expect(comparePos(tbl, postB)).toBeLessThan(0)
+  })
+
+  it('corrige fórmulas $$ multilínea, escapes \\<, flechas ↓ vectoriales en DIAGRAMA y descarta citas > vacías', async () => {
+    const md = [
+      '# Notas Clínicas',
+      '',
+      '- Estimación fetal \\<p10 o \\<p3.',
+      '',
+      '$$',
+      '\\text{Discordancia}(%)=',
+      '\\frac{\\text{Peso mayor}-\\text{Peso menor}}',
+      '{\\text{Peso mayor}}\\times100',
+      '$$',
+      '',
+      '> [!TIP] DIAGRAMA',
+      '> Paso inicial',
+      '> ↓',
+      '> Paso final',
+      '',
+      '>',
+    ].join('\n')
+
+    const def = await buildArticlePdfDefinition(
+      { id: 'fix-bugs', title: 'Notas Clínicas', markdown: md },
+      { columns: '2', includeHeader: true, includeTags: false },
+    )
+
+    const serialized = JSON.stringify(def.content)
+    expect(serialized).toContain('Discordancia(%)= (Peso mayor-Peso menor)/(Peso mayor)×100')
+    expect(serialized).not.toContain('\\\\frac')
+    expect(serialized).not.toContain('\\\\times')
+    expect(serialized).toContain('<p10')
+    expect(serialized).not.toContain('\\<p10')
+    expect(serialized).not.toContain('(baja)')
+    expect(serialized).toContain('"canvas"')
+    expect(serialized).not.toContain('"fillColor":"#F8FAFC"')
+
+    const zip = await buildPdfBatchZip(
+      [{ id: 'fix-bugs', title: 'Notas Clínicas', markdown: md }],
+      { columns: '2', includeHeader: true, includeTags: false },
+    )
+    const pdfBytes = await zip.file('Notas Clínicas.pdf')!.async('uint8array')
+    const parsed = await extractPdfText(pdfBytes)
+    expect(parsed.pageTexts[0]).toMatch(
+      /Discordancia\s*\(%\)\s*=\s*\(Peso mayor\s*-\s*Peso menor\)\s*\/\s*\(Peso mayor\)\s*×\s*100/,
+    )
+    expect(parsed.pageTexts[0]).toContain('<p10')
+    expect(parsed.pageTexts[0]).not.toContain('(baja)')
+  })
+
+  it('salta tablas largas completas a la página siguiente cuando al pie queda espacio mínimo para evitar una sola fila huérfana', async () => {
+    const filler = Array.from({ length: 16 }, (_, idx) => {
+      const n = idx + 1
+      return `## Bloque ${n}\nContenido clínico detallado del bloque ${n} para ocupar casi toda la primera página antes de una tabla larga de complicaciones maternas y perinatales.`
+    }).join('\n\n')
+
+    const rows = Array.from({ length: 10 }, (_, idx) => `| Complicación ${idx + 1} | Mecanismo clínico detallado ${idx + 1} |`).join('\n')
+    const md = [
+      '# Complicaciones',
+      '',
+      filler,
+      '',
+      '> [!ANCHO COMPLETO]',
+      '',
+      '| Complicación | Mecanismo |',
+      '| --- | --- |',
+      rows,
+    ].join('\n')
+
+    const zip = await buildPdfBatchZip(
+      [{ id: 'tbl-keep', title: 'Complicaciones', markdown: md }],
+      { columns: '2', includeHeader: true, includeTags: false },
+    )
+    const pdfBytes = await zip.file('Complicaciones.pdf')!.async('uint8array')
+    const parsed = await extractPdfText(pdfBytes)
+    expect(parsed.numPages).toBe(2)
+    expect(parsed.pageTexts[0]).not.toContain('Complicación 1 ')
+    expect(parsed.pageTexts[1]).toContain('Complicación 1')
+    expect(parsed.pageTexts[1]).toContain('Complicación 10')
+  })
+
+  it('pagina flujos largos y post-Mermaid sin partir columnas en paralelo ni dejar huecos arriba-izquierda', async () => {
+    const pageOverflowBlocks = Array.from({ length: 24 }, (_, idx) => {
+      const n = String(idx + 1).padStart(2, '0')
+      return `## Tema M${n}\nDesarrollo clínico T${n} sobre fisiopatología placentaria, vigilancia ecográfica Doppler y criterios obstétricos de interrupción oportuna en gestación múltiple.`
+    }).join('\n\n')
+
+    const postMermaid = Array.from({ length: 6 }, (_, idx) => {
+      const n = String(idx + 1).padStart(2, '0')
+      return `## Posterior D${n}\nSeguimiento post-diagrama D${n} con evaluación materna y fetal continua para comprobar transición limpia entre página con diagrama y página siguiente.`
+    }).join('\n\n')
+
+    const md = [
+      '# Vigilancia Avanzada',
+      '',
+      pageOverflowBlocks,
+      '',
+      '```mermaid',
+      'flowchart TD',
+      '  A[Inicio] --> B[Evaluación]',
+      '```',
+      '',
+      postMermaid,
+    ].join('\n')
+
+    const zip = await buildPdfBatchZip(
+      [{ id: 'multi-flow', title: 'Vigilancia Avanzada', markdown: md }],
+      { columns: '2', includeHeader: true, includeTags: false },
+      { renderMermaidDataUrl: async () => SAMPLE_PNG_DATA_URL },
+    )
+
+    const pdfBytes = await zip.file('Vigilancia Avanzada.pdf')!.async('uint8array')
+    const { numPages, lines } = await extractPdfPositionedLines(pdfBytes)
+    expect(numPages).toBeGreaterThanOrEqual(3)
+
+    const collectInReadingOrder = (pattern: RegExp): number[] => {
+      const result: number[] = []
+      for (let p = 1; p <= numPages; p++) {
+        const pageLines = lines.filter((l) => l.page === p)
+        const leftHits = pageLines
+          .filter((l) => l.x < 290 && pattern.test(l.text))
+          .sort((a, b) => b.y - a.y)
+        const rightHits = pageLines
+          .filter((l) => l.x >= 290 && pattern.test(l.text))
+          .sort((a, b) => b.y - a.y)
+        for (const h of [...leftHits, ...rightHits]) {
+          const m = h.text.match(pattern)
+          if (m) result.push(Number(m[1]))
+        }
+      }
+      return result
+    }
+
+    const extractedNumsByOrder = collectInReadingOrder(/Tema\s*M(\d{2})/)
+    expect(extractedNumsByOrder).toEqual(Array.from({ length: 24 }, (_, idx) => idx + 1))
+
+    const postNumsByOrder = collectInReadingOrder(/Posterior\s*D(\d{2})/)
+    expect(postNumsByOrder).toEqual([1, 2, 3, 4, 5, 6])
   })
 })

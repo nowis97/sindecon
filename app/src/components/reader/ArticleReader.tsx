@@ -457,7 +457,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
       .replace(/\\+\|/g, '|')
       .replace(/\\+\[/g, '[')
       .replace(/\\+\]/g, ']')
-      .replace(/\\+([>@#\-*+])/g, '$1')
+      .replace(/\\+([<>@#\-*+])/g, '$1')
       // Si el editor pegó dos filas de tabla con <br/> entre pipes ("| ... |<br/>| ... |"), restaurar salto de fila
       .replace(/(\|\s*)<br\s*\/?>(\s*\|)/gi, '$1\n$2')
 
@@ -508,6 +508,35 @@ export function parseMarkdownBlocks(md: string): Block[] {
         pushBlock({ type: 'code', lang, code: fullCode })
       }
       continue
+    }
+
+    // 1b. Bloques matemáticos multilínea ($$ ... $$)
+    if (trimmed.startsWith('$$') && !(trimmed.length > 4 && trimmed.endsWith('$$'))) {
+      let closeIdx = -1
+      for (let j = i + 1; j < rawLines.length; j++) {
+        if (rawLines[j].trim().endsWith('$$')) {
+          closeIdx = j
+          break
+        }
+      }
+      if (closeIdx !== -1) {
+        const innerParts: string[] = []
+        const firstInner = trimmed.slice(2).trim()
+        if (firstInner) innerParts.push(firstInner)
+        for (let j = i + 1; j < closeIdx; j++) {
+          const innerLine = rawLines[j].trim()
+          if (innerLine) innerParts.push(innerLine)
+        }
+        const closingRaw = rawLines[closeIdx].trim()
+        const closingInner = closingRaw.slice(0, -2).trim()
+        if (closingInner) innerParts.push(closingInner)
+        i = closeIdx + 1
+        const mathBody = innerParts.join(' ').trim()
+        if (mathBody) {
+          pushBlock({ type: 'paragraph', text: `$$${mathBody}$$` })
+        }
+        continue
+      }
     }
 
     // 2. Regla horizontal
@@ -622,10 +651,13 @@ export function parseMarkdownBlocks(md: string): Block[] {
         }
         flushQuoteText()
       } else {
-        pushBlock({
-          type: 'blockquote',
-          text: quoteLines.join('\n'),
-        })
+        const joinedQuote = quoteLines.join('\n').trim()
+        if (joinedQuote) {
+          pushBlock({
+            type: 'blockquote',
+            text: joinedQuote,
+          })
+        }
       }
       continue
     }
@@ -1286,11 +1318,110 @@ function renderFormattedInline(
   return <>{parts}</>
 }
 
+function readBracedArg(
+  input: string,
+  startIdx: number,
+): { content: string; nextIdx: number } | null {
+  let pos = startIdx
+  while (pos < input.length && /\s/.test(input[pos])) pos++
+  if (input[pos] !== '{') return null
+  let depth = 0
+  const contentStart = pos + 1
+  for (let idx = pos; idx < input.length; idx++) {
+    if (input[idx] === '{') depth++
+    else if (input[idx] === '}') {
+      depth--
+      if (depth === 0) {
+        return { content: input.slice(contentStart, idx), nextIdx: idx + 1 }
+      }
+    }
+  }
+  return null
+}
+
+function replaceLatexFrac(input: string): string {
+  let out = input
+  let changed = true
+  while (changed) {
+    changed = false
+    const idx = out.indexOf('\\frac')
+    if (idx === -1) break
+    const afterCmd = idx + '\\frac'.length
+    if (afterCmd < out.length && /[a-zA-Z]/.test(out[afterCmd])) break
+    const num = readBracedArg(out, afterCmd)
+    const den = num ? readBracedArg(out, num.nextIdx) : null
+    if (!num || !den) break
+    const numText = num.content.trim()
+    const denText = den.content.trim()
+    const wrapIfCompound = (part: string) =>
+      /[+\-*/×÷·\s]/.test(part) && !(part.startsWith('(') && part.endsWith(')'))
+        ? `(${part})`
+        : part
+    out = `${out.slice(0, idx)}${wrapIfCompound(numText)}/${wrapIfCompound(denText)}${out.slice(den.nextIdx)}`
+    changed = true
+  }
+  return out
+}
+
+/** Simplifica expresiones LaTeX básicas a texto Unicode legible tanto en el lector como en PDFs. */
+export function simplifyLatexMath(latex: string): string {
+  let s = latex.replace(/\s+/g, ' ').trim()
+  let prev = ''
+  while (prev !== s) {
+    prev = s
+    s = s.replace(/\\(?:text|mathrm|mathbf|operatorname|boldsymbol)\s*\{([^{}]*)\}/g, '$1')
+  }
+  s = replaceLatexFrac(s)
+  return s
+    .replace(/\\%/g, '%')
+    .replace(/\\_/g, '_')
+    .replace(/\\(?:left|right)(?![a-zA-Z])/g, '')
+    .replace(/\\[,;:!]/g, ' ')
+    .replace(/\\times(?![a-zA-Z])/g, '×')
+    .replace(/\\div(?![a-zA-Z])/g, '÷')
+    .replace(/\\pm(?![a-zA-Z])/g, '±')
+    .replace(/\\cdot(?![a-zA-Z])/g, '·')
+    .replace(/\\geq?(?![a-zA-Z])/g, '≥')
+    .replace(/\\leq?(?![a-zA-Z])/g, '≤')
+    .replace(/\\neq?(?![a-zA-Z])/g, '≠')
+    .replace(/\\approx(?![a-zA-Z])/g, '≈')
+    .replace(/\\in(?![a-zA-Z])/g, '∈')
+    .replace(/\\infty(?![a-zA-Z])/g, '∞')
+    .replace(/\\beta(?![a-zA-Z])/g, 'β')
+    .replace(/\\alpha(?![a-zA-Z])/g, 'α')
+    .replace(/\\gamma(?![a-zA-Z])/g, 'γ')
+    .replace(/\\mu(?![a-zA-Z])/g, 'μ')
+    .replace(/\\Delta(?![a-zA-Z])/g, 'Δ')
+    .replace(/\\(?:rightarrow|to)(?![a-zA-Z])/g, '→')
+    .replace(/\\leftarrow(?![a-zA-Z])/g, '←')
+    .replace(/\\sqrt\s*\{([^{}]*)\}/g, '√($1)')
+    .replace(/[{}]/g, '')
+    .replace(/[ \t]+/g, ' ')
+    .trim()
+}
+
 function renderTextTokens(segment: string): React.ReactNode {
-  const tokens = segment.split(/(<br\s*\/?>|\*\*.*?\*\*|\*.*?\*|`.*?`)/gi)
+  const tokens = segment.split(
+    /(\$\$[\s\S]+?\$\$|\$(?!\s)(?=[^$\n]*(?:\\[a-zA-Z]+|[=<>±×÷≥≤≠≈^_]))[^$\n]+\$|<br\s*\/?>|\*\*.*?\*\*|\*[^*\n]+?\*|`.*?`)/gi,
+  )
   return (
     <>
       {tokens.map((tok, idx) => {
+        if (!tok) return null
+        if (tok.startsWith('$$') && tok.endsWith('$$') && tok.length >= 5) {
+          return (
+            <em key={idx} className="reader-inline-math">
+              {simplifyLatexMath(tok.slice(2, -2))}
+            </em>
+          )
+        }
+        if (tok.startsWith('$') && tok.endsWith('$') && tok.length >= 3) {
+          return (
+            <em key={idx} className="reader-inline-math">
+              {simplifyLatexMath(tok.slice(1, -1))}
+            </em>
+          )
+        }
         if (/^<br\s*\/?>$/i.test(tok)) {
           return <br key={idx} />
         }
