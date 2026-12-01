@@ -10,12 +10,13 @@ import {
   Layers,
 } from 'lucide-react'
 import { FlashcardMarkdown } from './FlashcardMarkdown'
+import type { FlashcardSourceType } from '../../db/db'
 
 export interface FlashcardLivePreviewProps {
   front: string
   back: string
   articleTitle?: string
-  sourceType?: 'manual' | 'structural' | 'cloud_ai' | 'local_ai' | 'eunacom'
+  sourceType?: FlashcardSourceType
   initialFlipped?: boolean
   onFlipToggle?: (flipped: boolean) => void
   className?: string
@@ -44,6 +45,8 @@ export const FlashcardLivePreview: React.FC<FlashcardLivePreviewProps> = ({
     switch (sourceType) {
       case 'structural':
         return { icon: <Zap className="h-3 w-3" />, label: 'Estructural' }
+      case 'local_ml':
+        return { icon: <BrainCircuit className="h-3 w-3" />, label: 'ML Clínico' }
       case 'local_ai':
         return { icon: <BrainCircuit className="h-3 w-3" />, label: 'IA Local Qwen' }
       case 'cloud_ai':

@@ -1,10 +1,12 @@
 {
   "name": "app",
   "private": true,
-  "version": "1.7.19",
+  "version": "1.8.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/sync-ort-wasm.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/sync-ort-wasm.mjs",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
@@ -12,6 +14,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "@milkdown/crepe": "^7.22.1",
     "@milkdown/kit": "^7.22.1",
     "@mlc-ai/web-llm": "^0.2.84",

@@ -32,6 +32,7 @@ import {
   Camera,
   ChevronRight,
   FolderPlus,
+  Layers,
 } from 'lucide-react'
 import { db, type NodeRow, type ArticleRow } from '../../db/db'
 import { saveArticle } from '../../db/articles'
@@ -67,6 +68,7 @@ export interface FolderExplorerViewProps {
   onSmartImport?: (folderId: string) => void
   onBulkImport?: (folderId: string) => void
   onBulkExportPdf?: (folderId: string, selectedIds?: string[]) => void
+  onGenerateFolderDeck?: (folderId: string, selectedIds?: string[]) => void
   onUploadPdf?: (folderId: string) => void
   onSortFolderAlphabetically?: (folderId: string) => void
   onToggleFavorite?: (nodeId: string) => void
@@ -129,6 +131,7 @@ export function FolderExplorerView({
   onSmartImport,
   onBulkImport,
   onBulkExportPdf,
+  onGenerateFolderDeck,
   onUploadPdf,
   onSortFolderAlphabetically,
   onToggleFavorite,
@@ -457,6 +460,13 @@ export function FolderExplorerView({
     const selectedScope =
       preferSelected && isSelectionMode && selectedIds.length > 0 ? selectedIds : undefined
     onBulkExportPdf(folderNode.id, selectedScope)
+  }
+
+  const handleOpenFolderDeck = (preferSelected = true) => {
+    if (!onGenerateFolderDeck) return
+    const selectedScope =
+      preferSelected && isSelectionMode && selectedIds.length > 0 ? selectedIds : undefined
+    onGenerateFolderDeck(folderNode.id, selectedScope)
   }
 
   const handleBatchMoveTo = (targetFolderId: string | null) => {
@@ -1841,6 +1851,20 @@ export function FolderExplorerView({
               </button>
             )}
 
+            {onGenerateFolderDeck && (
+              <button
+                type="button"
+                data-testid="folder-deck-btn"
+                onClick={() => handleOpenFolderDeck(true)}
+                disabled={selectedIds.length === 0}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--cl-accent-border)] bg-[var(--cl-accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--cl-diagnostic)] hover:border-[var(--cl-accent)] disabled:opacity-40 cursor-pointer"
+                title="Crear mazo de flashcards con los artículos seleccionados"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>Crear mazo</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleBatchExportMarkdown}
@@ -2255,6 +2279,24 @@ export function FolderExplorerView({
               >
                 <Printer className="h-4 w-4 shrink-0 text-[var(--cl-diagnostic)]" />
                 <span>Compendio PDF</span>
+              </button>
+            )}
+
+            {onGenerateFolderDeck && (
+              <button
+                type="button"
+                data-testid="folder-deck-btn"
+                onClick={() => handleOpenFolderDeck(true)}
+                className={`inline-flex md:px-3 ${DOCK_BTN_BASE} ${DOCK_BTN_IDLE}`}
+                title={
+                  isSelectionMode && selectedIds.length > 0
+                    ? `Crear mazo con ${selectedIds.length} seleccionados`
+                    : 'Crear mazo de flashcards de esta carpeta'
+                }
+                aria-label="Crear mazo"
+              >
+                <Layers className="h-4 w-4 shrink-0 text-[var(--cl-diagnostic)]" />
+                <span className="hidden md:inline">Crear mazo</span>
               </button>
             )}
           </>

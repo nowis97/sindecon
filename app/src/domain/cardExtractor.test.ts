@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { extractCardsFromMarkdown, estimateFlashcardsFromWords } from './cardExtractor'
+import {
+  extractCardsFromMarkdown,
+  estimateFlashcardsFromWords,
+  extractStructuredAtomsAndProse,
+} from './cardExtractor'
 import { isCloze } from './cloze'
 
 describe('Structural Flashcard Extractor', () => {
@@ -295,6 +299,26 @@ En agitación severa, debe evitarse la administración simultánea de **olanzapi
     const longText = 'Fármaco tratamiento diagnóstico clínica signo síntoma dosis patología. '.repeat(150)
     const longEstimate = estimateFlashcardsFromWords(longText)
     expect(longEstimate.estimatedCards).toBeGreaterThanOrEqual(15)
+  })
+
+  it('extractStructuredAtomsAndProse devuelve átomos deterministas y prosa sin activar fallback ##', () => {
+    const md = `
+# Shock
+## Tratamiento
+| Fármaco | Dosis |
+|---|---|
+| Noradrenalina | 0.05 mcg/kg/min |
+
+## Concepto general
+La perfusión tisular depende de la presión arterial media y el gasto cardíaco en el paciente crítico.
+`
+    const parsed = extractStructuredAtomsAndProse('Shock', md)
+    expect(parsed.structuralCards).toHaveLength(1)
+    expect(parsed.structuralCards[0].front).toContain('Noradrenalina')
+    expect(parsed.structuralCards.some((c) => c.front.includes('¿Qué destaca en:'))).toBe(false)
+    expect(parsed.tableDedupTexts).toContain('Noradrenalina 0.05 mcg/kg/min')
+    expect(parsed.proseInputs).toHaveLength(1)
+    expect(parsed.proseInputs[0].sectionTitle).toBe('Concepto general')
   })
 })
 

@@ -238,7 +238,7 @@ const REVERSE_QG_RULES: Array<{
 /**
  * Aplica patrones Reverse QG de alta precisión gramatical en español clínico.
  */
-function tryReverseQg(
+export function tryReverseQg(
   plainSentence: string,
   articleTitle: string,
   sectionTitle: string,
@@ -256,7 +256,7 @@ function tryReverseQg(
  * Construye una tarjeta Cloze `{{c1::...}}` usando el énfasis en negrita más informativo
  * o una entidad/dosis clínica relevante cuando el texto viene plano.
  */
-function tryBuildClozeCard(
+export function tryBuildClozeCard(
   rawSentence: string,
   prevPlainSentence: string | undefined,
   sectionTitle: string,
@@ -307,7 +307,7 @@ function tryBuildClozeCard(
   }
 }
 
-function scoreSentenceSalience(rawSentence: string, centrality: number): number {
+export function scoreSentenceSalience(rawSentence: string, centrality: number): number {
   const plain = stripMarkdownBold(rawSentence)
   let score = 0.25 * centrality
 

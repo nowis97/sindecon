@@ -1,9 +1,16 @@
 import { defineConfig } from 'vitest/config'
+import { defaultClientConditions } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  resolve: {
+    conditions: ['onnxruntime-web-use-extern-wasm', ...defaultClientConditions],
+  },
+  worker: {
+    format: 'es',
+  },
   server: {
     host: true,
     allowedHosts: true,
@@ -47,7 +54,23 @@ export default defineConfig({
         // excluyendo /api/* para no interceptar Cloudflare Pages Functions.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
-        navigateFallbackDenylist: [/^\/api\//, /^\/privacy\.html$/],
+        navigateFallbackDenylist: [/^\/api\//, /^\/privacy\.html$/, /^\/ort\//],
+        runtimeCaching: [
+          {
+            urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith('/ort/'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'ort-wasm-runtime',
+              expiration: {
+                maxEntries: 12,
+                maxAgeSeconds: 60 * 60 * 24 * 90,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+        ],
       },
     }),
   ],

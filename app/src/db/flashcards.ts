@@ -21,6 +21,11 @@ export async function getFlashcardsByNode(nodeId: string): Promise<FlashcardRow[
     .toArray()
 }
 
+export async function getFlashcardsByNodes(nodeIds: string[]): Promise<FlashcardRow[]> {
+  if (nodeIds.length === 0) return []
+  return db.flashcards.where('node_id').anyOf(nodeIds).toArray()
+}
+
 export async function getFlashcardStats(): Promise<{ total: number; dueToday: number; mastered: number }> {
   const all = await db.flashcards.toArray()
   const now = Date.now()
@@ -85,11 +90,16 @@ export async function deleteFlashcardsByNode(nodeId: string): Promise<void> {
 
 const AI_CONFIG_KEY = 'ai_config'
 
+export const DEFAULT_CLINICAL_NER_MODEL =
+  (import.meta.env?.VITE_CLINICAL_NER_MODEL_ID as string | undefined)?.trim() ||
+  'nowis97/roberta-es-clinical-trials-ner-onnx'
+
 export const DEFAULT_AI_CONFIG: AiConfig = {
   provider: 'gemini',
   apiKey: '',
   modelName: 'gemini-3.5-flash',
   localModelId: 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC',
+  clinicalNerModelId: DEFAULT_CLINICAL_NER_MODEL,
 }
 
 export async function getAiConfig(): Promise<AiConfig> {
@@ -97,7 +107,9 @@ export async function getAiConfig(): Promise<AiConfig> {
   if (!row || !row.value) {
     return { ...DEFAULT_AI_CONFIG }
   }
-  return { ...DEFAULT_AI_CONFIG, ...(row.value as Partial<AiConfig>) }
+  const stored = row.value as Partial<AiConfig>
+  const clinicalNerModelId = stored.clinicalNerModelId?.trim() || DEFAULT_CLINICAL_NER_MODEL
+  return { ...DEFAULT_AI_CONFIG, ...stored, clinicalNerModelId }
 }
 
 export async function saveAiConfig(config: AiConfig): Promise<void> {
