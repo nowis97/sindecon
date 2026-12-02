@@ -1129,7 +1129,7 @@ function estimateWrappedLines(
   boxWidthPt: number,
   charWidthPt: number,
 ): number {
-  const charsPerLine = Math.max(8, Math.floor(Math.max(boxWidthPt - 4, 28) / charWidthPt))
+  const charsPerLine = Math.max(8, Math.floor(Math.max(boxWidthPt, 28) / charWidthPt))
   return text
     .split(/\r?\n|<br\s*\/?>/i)
     .reduce((sum, line) => {
@@ -1181,7 +1181,7 @@ function estimateCalloutOrQuotePdfPt(
   colWidthPt: number,
 ): number {
   const lineH = 9.5 * ROBOTO_LINE_HEIGHT_FACTOR
-  const charW = 9.5 * 0.5
+  const charW = 9.5 * 0.485
 
   if (block.type === 'blockquote') {
     const nonEmpty = block.text.split('\n').filter((l) => l.trim().length > 0)
@@ -1258,35 +1258,35 @@ function estimateBlockPdfPt(
     case 'header': {
       const fontSize =
         block.level === 1 ? 15.5 : block.level === 2 ? 13 : block.level === 3 ? 11 : 10
-      const lines = estimateWrappedLines(block.text, colWidthPt, fontSize * 0.55)
+      const lines = estimateWrappedLines(block.text, colWidthPt, fontSize * 0.49)
       return lines * (fontSize * ROBOTO_LINE_HEIGHT_FACTOR) + (block.level === 1 ? 15.75 : 10)
     }
     case 'paragraph': {
       if (isStandaloneVerticalArrowLine(block.text.trim())) return 12
       if (block.variant === 'subtitle') {
         return (
-          estimateWrappedLines(block.text, colWidthPt, 9.5 * 0.5) *
+          estimateWrappedLines(block.text, colWidthPt, 9.5 * 0.48) *
             (9.5 * ROBOTO_LINE_HEIGHT_FACTOR) +
           6
         )
       }
       if (block.variant === 'caption') {
         return (
-          estimateWrappedLines(block.text, colWidthPt, 8.5 * 0.49) *
+          estimateWrappedLines(block.text, colWidthPt, 8.5 * 0.48) *
             (8.5 * ROBOTO_LINE_HEIGHT_FACTOR) +
           6
         )
       }
       if (block.variant === 'secondary') {
         return (
-          estimateWrappedLines(block.text, colWidthPt, 9 * 0.49) *
+          estimateWrappedLines(block.text, colWidthPt, 9 * 0.48) *
             (9 * ROBOTO_LINE_HEIGHT_FACTOR) +
           4
         )
       }
       if (block.variant === 'bibliography') {
         return (
-          estimateWrappedLines(block.text, Math.max(60, colWidthPt - 10), 8.5 * 0.49) *
+          estimateWrappedLines(block.text, Math.max(60, colWidthPt - 10), 8.5 * 0.48) *
             (8.5 * ROBOTO_LINE_HEIGHT_FACTOR) +
           2
         )
@@ -1294,9 +1294,9 @@ function estimateBlockPdfPt(
       const trimmedPara = block.text.trim()
       const lineAdvance = 10 * 1.15 * ROBOTO_LINE_HEIGHT_FACTOR
       if (/^\$\$[\s\S]{1,}\$\$$/.test(trimmedPara)) {
-        return estimateWrappedLines(trimmedPara, colWidthPt, 4.95) * lineAdvance + 8
+        return estimateWrappedLines(trimmedPara, colWidthPt, 4.78) * lineAdvance + 8
       }
-      return estimateWrappedLines(block.text, colWidthPt, 4.95) * lineAdvance + 4.5
+      return estimateWrappedLines(block.text, colWidthPt, 4.78) * lineAdvance + 4.5
     }
     case 'list': {
       if (block.isBibliography) {
@@ -1305,7 +1305,7 @@ function estimateBlockPdfPt(
         const itemsH = block.items.reduce(
           (acc, it, idx) =>
             acc +
-            estimateWrappedLines(`${start + idx}. ${it.text}`, colWidthPt, 8.5 * 0.49) * bibLineH +
+            estimateWrappedLines(`${start + idx}. ${it.text}`, colWidthPt, 8.5 * 0.48) * bibLineH +
             2,
           0,
         )
@@ -1316,7 +1316,7 @@ function estimateBlockPdfPt(
         items.reduce(
           (acc, it) =>
             acc +
-            estimateWrappedLines(it.text, Math.max(60, colWidthPt - 21 - depth * 12), 4.95) *
+            estimateWrappedLines(it.text, Math.max(60, colWidthPt - 21 - depth * 12), 4.78) *
               listLineH +
             3 +
             (it.children.length > 0 ? sumItems(it.children, depth + 1, 1) : 0),
@@ -1433,7 +1433,10 @@ interface BalancedSplitResult {
   maxColHeight: number
 }
 
-function computeBalancedSplit(groups: FlowGroup[]): BalancedSplitResult {
+function computeBalancedSplit(
+  groups: FlowGroup[],
+  maxAllowedPt?: number,
+): BalancedSplitResult {
   if (groups.length <= 1) {
     const h = groups[0]?.height ?? 0
     return { splitIndex: groups.length, leftHeight: h, rightHeight: 0, maxColHeight: h }
@@ -1443,19 +1446,27 @@ function computeBalancedSplit(groups: FlowGroup[]): BalancedSplitResult {
   const target = total / 2
 
   let bestSplit = Math.ceil(groups.length / 2)
-  let bestDiff = Infinity
-  let bestLeftSum = 0
+  let minMaxCol = Infinity
+  const candidates: Array<{ i: number; leftSum: number; maxCol: number }> = []
   let leftSum = 0
 
   for (let i = 1; i < groups.length; i++) {
     leftSum += groups[i - 1].height
-    const diff = Math.abs(target - leftSum)
-    const isClearWin = diff < bestDiff - 10
-    const isNearTiePreferLeft = Math.abs(diff - bestDiff) <= 10 && leftSum >= target && bestLeftSum < target
-    if (isClearWin || isNearTiePreferLeft) {
-      bestDiff = diff
+    const rightSum = total - leftSum
+    const maxCol = Math.max(leftSum, rightSum)
+    candidates.push({ i, leftSum, maxCol })
+    if (maxCol < minMaxCol) {
+      minMaxCol = maxCol
       bestSplit = i
-      bestLeftSum = leftSum
+    }
+  }
+
+  // En empates cercanos (<= 12pt) dentro de la capacidad de página, priorizar columna izquierda >= derecha
+  for (const c of candidates) {
+    const fitsCap = maxAllowedPt === undefined || c.maxCol <= maxAllowedPt
+    if (fitsCap && c.maxCol <= minMaxCol + 12 && c.leftSum >= target) {
+      bestSplit = c.i
+      break
     }
   }
 
@@ -1559,7 +1570,7 @@ function flushFlowBand(
     )
 
     const bandGroups: FlowGroup[] = [groups[cursor]]
-    let split = computeBalancedSplit(bandGroups)
+    let split = computeBalancedSplit(bandGroups, colCap)
 
     if (state.usedPagePt > 0 && split.maxColHeight > colCap) {
       state.pendingPageBreak = true
@@ -1570,7 +1581,7 @@ function flushFlowBand(
     let nextIdx = cursor + 1
     while (nextIdx < groups.length) {
       const candidate = [...bandGroups, groups[nextIdx]]
-      const candidateSplit = computeBalancedSplit(candidate)
+      const candidateSplit = computeBalancedSplit(candidate, colCap)
       if (candidateSplit.maxColHeight > colCap) break
       bandGroups.push(groups[nextIdx])
       split = candidateSplit

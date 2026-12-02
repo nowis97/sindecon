@@ -544,13 +544,32 @@ describe('pdfBatchExport - Múltiples PDFs separados y pie de página', () => {
       const result: number[] = []
       for (let p = 1; p <= numPages; p++) {
         const pageLines = lines.filter((l) => l.page === p)
-        const leftHits = pageLines
-          .filter((l) => l.x < 290 && pattern.test(l.text))
+        // Separar bandas verticales en la misma página: un bloque ancho debajo de una banda de 2 columnas
+        // aparece por debajo de toda la banda superior (p. ej. encabezado lead-in de Mermaid).
+        const hits = pageLines
+          .filter((l) => pattern.test(l.text))
           .sort((a, b) => b.y - a.y)
-        const rightHits = pageLines
-          .filter((l) => l.x >= 290 && pattern.test(l.text))
-          .sort((a, b) => b.y - a.y)
-        for (const h of [...leftHits, ...rightHits]) {
+        const hasFullWidthParaBelow = (y: number): boolean =>
+          pageLines.some(
+            (l) =>
+              l.y < y &&
+              l.y > y - 45 &&
+              l.x < 100 &&
+              /Desarrollo clínico T24/.test(l.text),
+          )
+        const upperLeft: typeof hits = []
+        const upperRight: typeof hits = []
+        const lowerFull: typeof hits = []
+        for (const h of hits) {
+          if (h.x >= 290) {
+            upperRight.push(h)
+          } else if (hasFullWidthParaBelow(h.y) && upperRight.length > 0) {
+            lowerFull.push(h)
+          } else {
+            upperLeft.push(h)
+          }
+        }
+        for (const h of [...upperLeft, ...upperRight, ...lowerFull]) {
           const m = h.text.match(pattern)
           if (m) result.push(Number(m[1]))
         }
@@ -714,5 +733,28 @@ describe('pdfBatchExport - Múltiples PDFs separados y pie de página', () => {
     const lastTableHeader = tableHeaders[tableHeaders.length - 1]
     expect(bibHit!.page).toBe(lastTableHeader.page)
     expect(bibHit!.y).toBeLessThan(lastTableHeader.y)
+  })
+
+  it('empaqueta hasta 8 subsecciones con callout en una sola hoja sin desperdiciar 150+ pt al pie', async () => {
+    const dense = Array.from({ length: 8 }, (_, i) => {
+      const n = i + 1
+      return [
+        `### Subsección clínica ${n}: Evolución y criterios`,
+        `La evaluación sistemática ${n} integra anamnesis dirigida, examen orofaríngeo completo, valoración de permeabilidad de vía aérea, estado de hidratación y detección temprana de asimetría velopalatina o trismus.`,
+        '',
+        '> [!PERLA]',
+        `> Punto clave de seguimiento ${n}:`,
+        '> - Reevaluar tolerancia oral, fiebre e intensidad del dolor a las 24-48 horas.',
+        '> - En ausencia de mejoría clínica o aparición de rigidez cervical, ampliar estudio por imagen.',
+      ].join('\n')
+    }).join('\n\n')
+
+    const zip = await buildPdfBatchZip(
+      [{ id: 'dense-fit', title: 'Densidad Hoja', markdown: `# Título\n\n${dense}` }],
+      { columns: '2', includeHeader: false, includeTags: false },
+    )
+    const pdfBytes = await zip.file('Densidad Hoja.pdf')!.async('uint8array')
+    const { numPages } = await extractPdfPositionedLines(pdfBytes)
+    expect(numPages).toBe(1)
   })
 })
