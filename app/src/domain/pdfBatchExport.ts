@@ -515,7 +515,7 @@ const APUNTES_TABLE_LAYOUT: CustomTableLayout = {
   paddingBottom: () => 3.5,
 }
 
-function decodeBase64Bytes(b64: string, maxBytes: number = 65536): Uint8Array | null {
+function decodeBase64Bytes(b64: string, maxBytes: number = 262144): Uint8Array | null {
   try {
     const sliceLen = Math.min(b64.length, Math.ceil((maxBytes * 4) / 3) + 4)
     const slice = b64.slice(0, sliceLen)
@@ -543,12 +543,12 @@ function measurePngOrJpegDimensions(
 
   // PNG: firma + IHDR (bytes 16..23: width BE, height BE)
   if (header.includes('image/png') && bytes[0] === 0x89 && bytes[1] === 0x50) {
-    const width = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]
-    const height = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]
+    const width = ((bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]) >>> 0
+    const height = ((bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]) >>> 0
     if (width > 0 && height > 0) return { width, height }
   }
 
-  // JPEG: recorrer marcadores hasta SOF0..SOF3
+  // JPEG: recorrer marcadores hasta SOF0..SOF15 (excluyendo DHT=0xC4, JPG=0xC8, DAC=0xCC)
   if (header.includes('image/jpeg') && bytes[0] === 0xff && bytes[1] === 0xd8) {
     let offset = 2
     while (offset + 9 < bytes.length) {
@@ -563,7 +563,14 @@ function measurePngOrJpegDimensions(
       }
       if (offset + 4 >= bytes.length) break
       const segLen = (bytes[offset + 2] << 8) | bytes[offset + 3]
-      if (marker >= 0xc0 && marker <= 0xc3 && offset + 8 < bytes.length) {
+      if (
+        marker >= 0xc0 &&
+        marker <= 0xcf &&
+        marker !== 0xc4 &&
+        marker !== 0xc8 &&
+        marker !== 0xcc &&
+        offset + 8 < bytes.length
+      ) {
         const height = (bytes[offset + 5] << 8) | bytes[offset + 6]
         const width = (bytes[offset + 7] << 8) | bytes[offset + 8]
         if (width > 0 && height > 0) return { width, height }
@@ -1247,13 +1254,6 @@ function estimateUnitPdfPt(
   return unit.blocks.reduce((sum, b) => sum + estimateBlockPdfPt(b, media, colWidthPt), 0)
 }
 
-function isPanoramicImageUnit(unit: EditorialUnit, media: ResolvedMedia): boolean {
-  if (unit.kind !== 'image-figure') return false
-  const dims = media.imageDimensions.get(unit.image.src)
-  if (!dims || dims.height <= 0) return false
-  return dims.width >= 560 && dims.width / dims.height >= 1.55
-}
-
 interface FlowGroup {
   units: EditorialUnit[]
   height: number
@@ -1587,8 +1587,8 @@ export async function buildArticlePdfDefinition(
         }
         continue
       }
-      if (unit.kind === 'fullwidth' || isPanoramicImageUnit(unit, media)) {
-        // Si justo antes de una imagen panorámica o bloque ancho venía un título, mantenerlo unido
+      if (unit.kind === 'fullwidth') {
+        // Si justo antes de un bloque ancho venía un título suelto, mantenerlo unido
         let trailingHeader: EditorialUnit | undefined
         if (
           flowBuffer.length > 0 &&
@@ -1611,11 +1611,11 @@ export async function buildArticlePdfDefinition(
         const tableBlock = unit.blocks.find(
           (b): b is Extract<Block, { type: 'table' }> => b.type === 'table',
         )
+        const hasKeepableVisual = unit.blocks.some(
+          (b) => b.type === 'image' || b.type === 'image-placeholder' || b.type === 'mermaid',
+        )
         const keepFullTogether =
-          unit.kind === 'image-figure' ||
-          unit.kind === 'image-placeholder-figure' ||
-          (tableBlock !== undefined && tableBlock.rows.length <= 6) ||
-          unit.blocks[0]?.type === 'mermaid'
+          hasKeepableVisual || (tableBlock !== undefined && tableBlock.rows.length <= 6)
 
         if (keepFullTogether) {
           if (layoutState.usedPagePt > 0 && totalFullH > remainingPt - 14) {

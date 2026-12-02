@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { deflateSync } from 'node:zlib'
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs'
 import {
   buildArticlePdfDefinition,
@@ -10,6 +11,43 @@ import {
 // PNG válido 1x1 blanco para probar inserción de assets y diagramas Mermaid en Node
 const SAMPLE_PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
+
+function pngCrc32(buf: Uint8Array): number {
+  let c = 0xffffffff
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i]
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+  }
+  return (c ^ 0xffffffff) >>> 0
+}
+
+function makePngChunk(type: string, data: Uint8Array): Buffer {
+  const len = Buffer.alloc(4)
+  len.writeUInt32BE(data.length, 0)
+  const payload = Buffer.concat([Buffer.from(type, 'ascii'), data])
+  const crc = Buffer.alloc(4)
+  crc.writeUInt32BE(pngCrc32(payload), 0)
+  return Buffer.concat([len, payload, crc])
+}
+
+function makeSolidPngDataUrl(width: number, height: number): string {
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = 2
+  const rowBytes = 1 + width * 3
+  const raw = Buffer.alloc(rowBytes * height, 240)
+  for (let y = 0; y < height; y++) raw[y * rowBytes] = 0
+  const idat = deflateSync(raw)
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    makePngChunk('IHDR', ihdr),
+    makePngChunk('IDAT', idat),
+    makePngChunk('IEND', Buffer.alloc(0)),
+  ])
+  return `data:image/png;base64,${png.toString('base64')}`
+}
 
 async function extractPdfPositionedLines(
   bytes: Uint8Array,
@@ -525,5 +563,54 @@ describe('pdfBatchExport - Múltiples PDFs separados y pie de página', () => {
 
     const postNumsByOrder = collectInReadingOrder(/Posterior\s*D(\d{2})/)
     expect(postNumsByOrder).toEqual([1, 2, 3, 4, 5, 6])
+  })
+
+  it('mantiene diapositivas 16:9 dentro de su columna igual que en Vista Lector y respeta [!ANCHO COMPLETO] explícito', async () => {
+    const slide16x9 = makeSolidPngDataUrl(960, 540)
+    const md = [
+      '# Patología Faringoamigdalina',
+      '',
+      '## Hiperplasia adenoidea',
+      'Descripción clínica inicial en columna izquierda.',
+      '',
+      '![Slide columna](asset://slide-col)',
+      '',
+      '## Patologías asociadas',
+      'Contenido siguiente dentro del flujo en dos columnas.',
+      '',
+      '> [!ANCHO COMPLETO]',
+      '![Slide ancho completo](asset://slide-full)',
+      '',
+      'Texto posterior al bloque explícito de ancho completo.',
+    ].join('\n')
+
+    const def = await buildArticlePdfDefinition(
+      { id: 'img-parity', title: 'Patología Faringoamigdalina', markdown: md },
+      { columns: '2', includeHeader: true, includeTags: false },
+      { resolveImageDataUrl: async () => slide16x9 },
+    )
+
+    const content = Array.isArray(def.content) ? def.content : []
+    const collectImageNodes = (node: unknown, out: Array<{ fit?: number[]; width?: unknown }> = []) => {
+      if (!node || typeof node !== 'object') return out
+      if ('image' in node) out.push(node as { fit?: number[] })
+      if (Array.isArray(node)) node.forEach((child) => collectImageNodes(child, out))
+      else Object.values(node).forEach((val) => collectImageNodes(val, out))
+      return out
+    }
+
+    const firstBandCols = content.filter(
+      (node) => typeof node === 'object' && node !== null && 'columns' in node,
+    )
+    const colImages = collectImageNodes(firstBandCols[0])
+    expect(colImages).toHaveLength(1)
+    expect(colImages[0].fit?.[0]).toBeLessThan(260)
+
+    const fullNodesOutsideCols = content.filter(
+      (node) => typeof node === 'object' && node !== null && !('columns' in node),
+    )
+    const fullImages = collectImageNodes(fullNodesOutsideCols)
+    expect(fullImages).toHaveLength(1)
+    expect(fullImages[0].fit?.[0]).toBeGreaterThan(450)
   })
 })
