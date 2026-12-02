@@ -476,7 +476,7 @@ describe('pdfBatchExport - Múltiples PDFs separados y pie de página', () => {
   })
 
   it('salta tablas largas completas a la página siguiente cuando al pie queda espacio mínimo para evitar una sola fila huérfana', async () => {
-    const filler = Array.from({ length: 16 }, (_, idx) => {
+    const filler = Array.from({ length: 20 }, (_, idx) => {
       const n = idx + 1
       return `## Bloque ${n}\nContenido clínico detallado del bloque ${n} para ocupar casi toda la primera página antes de una tabla larga de complicaciones maternas y perinatales.`
     }).join('\n\n')
@@ -612,5 +612,107 @@ describe('pdfBatchExport - Múltiples PDFs separados y pie de página', () => {
     const fullImages = collectImageNodes(fullNodesOutsideCols)
     expect(fullImages).toHaveLength(1)
     expect(fullImages[0].fit?.[0]).toBeGreaterThan(450)
+  })
+
+  it('usa márgenes reducidos consistentes para aprovechar mejor el ancho y alto útil de la hoja', async () => {
+    const def = await buildArticlePdfDefinition(
+      { id: 'margins-check', title: 'Prueba Márgenes', markdown: '## Sección\nContenido clínico.' },
+      { columns: '2', includeHeader: true, includeTags: false },
+    )
+    expect(def.pageMargins).toEqual([34, 36, 34, 36])
+    const footerFn = def.footer as ((cur: number, total: number) => { margin?: number[] }) | undefined
+    expect(footerFn?.(1, 2).margin).toEqual([34, 10, 34, 0])
+  })
+
+  it('encadena encabezados consecutivos sin páginas huérfanas y ubica Bibliografía compacta bajo la tabla final', async () => {
+    const bodySections = Array.from({ length: 24 }, (_, idx) => {
+      const n = idx + 1
+      return [
+        `### Subtema clínico ${n}`,
+        `Descripción fisiopatológica detallada número ${n} con evaluación de criterios clínicos, hallazgos al examen físico y consideraciones diagnósticas diferenciales en atención primaria.`,
+        '',
+        '> [!TIP]',
+        `> Recomendación clínica clave ${n}:`,
+        `> - Evaluar síntomas respiratorios altos y fiebre persistente ${n}.`,
+        `> - Descartar signos de complicación supurativa cervical ${n}.`,
+      ].join('\n')
+    }).join('\n\n')
+
+    const alarmRows = Array.from(
+      { length: 7 },
+      (_, idx) => `| Signo de alarma ${idx + 1} | Derivación e intervención clínica oportuna ${idx + 1} |`,
+    ).join('\n')
+
+    const bibItems = Array.from(
+      { length: 6 },
+      (_, idx) =>
+        `${idx + 1}. Vielma F, Autor ${idx + 1}. Guía clínica de patología faringoamigdalina en pediatría y adultos. Rev Med Chile. 2025;153:${100 + idx}-${112 + idx}.`,
+    ).join('\n')
+
+    const md = [
+      '# Patología Faringoamigdalina',
+      '@SUBTÍTULO: Otorrinolaringología · Apuntes 5to-2',
+      '',
+      bodySections,
+      '',
+      '## Casos clínicos integradores',
+      '',
+      '### Caso 1. Hiperplasia adenoamigdalina obstructiva',
+      '> [!example]',
+      '> Niño de cinco años con ronquido y pausas respiratorias nocturnas asociadas a respiración bucal.',
+      '',
+      '### Caso 2. Faringoamigdalitis viral',
+      '> [!example]',
+      '> Preescolar de dos años con tos, rinorrea, febrícula y odinofagia leve sin exudado purulento.',
+      '',
+      '### Caso 3. Sospecha de faringoamigdalitis estreptocócica',
+      '> [!example]',
+      '> Escolar de diez años con odinofagia intensa de inicio brusco, fiebre alta y adenopatías cervicales sensibles.',
+      '',
+      '> [!ANCHO COMPLETO]',
+      '## Signos de alarma y derivación',
+      '| Hallazgo | Conducta |',
+      '| --- | --- |',
+      alarmRows,
+      '',
+      '## Bibliografía',
+      bibItems,
+    ].join('\n')
+
+    const zip = await buildPdfBatchZip(
+      [{ id: 'no-orphan-blank', title: 'Patología Faringoamigdalina', markdown: md }],
+      { columns: '2', includeHeader: true, includeTags: false },
+    )
+
+    const pdfBytes = await zip.file('Patología Faringoamigdalina.pdf')!.async('uint8array')
+    const { numPages, lines } = await extractPdfPositionedLines(pdfBytes)
+
+    // Ninguna página intermedia debe quedar vacía ni con un solo encabezado huérfano
+    for (let p = 1; p <= numPages; p++) {
+      const bodyLinesOnPage = lines.filter((l) => l.page === p && l.y > 40)
+      expect(bodyLinesOnPage.length).toBeGreaterThanOrEqual(4)
+    }
+
+    // En páginas llenas previas a la final, el flujo aprovecha hasta el tramo inferior (y < 110pt con margen 36pt)
+    const p2Lines = lines.filter((l) => l.page === 2 && l.y > 40)
+    expect(Math.min(...p2Lines.map((l) => l.y))).toBeLessThan(110)
+
+    // `Casos clínicos integradores` y `Caso 1` deben convivir en la misma página y columna (sin página en blanco previa)
+    const headerHit = lines.find((l) => l.text.includes('Casos clínicos integradores'))
+    const caso1Hit = lines.find((l) => l.text.includes('Caso 1.'))
+    expect(headerHit).toBeDefined()
+    expect(caso1Hit).toBeDefined()
+    expect(headerHit!.page).toBe(caso1Hit!.page)
+    expect(Math.abs(headerHit!.x - caso1Hit!.x)).toBeLessThan(20)
+    expect(headerHit!.y).toBeGreaterThan(caso1Hit!.y)
+
+    // Con la calibración de Bibliografía y márgenes reducidos, Bibliografía acompaña el cierre tras Signos de alarma
+    const tableHeaders = lines.filter((l) => l.text.includes('Hallazgo'))
+    const bibHit = lines.find((l) => l.text.includes('Bibliografía'))
+    expect(tableHeaders.length).toBeGreaterThanOrEqual(1)
+    expect(bibHit).toBeDefined()
+    const lastTableHeader = tableHeaders[tableHeaders.length - 1]
+    expect(bibHit!.page).toBe(lastTableHeader.page)
+    expect(bibHit!.y).toBeLessThan(lastTableHeader.y)
   })
 })

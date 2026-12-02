@@ -54,13 +54,15 @@ export interface PdfBatchAssetHelpers {
 
 type EditorialUnit = ReturnType<typeof groupEditorialUnits>[number]
 
-const PAGE_MARGIN_PT = 51 // ~18mm
-const PAGE_USABLE_HEIGHT_PT = 841.89 - PAGE_MARGIN_PT * 2
-const CONTENT_WIDTH_PT = 595.28 - PAGE_MARGIN_PT * 2
-const COLUMN_GAP_PT = 20
+const PAGE_MARGIN_X_PT = 34 // ~12mm
+const PAGE_MARGIN_Y_PT = 36 // ~12.7mm
+const PAGE_USABLE_HEIGHT_PT = 841.89 - PAGE_MARGIN_Y_PT * 2
+const CONTENT_WIDTH_PT = 595.28 - PAGE_MARGIN_X_PT * 2
+const COLUMN_GAP_PT = 16
 const TWO_COL_WIDTH_PT = (CONTENT_WIDTH_PT - COLUMN_GAP_PT) / 2
-const SAFE_FULL_COL_HEIGHT_PT = 655
-const MIN_REMAINING_FOR_FLOW_PT = 95
+const SAFE_FULL_COL_HEIGHT_PT = PAGE_USABLE_HEIGHT_PT - 28
+const MIN_REMAINING_FOR_FLOW_PT = 75
+const ROBOTO_LINE_HEIGHT_FACTOR = 1.172
 
 /** Normaliza glifos que Roboto (vfs_fonts de pdfmake) no incluye para evitar recuadros vacíos. */
 export function normalizePdfText(raw: string): string {
@@ -1127,7 +1129,7 @@ function estimateWrappedLines(
   boxWidthPt: number,
   charWidthPt: number,
 ): number {
-  const charsPerLine = Math.max(10, Math.floor(Math.max(boxWidthPt, 30) / charWidthPt))
+  const charsPerLine = Math.max(8, Math.floor(Math.max(boxWidthPt - 4, 28) / charWidthPt))
   return text
     .split(/\r?\n|<br\s*\/?>/i)
     .reduce((sum, line) => {
@@ -1155,8 +1157,8 @@ function estimateTableRowHeights(
   const colWidths = pctStrs.map((s) => (parseFloat(s) / 100) * colWidthPt)
   const colCount = colWidths.length
   const fontSize = colCount >= 5 ? 8.5 : 9
-  const charWidth = fontSize * 0.53
-  const lineH = fontSize * 1.24
+  const charWidth = fontSize * 0.51
+  const lineH = fontSize * ROBOTO_LINE_HEIGHT_FACTOR
 
   const measureRow = (cells: string[]): number => {
     let maxLines = 1
@@ -1165,13 +1167,86 @@ function estimateTableRowHeights(
       const lines = estimateWrappedLines(cells[c] ?? '', cellW, charWidth)
       if (lines > maxLines) maxLines = lines
     }
-    return maxLines * lineH + 7.5
+    return maxLines * lineH + 7
   }
 
   const headerH = measureRow(block.headers)
   const rowHeights = block.rows.map((r) => measureRow(r))
-  const totalH = headerH + rowHeights.reduce((a, b) => a + b, 0) + 10
+  const totalH = headerH + rowHeights.reduce((a, b) => a + b, 0) + 10.5
   return { headerH, rowHeights, totalH }
+}
+
+function estimateCalloutOrQuotePdfPt(
+  block: Extract<Block, { type: 'callout' | 'blockquote' }>,
+  colWidthPt: number,
+): number {
+  const lineH = 9.5 * ROBOTO_LINE_HEIGHT_FACTOR
+  const charW = 9.5 * 0.5
+
+  if (block.type === 'blockquote') {
+    const nonEmpty = block.text.split('\n').filter((l) => l.trim().length > 0)
+    if (nonEmpty.length === 0) return 0
+    const innerW = Math.max(80, colWidthPt - 17.5)
+    const bodyH = nonEmpty.reduce((sum, l) => {
+      if (isStandaloneVerticalArrowLine(l)) return sum + 12
+      return sum + estimateWrappedLines(l, innerW, charW) * lineH + 2
+    }, 0)
+    return bodyH + 17
+  }
+
+  const innerW = Math.max(80, colWidthPt - 15)
+  const isInlineStyle =
+    block.inlineFormat ||
+    (!block.hasCustomTitle &&
+      (block.kind === 'example' ||
+        block.kind === 'tip' ||
+        block.kind === 'warning' ||
+        block.kind === 'definition'))
+
+  let bodyH = 0
+  let restLines = block.text ? block.text.split('\n').filter((l) => l.trim().length > 0) : []
+
+  if (isInlineStyle) {
+    const first = restLines[0] ?? ''
+    if (/^(?:[-*+]|\d+\.)\s+/.test(first.trim())) {
+      const titleLabel = block.title.endsWith(':') ? block.title : `${block.title}:`
+      bodyH += estimateWrappedLines(titleLabel, innerW, charW) * lineH + 2
+    } else {
+      const titleLabel = block.title.endsWith(':') ? block.title : `${block.title}:`
+      const combined = first ? `${titleLabel} ${first}` : titleLabel
+      bodyH += estimateWrappedLines(combined, innerW, charW) * lineH
+      restLines = restLines.slice(1)
+    }
+  } else {
+    bodyH += estimateWrappedLines(block.title, innerW, charW * 1.05) * lineH + (restLines.length > 0 ? 2 : 0)
+  }
+
+  let idx = 0
+  while (idx < restLines.length) {
+    const trimmed = restLines[idx].trim()
+    if (isStandaloneVerticalArrowLine(trimmed)) {
+      bodyH += 12 + (idx === 0 ? 1 : 2)
+      idx++
+      continue
+    }
+    const bulletMatch = trimmed.match(/^(?:[-*+]|\d+\.)\s+(.*)$/)
+    if (bulletMatch) {
+      const isOrdered = /^\d+\./.test(trimmed)
+      bodyH += 4 // ul/ol margin [6, 2, 0, 2]
+      while (idx < restLines.length) {
+        const curr = restLines[idx].trim()
+        const m = isOrdered ? curr.match(/^\d+\.\s+(.*)$/) : curr.match(/^[-*+]\s+(.*)$/)
+        if (!m) break
+        bodyH += estimateWrappedLines(m[1], Math.max(60, innerW - 18), charW) * lineH + 2
+        idx++
+      }
+      continue
+    }
+    bodyH += estimateWrappedLines(restLines[idx], innerW, charW) * lineH + (idx === 0 ? 0 : 3)
+    idx++
+  }
+
+  return Math.max(24, bodyH + 16)
 }
 
 function estimateBlockPdfPt(
@@ -1183,50 +1258,75 @@ function estimateBlockPdfPt(
     case 'header': {
       const fontSize =
         block.level === 1 ? 15.5 : block.level === 2 ? 13 : block.level === 3 ? 11 : 10
-      const lines = estimateWrappedLines(block.text, colWidthPt, fontSize * 0.54)
-      return lines * (fontSize * 1.25) + (block.level === 1 ? 19 : 10)
+      const lines = estimateWrappedLines(block.text, colWidthPt, fontSize * 0.55)
+      return lines * (fontSize * ROBOTO_LINE_HEIGHT_FACTOR) + (block.level === 1 ? 15.75 : 10)
     }
     case 'paragraph': {
-      const fontSize =
-        block.variant === 'subtitle'
-          ? 9.5
-          : block.variant === 'caption' || block.variant === 'bibliography'
-            ? 8.5
-            : block.variant === 'secondary'
-              ? 9
-              : 10
-      const lines = estimateWrappedLines(block.text, colWidthPt, fontSize * 0.49)
-      return lines * (fontSize * 1.18) + 5.5
+      if (isStandaloneVerticalArrowLine(block.text.trim())) return 12
+      if (block.variant === 'subtitle') {
+        return (
+          estimateWrappedLines(block.text, colWidthPt, 9.5 * 0.5) *
+            (9.5 * ROBOTO_LINE_HEIGHT_FACTOR) +
+          6
+        )
+      }
+      if (block.variant === 'caption') {
+        return (
+          estimateWrappedLines(block.text, colWidthPt, 8.5 * 0.49) *
+            (8.5 * ROBOTO_LINE_HEIGHT_FACTOR) +
+          6
+        )
+      }
+      if (block.variant === 'secondary') {
+        return (
+          estimateWrappedLines(block.text, colWidthPt, 9 * 0.49) *
+            (9 * ROBOTO_LINE_HEIGHT_FACTOR) +
+          4
+        )
+      }
+      if (block.variant === 'bibliography') {
+        return (
+          estimateWrappedLines(block.text, Math.max(60, colWidthPt - 10), 8.5 * 0.49) *
+            (8.5 * ROBOTO_LINE_HEIGHT_FACTOR) +
+          2
+        )
+      }
+      const trimmedPara = block.text.trim()
+      const lineAdvance = 10 * 1.15 * ROBOTO_LINE_HEIGHT_FACTOR
+      if (/^\$\$[\s\S]{1,}\$\$$/.test(trimmedPara)) {
+        return estimateWrappedLines(trimmedPara, colWidthPt, 4.95) * lineAdvance + 8
+      }
+      return estimateWrappedLines(block.text, colWidthPt, 4.95) * lineAdvance + 4.5
     }
     case 'list': {
-      const sumItems = (items: NestedListItem[], depth: number): number =>
+      if (block.isBibliography) {
+        const start = block.startNumber ?? 1
+        const bibLineH = 8.5 * ROBOTO_LINE_HEIGHT_FACTOR
+        const itemsH = block.items.reduce(
+          (acc, it, idx) =>
+            acc +
+            estimateWrappedLines(`${start + idx}. ${it.text}`, colWidthPt, 8.5 * 0.49) * bibLineH +
+            2,
+          0,
+        )
+        return itemsH + 4
+      }
+      const listLineH = 10 * 1.15 * ROBOTO_LINE_HEIGHT_FACTOR
+      const sumItems = (items: NestedListItem[], depth: number, marginBottom: number): number =>
         items.reduce(
           (acc, it) =>
             acc +
-            estimateWrappedLines(it.text, colWidthPt - 18 - depth * 12, 4.9) * 12 +
-            3.5 +
-            sumItems(it.children, depth + 1),
+            estimateWrappedLines(it.text, Math.max(60, colWidthPt - 21 - depth * 12), 4.95) *
+              listLineH +
+            3 +
+            (it.children.length > 0 ? sumItems(it.children, depth + 1, 1) : 0),
           0,
-        )
-      return sumItems(block.items, 0) + 6
+        ) + marginBottom
+      return sumItems(block.items, 0, 4)
     }
     case 'callout':
-    case 'blockquote': {
-      const innerW = Math.max(80, colWidthPt - 15)
-      const rawLines = block.text.split('\n').filter((l) => l.trim().length > 0)
-      if (block.type === 'blockquote' && rawLines.length === 0) return 0
-      const textWithTitle =
-        block.type === 'callout' && block.title
-          ? `${block.title} ${block.text}`
-          : block.text
-      const nonEmpty = textWithTitle.split('\n').filter((l) => l.trim().length > 0)
-      const totalLines = nonEmpty.reduce((sum, l) => {
-        if (isStandaloneVerticalArrowLine(l)) return sum + 1
-        return sum + estimateWrappedLines(l, innerW, 4.7)
-      }, 0)
-      const paraGaps = Math.max(0, nonEmpty.length - 1) * 3
-      return Math.max(24, totalLines * 11.6 + paraGaps + 18)
-    }
+    case 'blockquote':
+      return estimateCalloutOrQuotePdfPt(block, colWidthPt)
     case 'table':
       return estimateTableRowHeights(block, colWidthPt).totalH
     case 'image': {
@@ -1240,6 +1340,19 @@ function estimateBlockPdfPt(
       const maxH = colWidthPt > 300 ? 540 : 280
       const dims = media.mermaidDimensions.get(block.code.trim())
       return estimateFittedBoxHeightPt(dims, colWidthPt, maxH, colWidthPt > 300 ? 340 : 220) + 12
+    }
+    case 'columns': {
+      const colCount = Math.min(Math.max(block.columns.length, 1), 4)
+      const colW = (colWidthPt - COLUMN_GAP_PT * (colCount - 1)) / colCount
+      const maxH = block.columns.slice(0, colCount).reduce(
+        (max, colBlocks) =>
+          Math.max(
+            max,
+            colBlocks.reduce((sum, b) => sum + estimateBlockPdfPt(b, media, colW), 0),
+          ),
+        0,
+      )
+      return maxH + 8
     }
     default:
       return 30
@@ -1269,21 +1382,25 @@ function buildFlowGroups(
   let i = 0
   while (i < units.length) {
     const curr = units[i]
-    const next = units[i + 1]
-    // Mantener siempre unido un encabezado con su imagen, tabla o bloque inmediato
-    if (
-      curr.blocks[0]?.type === 'header' &&
-      next &&
-      next.blocks[0]?.type !== 'header' &&
-      next.kind !== 'hr'
-    ) {
-      const nextHeight = estimateUnitPdfPt(next, media, colWidthPt)
+    // Mantener unida toda cadena de encabezados consecutivos (ej. ## Casos + ### Caso 1) con su bloque inicial
+    if (curr.blocks[0]?.type === 'header') {
+      const chained: EditorialUnit[] = [curr]
+      let j = i + 1
+      while (j < units.length && units[j].blocks[0]?.type === 'header') {
+        chained.push(units[j])
+        j++
+      }
+      if (j < units.length && units[j].kind !== 'hr') {
+        chained.push(units[j])
+        j++
+      }
+      const totalH = chained.reduce((sum, u) => sum + estimateUnitPdfPt(u, media, colWidthPt), 0)
       groups.push({
-        units: [curr, next],
-        height: estimateUnitPdfPt(curr, media, colWidthPt) + nextHeight,
-        keepTogether: nextHeight <= 340,
+        units: chained,
+        height: totalH,
+        keepTogether: chained.length > 1 && totalH <= 380,
       })
-      i += 2
+      i = j
       continue
     }
     const h = estimateUnitPdfPt(curr, media, colWidthPt)
@@ -1327,14 +1444,18 @@ function computeBalancedSplit(groups: FlowGroup[]): BalancedSplitResult {
 
   let bestSplit = Math.ceil(groups.length / 2)
   let bestDiff = Infinity
+  let bestLeftSum = 0
   let leftSum = 0
 
   for (let i = 1; i < groups.length; i++) {
     leftSum += groups[i - 1].height
     const diff = Math.abs(target - leftSum)
-    if (diff < bestDiff) {
+    const isClearWin = diff < bestDiff - 10
+    const isNearTiePreferLeft = Math.abs(diff - bestDiff) <= 10 && leftSum >= target && bestLeftSum < target
+    if (isClearWin || isNearTiePreferLeft) {
       bestDiff = diff
       bestSplit = i
+      bestLeftSum = leftSum
     }
   }
 
@@ -1385,7 +1506,7 @@ function balanceFlowGroupBandToColumns(
     columnGap: COLUMN_GAP_PT,
     margin: [0, 0, 0, 4],
     // Evitar que bandas de 2 columnas que caben dentro de una página se partan en paralelo entre hojas
-    ...(forceUnbreakable && split.maxColHeight <= 480 ? { unbreakable: true } : {}),
+    ...(forceUnbreakable && split.maxColHeight <= 560 ? { unbreakable: true } : {}),
   }
 }
 
@@ -1401,7 +1522,7 @@ function advancePageCursorForTable(
 ): number {
   let y = usedPagePt + extraLeadPt + metrics.headerH
   for (const rowH of metrics.rowHeights) {
-    if (y + rowH > PAGE_USABLE_HEIGHT_PT - 14) {
+    if (y + rowH > PAGE_USABLE_HEIGHT_PT - 10) {
       y = metrics.headerH + rowH
     } else {
       y += rowH
@@ -1423,7 +1544,7 @@ function flushFlowBand(
 
   while (cursor < groups.length) {
     let remainingPagePt = Math.max(0, PAGE_USABLE_HEIGHT_PT - state.usedPagePt)
-    const minColNeed = Math.min(MIN_REMAINING_FOR_FLOW_PT, groups[cursor].height + 28)
+    const minColNeed = Math.min(MIN_REMAINING_FOR_FLOW_PT, groups[cursor].height + 16)
 
     if (state.usedPagePt > 0 && remainingPagePt < minColNeed) {
       state.pendingPageBreak = true
@@ -1431,10 +1552,10 @@ function flushFlowBand(
       remainingPagePt = PAGE_USABLE_HEIGHT_PT
     }
 
-    const safetyMarginPt = state.usedPagePt === 0 ? 60 : 32
+    const safetyMarginPt = state.usedPagePt === 0 ? 28 : 16
     const colCap = Math.min(
       SAFE_FULL_COL_HEIGHT_PT,
-      Math.max(60, remainingPagePt - safetyMarginPt),
+      Math.max(0, remainingPagePt - safetyMarginPt),
     )
 
     const bandGroups: FlowGroup[] = [groups[cursor]]
@@ -1456,7 +1577,7 @@ function flushFlowBand(
       nextIdx++
     }
 
-    const forceUnbreakable = split.maxColHeight > 0 && split.maxColHeight <= 480
+    const forceUnbreakable = split.maxColHeight > 0 && split.maxColHeight <= 560
     appendBodyNodes([balanceFlowGroupBandToColumns(bandGroups, media, split, forceUnbreakable)])
 
     cursor = nextIdx
@@ -1588,22 +1709,23 @@ export async function buildArticlePdfDefinition(
         continue
       }
       if (unit.kind === 'fullwidth') {
-        // Si justo antes de un bloque ancho venía un título suelto, mantenerlo unido
-        let trailingHeader: EditorialUnit | undefined
-        if (
+        // Si justo antes de un bloque ancho venían encabezados sueltos, mantenerlos unidos
+        const trailingHeaders: EditorialUnit[] = []
+        while (
           flowBuffer.length > 0 &&
           flowBuffer[flowBuffer.length - 1].blocks[0]?.type === 'header'
         ) {
-          trailingHeader = flowBuffer.pop()
+          trailingHeaders.unshift(flowBuffer.pop()!)
         }
         flushBuffer()
         const fullNodes = [
-          ...(trailingHeader ? unitToPdfNodes(trailingHeader, media, CONTENT_WIDTH_PT) : []),
+          ...trailingHeaders.flatMap((h) => unitToPdfNodes(h, media, CONTENT_WIDTH_PT)),
           ...unitToPdfNodes(unit, media, CONTENT_WIDTH_PT),
         ]
-        const trailingH = trailingHeader
-          ? estimateUnitPdfPt(trailingHeader, media, CONTENT_WIDTH_PT)
-          : 0
+        const trailingH = trailingHeaders.reduce(
+          (sum, h) => sum + estimateUnitPdfPt(h, media, CONTENT_WIDTH_PT),
+          0,
+        )
         const unitH = estimateUnitPdfPt(unit, media, CONTENT_WIDTH_PT)
         const totalFullH = trailingH + unitH
         const remainingPt = Math.max(0, PAGE_USABLE_HEIGHT_PT - layoutState.usedPagePt)
@@ -1618,11 +1740,11 @@ export async function buildArticlePdfDefinition(
           hasKeepableVisual || (tableBlock !== undefined && tableBlock.rows.length <= 6)
 
         if (keepFullTogether) {
-          if (layoutState.usedPagePt > 0 && totalFullH > remainingPt - 14) {
+          if (layoutState.usedPagePt > 0 && totalFullH > remainingPt - 10) {
             layoutState.pendingPageBreak = true
             layoutState.usedPagePt = 0
           }
-          if (fullNodes.length > 1 && totalFullH <= 590) {
+          if (fullNodes.length > 1 && totalFullH <= 620) {
             appendBodyNodes([{ stack: fullNodes, unbreakable: true }])
           } else {
             appendBodyNodes(fullNodes)
@@ -1639,7 +1761,7 @@ export async function buildArticlePdfDefinition(
             extraLeadPt +
             metrics.headerH +
             metrics.rowHeights.slice(0, minRowsOnPage).reduce((a, b) => a + b, 0) +
-            14
+            10
 
           if (layoutState.usedPagePt > 0 && remainingPt < minStartPt) {
             layoutState.pendingPageBreak = true
@@ -1652,7 +1774,7 @@ export async function buildArticlePdfDefinition(
             extraLeadPt,
           )
         } else {
-          if (layoutState.usedPagePt > 0 && totalFullH > remainingPt - 14 && totalFullH <= 620) {
+          if (layoutState.usedPagePt > 0 && totalFullH > remainingPt - 10 && totalFullH <= 650) {
             layoutState.pendingPageBreak = true
             layoutState.usedPagePt = 0
           }
@@ -1680,7 +1802,7 @@ export async function buildArticlePdfDefinition(
 
   return {
     pageSize: 'A4',
-    pageMargins: [PAGE_MARGIN_PT, PAGE_MARGIN_PT, PAGE_MARGIN_PT, PAGE_MARGIN_PT],
+    pageMargins: [PAGE_MARGIN_X_PT, PAGE_MARGIN_Y_PT, PAGE_MARGIN_X_PT, PAGE_MARGIN_Y_PT],
     info: {
       title: normalizePdfText(prepared.docTitle || input.title),
       creator: 'SINDECON',
@@ -1691,12 +1813,14 @@ export async function buildArticlePdfDefinition(
       color: `#${APUNTES_COLORS.bodyText}`,
     },
     pageBreakBefore: (currentNode, nodeQueries) => {
-      // Evitar encabezados huérfanos al pie de página (p. ej. sobre una tabla que salta a la siguiente página)
+      // Evitar encabezados huérfanos al pie de página (p. ej. sobre una tabla que salta a la siguiente página),
+      // sin duplicar salto si el siguiente nodo ya inicia explícitamente página nueva.
       if (currentNode.headlineLevel && currentNode.headlineLevel > 0) {
-        return (
-          nodeQueries.getFollowingNodesOnPage().length === 0 &&
-          nodeQueries.getNodesOnNextPage().length > 0
-        )
+        const nextPageNodes = nodeQueries.getNodesOnNextPage()
+        if (nextPageNodes.length === 0) return false
+        const nextFirst = nextPageNodes[0] as { pageBreak?: string } | undefined
+        if (nextFirst?.pageBreak === 'before') return false
+        return nodeQueries.getFollowingNodesOnPage().length === 0
       }
       return false
     },
@@ -1705,7 +1829,7 @@ export async function buildArticlePdfDefinition(
       alignment: 'center',
       fontSize: 8,
       color: `#${APUNTES_COLORS.mutedGray}`,
-      margin: [PAGE_MARGIN_PT, 12, PAGE_MARGIN_PT, 0],
+      margin: [PAGE_MARGIN_X_PT, 10, PAGE_MARGIN_X_PT, 0],
     }),
     content,
   }

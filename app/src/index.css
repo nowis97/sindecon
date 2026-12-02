@@ -2409,7 +2409,7 @@ body {
   width: 100%;
   max-width: 210mm;
   min-height: 297mm;
-  padding: 18mm;
+  padding: 13mm 12mm;
   box-sizing: border-box;
   background: #ffffff;
   color: #222222;
@@ -2506,9 +2506,9 @@ body {
 /* Pie de Página para Hoja A4 */
 .a4-sheet-page-footer {
   position: absolute;
-  bottom: 6mm;
-  left: 18mm;
-  right: 18mm;
+  bottom: 5mm;
+  left: 12mm;
+  right: 12mm;
   text-align: center;
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 8pt;
@@ -2520,22 +2520,22 @@ body {
 }
 
 .article-reader-view.a4-sheet.layout-single-column .a4-sheet-page-footer {
-  left: 18mm;
-  right: 18mm;
-  bottom: 6mm;
+  left: 12mm;
+  right: 12mm;
+  bottom: 5mm;
   text-align: center;
 }
 
 /* Maquetación a 2 Columnas (Estilo Plantilla Apuntes 5to-2) */
 .article-reader-view.layout-two-columns {
   columns: 2;
-  column-gap: 7mm;
+  column-gap: 5.5mm;
   column-rule: none;
 }
 
 .article-reader-view.a4-sheet.layout-two-columns {
   columns: unset;
-  padding: 18mm;
+  padding: 13mm 12mm;
   line-height: 1.1;
   min-height: 297mm;
   height: auto;
@@ -2556,7 +2556,7 @@ body {
 .article-reader-view.a4-sheet.layout-two-columns .a4-sheet-flow-band {
   columns: 2;
   column-count: 2;
-  column-gap: 7mm;
+  column-gap: 5.5mm;
   column-rule: none;
   column-fill: balance;
   width: 100%;
@@ -5613,7 +5613,7 @@ select.dialog-input {
   body.print-columns-2 #print-bulk-document .article-reader-view {
     column-count: 2 !important;
     columns: 2 !important;
-    column-gap: 7mm !important;
+    column-gap: 5.5mm !important;
     column-rule: none !important;
     column-fill: auto !important;
     font-family: 'Inter', system-ui, sans-serif !important;
@@ -6221,7 +6221,7 @@ select.dialog-input {
   }
 
   @page {
-    margin: 18mm;
+    margin: 13mm 12mm;
     size: A4;
 
     @bottom-center {
