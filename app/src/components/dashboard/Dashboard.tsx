@@ -85,6 +85,7 @@ export interface DashboardProps {
   totalFlashcardsCount?: number
   onOpenStudy?: () => void
   onOpenDecks?: () => void
+  onOpenPharmaCheck?: () => void
   onOpenAiSettings?: () => void
   // Extensiones de estación clínica completa
   userName?: string
@@ -163,6 +164,7 @@ export function Dashboard({
   totalFlashcardsCount = 0,
   onOpenStudy,
   onOpenDecks,
+  onOpenPharmaCheck,
   onOpenAiSettings,
   userName = 'Médico de Guardia',
   theme = 'light',
@@ -468,6 +470,7 @@ export function Dashboard({
           onOpenSecuritySettings={onOpenSecuritySettings}
           onLockTerminal={onLockTerminal}
           onOpenDecks={onOpenDecks}
+          onOpenPharmaCheck={onOpenPharmaCheck}
           isGoogleConnected={isGoogleConnected}
           isGoogleSessionExpired={isGoogleSessionExpired}
           googleHasPendingChanges={googleHasPendingChanges}

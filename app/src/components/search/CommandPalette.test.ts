@@ -57,4 +57,29 @@ describe('CommandPalette Concept Search Contract', () => {
     expect(html).toContain('data-action-index="0"')
     expect(html).toContain('data-active-action="true"')
   })
+
+  it('muestra la acción de revisión farmacoterapéutica solo cuando se pasa onOpenPharmaCheck', () => {
+    const baseProps = {
+      isOpen: true,
+      onClose: () => {},
+      nodes: [],
+      onSelectArticle: () => {},
+      onOpenCreatePrompt: () => {},
+      onOpenQuickCapture: () => {},
+      onToggleTheme: () => {},
+      onGoHome: () => {},
+      onGoInbox: () => {},
+    }
+
+    const withoutHandlerHtml = renderToStaticMarkup(createElement(CommandPalette, baseProps))
+    expect(withoutHandlerHtml).not.toContain('Revisar interacciones de fármacos')
+
+    const withHandlerHtml = renderToStaticMarkup(
+      createElement(CommandPalette, {
+        ...baseProps,
+        onOpenPharmaCheck: () => {},
+      }),
+    )
+    expect(withHandlerHtml).toContain('Revisar interacciones de fármacos')
+  })
 })

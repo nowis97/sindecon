@@ -35,6 +35,7 @@ import type { BulkImportResult } from './db/bulkArticles'
 import type { SavedPdfArticleResult } from './db/pdfArticles'
 import { StudyModal } from './components/flashcards/StudyModal'
 import { DecksModal } from './components/decks/DecksModal'
+import { PharmaCheckModal } from './components/pharma/PharmaCheckModal'
 import { ArticleFlashcardsModal } from './components/flashcards/ArticleFlashcardsModal'
 import {
   GenerateFlashcardsModal,
@@ -230,6 +231,7 @@ function App() {
   // Estados de Flashcards y Repaso Activo SM-2
   const [isStudyModalOpen, setIsStudyModalOpen] = useState(false)
   const [isDecksModalOpen, setIsDecksModalOpen] = useState(false)
+  const [isPharmaModalOpen, setIsPharmaModalOpen] = useState(false)
   const [studyDeck, setStudyDeck] = useState<FlashcardRow[]>([])
   const [isArticleFlashcardsOpen, setIsArticleFlashcardsOpen] = useState(false)
   const [folderDeckContext, setFolderDeckContext] = useState<{
@@ -1114,6 +1116,7 @@ function App() {
     setGoogleLoginError(null)
     setIsSecurityModalOpen(false)
     setIsCalendarModalOpen(false)
+    setIsPharmaModalOpen(false)
     setCalendarFormState({ isOpen: false, event: null })
     logout()
   }, [logout])
@@ -1122,6 +1125,7 @@ function App() {
     setGoogleLoginError(null)
     setIsSecurityModalOpen(false)
     setIsCalendarModalOpen(false)
+    setIsPharmaModalOpen(false)
     setCalendarFormState({ isOpen: false, event: null })
     await disconnectCalendar()
     await clearLocalCalendarData()
@@ -1361,6 +1365,7 @@ function App() {
               totalFlashcardsCount={totalFlashcardsCount}
               onOpenStudy={handleStartGeneralStudy}
               onOpenDecks={() => setIsDecksModalOpen(true)}
+              onOpenPharmaCheck={() => setIsPharmaModalOpen(true)}
               onOpenAiSettings={() => setIsAiSettingsOpen(true)}
               userName={user?.name}
               theme={theme}
@@ -1436,6 +1441,7 @@ function App() {
         onOpenCreatePrompt={(kind) => handleOpenCreatePrompt(kind)}
         onOpenQuickCapture={() => setIsQuickCaptureOpen(true)}
         onOpenSmartImport={() => handleOpenSmartImport()}
+        onOpenPharmaCheck={() => setIsPharmaModalOpen(true)}
         onToggleTheme={toggleTheme}
         onGoHome={() => navigateToNode(null)}
         onGoInbox={() => inboxFolder && selectArticle(inboxFolder.id)}
@@ -1783,6 +1789,12 @@ function App() {
         onDownloaded={refreshFlashcardCounts}
         onLogin={() => handleGoogleSignIn(false)}
         onStudyDeck={(cardIds) => void handleStartDeckStudy(cardIds)}
+      />
+
+      {/* Modal de Revisión Farmacoterapéutica (sesión, sin persistencia) */}
+      <PharmaCheckModal
+        isOpen={isPharmaModalOpen}
+        onClose={() => setIsPharmaModalOpen(false)}
       />
 
       {/* Modal de Flashcards del Artículo */}

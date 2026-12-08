@@ -51,3 +51,23 @@ export {
   type OnlineIngestor,
   type OnlineIngestorOptions,
 } from './ingestor'
+
+export {
+  describeUncoveredRules,
+  type MissingFlag,
+  type UncoveredRule,
+} from './coverage'
+
+export {
+  PHARMA_CONDITION_OPTIONS,
+  type PharmaConditionOption,
+} from './conditions'
+
+export {
+  suggestMedications,
+  splitPastedMedicationText,
+  resolvePastedText,
+  parseOptionalNumber,
+  buildPatientContext,
+} from './input'
+export type { PatientContextParts, PharmaSuggestion } from './input'
