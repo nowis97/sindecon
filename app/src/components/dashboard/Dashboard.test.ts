@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { CalendarEventRow, CalendarListRow } from '../../db/db'
 import { ClinicalStationHeader } from '../common/ClinicalStationHeader'
 import { Dashboard, type DashboardProps } from './Dashboard'
+import { shouldShowDashboardEmptyRepoState } from '../../domain/search'
 
 describe('Dashboard Component Contract', () => {
   it('exporta Dashboard como componente funcional de React', () => {
@@ -197,5 +198,64 @@ describe('Dashboard Component Contract', () => {
       }),
     )
     expect(headerOfflineHtml).toContain('aria-label="Agenda offline"')
+  })
+
+  it('acepta target de navegación en onSelectArticle y contexto inicial en onOpenCommandPalette', () => {
+    let selectedCall: { id: string; anchor?: string | null } | null = null
+    let paletteCall: { query?: string; specialtyId?: string } | undefined
+
+    const props: DashboardProps = {
+      nodes: [],
+      templates: [],
+      onSelectArticle: (id, target) => {
+        selectedCall = { id, anchor: target?.sectionAnchor }
+      },
+      onOpenQuickCapture: () => {},
+      onCreateNode: () => {},
+      onCreateFromTemplate: () => {},
+      onOpenCommandPalette: (initial) => {
+        paletteCall = initial
+      },
+    }
+
+    props.onSelectArticle('art-fa', { sectionAnchor: 'reader-sec-tratamiento' })
+    props.onOpenCommandPalette?.({ query: 'amiodarona', specialtyId: 'f-med' })
+
+    expect(selectedCall).toEqual({ id: 'art-fa', anchor: 'reader-sec-tratamiento' })
+    expect(paletteCall).toEqual({ query: 'amiodarona', specialtyId: 'f-med' })
+  })
+
+  it('suprime el estado vacío "Sin coincidencias en el repositorio" cuando existen coincidencias en conceptSearch', () => {
+    expect(
+      shouldShowDashboardEmptyRepoState({
+        hasRepoMatches: false,
+        searchQuery: 'amiodarona',
+        conceptResultsCount: 1,
+      }),
+    ).toBe(false)
+
+    expect(
+      shouldShowDashboardEmptyRepoState({
+        hasRepoMatches: false,
+        searchQuery: 'xyz',
+        conceptResultsCount: 0,
+      }),
+    ).toBe(true)
+
+    expect(
+      shouldShowDashboardEmptyRepoState({
+        hasRepoMatches: false,
+        searchQuery: 'a',
+        conceptResultsCount: 1,
+      }),
+    ).toBe(true)
+
+    expect(
+      shouldShowDashboardEmptyRepoState({
+        hasRepoMatches: true,
+        searchQuery: '',
+        conceptResultsCount: 0,
+      }),
+    ).toBe(false)
   })
 })

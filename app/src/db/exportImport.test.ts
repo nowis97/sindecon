@@ -12,6 +12,7 @@ async function clearDb() {
     db.articles.clear(),
     db.assets.clear(),
     db.meta.clear(),
+    db.search_chunks.clear(),
   ])
 }
 
@@ -255,6 +256,20 @@ describe('export/import portable', () => {
 
     const meta = await db.meta.get('clinical_marks')
     expect(meta).toBeUndefined()
+  })
+
+  it('excluye search_chunks del zip exportado y reindexa al importar', async () => {
+    const { fa } = await seedTree()
+    const zip = await buildExportZip()
+    expect(Object.keys(zip.files).some((k) => k.includes('search_chunks'))).toBe(false)
+
+    const buf = await zip.generateAsync({ type: 'nodebuffer' })
+    await clearDb()
+    await db.search_chunks.clear()
+    await importFromZip(buf)
+
+    const importedChunks = await db.search_chunks.where('node_id').equals(fa.id).toArray()
+    expect(importedChunks.length).toBeGreaterThan(0)
   })
 })
 

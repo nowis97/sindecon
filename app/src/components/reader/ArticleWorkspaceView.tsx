@@ -65,14 +65,7 @@ import {
 } from '../../utils/clinicalMarks'
 import { downloadMarkdownFile } from '../../utils/exportMarkdown'
 
-function slugifyHeading(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-}
+import { buildSectionAnchorId } from '../../domain/headingSlug'
 
 export interface ArticleWorkspaceViewProps {
   articleNode: NodeRow
@@ -102,6 +95,9 @@ export interface ArticleWorkspaceViewProps {
   onDuplicateArticle?: (nodeId: string) => void
   onDeleteArticle?: (nodeId: string) => void
   onRestoreArticleVersion?: (body: string) => Promise<void> | void
+  targetSectionAnchor?: string | null
+  targetPdfPage?: number | null
+  onConsumeSearchTarget?: () => void
 }
 
 export function ArticleWorkspaceView({
@@ -132,6 +128,9 @@ export function ArticleWorkspaceView({
   onDuplicateArticle,
   onDeleteArticle,
   onRestoreArticleVersion,
+  targetSectionAnchor = null,
+  targetPdfPage = null,
+  onConsumeSearchTarget,
 }: ArticleWorkspaceViewProps) {
   const [isSplitMode, setIsSplitMode] = useState(false)
   const [isTagPopoverOpen, setIsTagPopoverOpen] = useState(false)
@@ -152,9 +151,47 @@ export function ArticleWorkspaceView({
   const articleMenuRef = useRef<HTMLDivElement | null>(null)
   const orbDrawerRef = useRef<HTMLDivElement | null>(null)
   const orbButtonRef = useRef<HTMLButtonElement | null>(null)
+  const readerPaneRef = useRef<HTMLElement | null>(null)
   const [localMarks, setLocalMarks] = useState<Record<string, ClinicalMark>>(() =>
     readAllClinicalMarks(),
   )
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const onConsumeSearchTargetRef = useRef(onConsumeSearchTarget)
+
+  useEffect(() => {
+    onConsumeSearchTargetRef.current = onConsumeSearchTarget
+  }, [onConsumeSearchTarget])
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!targetSectionAnchor || !isArticleReady || effectiveEditMode || isPdfArticle) return
+    const rafId = requestAnimationFrame(() => {
+      const safeId = targetSectionAnchor.replace(/"/g, '\\"')
+      const el = readerPaneRef.current?.querySelector(`[id="${safeId}"]`) as HTMLElement | null
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        el.classList.add('search-anchor-highlight')
+        if (highlightTimerRef.current) {
+          clearTimeout(highlightTimerRef.current)
+        }
+        highlightTimerRef.current = setTimeout(() => {
+          el.classList.remove('search-anchor-highlight')
+          highlightTimerRef.current = null
+        }, 1500)
+      }
+      onConsumeSearchTargetRef.current?.()
+    })
+    return () => {
+      cancelAnimationFrame(rafId)
+    }
+  }, [articleNode.id, targetSectionAnchor, isArticleReady, effectiveEditMode, isPdfArticle])
 
   // Reader Format States controlled directly from the 1-Line Top Bar (Option C)
   const [isTwoColumns, setIsTwoColumns] = useState<boolean>(() => {
@@ -231,7 +268,7 @@ export function ArticleWorkspaceView({
     for (const b of prepared.bodyBlocks) {
       if (b.type === 'header' && (b.level === 2 || b.level === 3)) {
         const cleanText = b.text.replace(/[*_`~]/g, '').trim()
-        const id = `reader-sec-${slugifyHeading(b.text)}`
+        const id = buildSectionAnchorId(b.text)
         if (cleanText && !seen.has(id)) {
           seen.add(id)
           list.push({ text: cleanText, id, level: b.level })
@@ -1021,7 +1058,11 @@ export function ArticleWorkspaceView({
               )}
 
               {!isSplitMode && showReaderPane && (
-                <section aria-label="Vista de lectura de ficha clínica" className="min-w-0">
+                <section
+                  ref={readerPaneRef}
+                  aria-label="Vista de lectura de ficha clínica"
+                  className="min-w-0"
+                >
                   <ArticleReader
                     articleTitle={articleNode.title}
                     folderPath={folderPathLabel}
@@ -1032,6 +1073,8 @@ export function ArticleWorkspaceView({
                     hideReaderToolbar={true}
                     externalIsTwoColumns={isTwoColumns}
                     externalIsJustified={isJustified}
+                    initialPdfPage={targetPdfPage}
+                    onPdfInitialPageConsumed={onConsumeSearchTarget}
                   />
                 </section>
               )}
@@ -1039,7 +1082,11 @@ export function ArticleWorkspaceView({
 
             {/* Right Column in Split Mode: Live A4 Preview */}
             {isSplitMode && showReaderPane && (
-              <section aria-label="Vista previa A4 en vivo" className="min-w-0">
+              <section
+                ref={readerPaneRef}
+                aria-label="Vista previa A4 en vivo"
+                className="min-w-0"
+              >
                 <ArticleReader
                   articleTitle={articleNode.title}
                   folderPath={folderPathLabel}
@@ -1050,6 +1097,8 @@ export function ArticleWorkspaceView({
                   hideReaderToolbar={true}
                   externalIsTwoColumns={isTwoColumns}
                   externalIsJustified={isJustified}
+                  initialPdfPage={targetPdfPage}
+                  onPdfInitialPageConsumed={onConsumeSearchTarget}
                 />
               </section>
             )}

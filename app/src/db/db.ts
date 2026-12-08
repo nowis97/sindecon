@@ -167,6 +167,24 @@ export interface CalendarOutboxRow {
   lastError?: string
 }
 
+export type SearchChunkSourceKind = 'markdown' | 'pdf'
+
+export interface SearchChunkRow {
+  id: string // `${node_id}::${chunk_index}`
+  node_id: string
+  chunk_index: number
+  root_folder_id: string | null // especialidad raíz (null si vive en raíz)
+  source_kind: SearchChunkSourceKind
+  section_title: string // título del encabezado Markdown o 'Página N'
+  section_anchor: string | null // 'reader-sec-...' para Markdown
+  page_number: number | null // 1-indexado para PDF
+  text: string // texto limpio para indexación léxica y snippets
+  content_hash: string // FNV-1a 32-bit hex sobre `${section_title}\n${text}`
+  embedding?: number[] // vector e5-small (384 floats, opcional)
+  embedding_model?: string // p.ej. 'Xenova/multilingual-e5-small'
+  updated_at: number
+}
+
 export class KbDatabase extends Dexie {
   nodes!: Table<NodeRow, string>
   articles!: Table<ArticleRow, string>
@@ -178,6 +196,7 @@ export class KbDatabase extends Dexie {
   calendar_events!: Table<CalendarEventRow, string>
   calendar_outbox!: Table<CalendarOutboxRow, number>
   article_revisions!: Table<ArticleRevisionRow, number>
+  search_chunks!: Table<SearchChunkRow, string>
 
   constructor(name = 'cuaderno-medico') {
     super(name)
@@ -200,6 +219,9 @@ export class KbDatabase extends Dexie {
     })
     this.version(5).stores({
       article_revisions: '++id, node_id, created_at',
+    })
+    this.version(6).stores({
+      search_chunks: 'id, node_id, root_folder_id, source_kind, updated_at',
     })
   }
 }

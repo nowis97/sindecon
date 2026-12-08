@@ -49,7 +49,15 @@ import {
 import { exportToZip, importFromZip } from '../../db/exportImport'
 import type { MergeReport } from '../../domain/merge'
 import { childrenOf } from '../../domain/tree'
-import { useAllTags, useArticlesWithTag } from '../../hooks/useSearch'
+import {
+  useAllTags,
+  useArticlesWithTag,
+  useConceptSearch,
+  useSpecialtyOptions,
+  type SearchNavigationTarget,
+} from '../../hooks/useSearch'
+import { shouldShowDashboardEmptyRepoState } from '../../domain/search'
+import { ConceptSearchResults } from '../search/ConceptSearchResults'
 import type { Theme } from '../../hooks/useTheme'
 import type { SyncProgress, SyncState } from '../../pwa/syncEngine'
 import {
@@ -66,7 +74,7 @@ import { AlertDialog } from '../common/DialogModal'
 export interface DashboardProps {
   nodes: NodeRow[]
   templates: Array<{ node: NodeRow; body: string }>
-  onSelectArticle: (id: string) => void
+  onSelectArticle: (id: string, target?: SearchNavigationTarget) => void
   onOpenQuickCapture: () => void
   onOpenSmartImport?: (folderId?: string | null) => void
   onCreateNode: (kind: 'folder' | 'article', parentId?: string | null) => void
@@ -84,7 +92,7 @@ export interface DashboardProps {
   onToggleTheme?: () => void
   onOpenSecuritySettings?: () => void
   onLockTerminal?: () => void
-  onOpenCommandPalette?: () => void
+  onOpenCommandPalette?: (initial?: { query?: string; specialtyId?: string }) => void
   favoriteIds?: string[]
   onToggleFavorite?: (id: string) => void
   showTemplatesFolder?: boolean
@@ -205,6 +213,13 @@ export function Dashboard({
   const [selectedTag, setSelectedTag] = useState<string | null>(null)
   const taggedArticleIds = useArticlesWithTag(selectedTag)
   const [searchQuery, setSearchQuery] = useState('')
+  const [conceptSpecialtyId, setConceptSpecialtyId] = useState('all')
+  const specialtyOptions = useSpecialtyOptions(nodes)
+  const conceptSearch = useConceptSearch({
+    query: searchQuery,
+    specialtyId: conceptSpecialtyId,
+    limit: 8,
+  })
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false)
   const [triageFilter, setTriageFilter] = useState<ClinicalTriageFilter>('all')
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
@@ -536,7 +551,7 @@ export function Dashboard({
                 {onOpenCommandPalette && (
                   <button
                     type="button"
-                    onClick={onOpenCommandPalette}
+                    onClick={() => onOpenCommandPalette()}
                     title="Abrir búsqueda global y comandos (Ctrl+K)"
                     className="font-mono text-[11px] px-1.5 py-0.5 rounded-[5px] bg-[var(--cl-surface-warm)] border border-[var(--cl-border)] text-[var(--cl-muted)] hover:text-[var(--cl-fg)] cursor-pointer shrink-0"
                   >
@@ -715,6 +730,44 @@ export function Dashboard({
                   </button>
                 </div>
               </div>
+            )}
+
+            {searchQuery.trim().length >= 2 && (
+              <section
+                aria-label="Coincidencias en apuntes y PDFs"
+                className="mb-4 rounded-xl border border-[var(--cl-accent-border)] bg-[var(--cl-surface)] p-3 flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[var(--cl-diagnostic)]">
+                    Coincidencias en apuntes y PDFs ({conceptSearch.results.length})
+                  </span>
+                  {onOpenCommandPalette && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenCommandPalette({ query: searchQuery, specialtyId: conceptSpecialtyId })
+                      }
+                      className="text-[11px] font-semibold text-[var(--cl-diagnostic)] hover:underline cursor-pointer"
+                    >
+                      Ver todos en Ctrl+K
+                    </button>
+                  )}
+                </div>
+                <ConceptSearchResults
+                  query={searchQuery}
+                  results={conceptSearch.results}
+                  specialtyOptions={specialtyOptions}
+                  activeSpecialtyId={conceptSpecialtyId}
+                  onChangeSpecialty={setConceptSpecialtyId}
+                  semanticEnabled={conceptSearch.semanticEnabled}
+                  semanticStatus={conceptSearch.semanticStatus}
+                  semanticProgress={conceptSearch.semanticProgress}
+                  semanticError={conceptSearch.semanticError}
+                  onToggleSemantic={() => void conceptSearch.toggleSemanticSearch()}
+                  clinicalMarks={clinicalMarks}
+                  onSelectResult={(nodeId, target) => onSelectArticle(nodeId, target)}
+                />
+              </section>
             )}
 
             {/* Lista de Carpetas Expandibles */}
@@ -1078,7 +1131,11 @@ export function Dashboard({
                   </div>
                 )}
               </div>
-            ) : (
+            ) : shouldShowDashboardEmptyRepoState({
+                hasRepoMatches: false,
+                searchQuery,
+                conceptResultsCount: conceptSearch.results.length,
+              }) ? (
               <div className="bg-[var(--cl-surface)] border border-dashed border-[var(--cl-border)] rounded-[14px] p-7 text-center">
                 <h3 className="text-base font-bold text-[var(--cl-fg)] m-0 mb-1.5">
                   {normalizedQuery || showFavoritesOnly
@@ -1103,7 +1160,7 @@ export function Dashboard({
                   </button>
                 )}
               </div>
-            )}
+            ) : null}
           </section>
 
           {/* Columna Derecha (38 %): Panel de Guardia */}

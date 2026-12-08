@@ -161,6 +161,20 @@ export async function hasClinicalMlModelsCached(
   }
 }
 
+export async function hasEmbeddingModelCached(): Promise<boolean> {
+  if (typeof caches === 'undefined') return false
+  try {
+    if (!(await caches.has(TRANSFORMERS_CACHE_NAME))) return false
+    const cache = await caches.open(TRANSFORMERS_CACHE_NAME)
+    const keys = await cache.keys()
+    return keys.some(
+      (req) => matchesModelUrl(req.url, EMBEDDING_MODEL_ID) && /\.onnx(?:[?#]|$)/i.test(req.url),
+    )
+  } catch {
+    return false
+  }
+}
+
 export async function clearClinicalMlCache(
   nerModelId = DEFAULT_CLINICAL_NER_MODEL,
 ): Promise<void> {

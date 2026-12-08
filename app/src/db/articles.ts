@@ -1,4 +1,5 @@
 import { db, type ArticleRow } from './db'
+import { syncArticleSearchChunks } from './searchIndex'
 
 /**
  * Upsert del cuerpo Markdown (put para tolerar el row vacío que crea
@@ -9,6 +10,7 @@ export async function saveArticle(
   nodeId: string,
   body_md: string,
   tags?: string[],
+  options?: { skipSearchSync?: boolean },
 ): Promise<ArticleRow> {
   const existing = await db.articles.get(nodeId)
   const finalTags = tags !== undefined ? tags : (existing?.tags ?? [])
@@ -28,5 +30,12 @@ export async function saveArticle(
       if (a && a.node_id !== nodeId) await db.assets.update(id, { node_id: nodeId })
     }),
   )
+  if (!options?.skipSearchSync) {
+    try {
+      await syncArticleSearchChunks(nodeId)
+    } catch (err) {
+      console.warn('Error actualizando índice de búsqueda:', err)
+    }
+  }
   return row
 }

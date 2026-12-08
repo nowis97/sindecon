@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest'
-import { buildIndex, searchIndex } from './search'
+import {
+  buildChunkIndex,
+  buildIndex,
+  hashSearchContent,
+  normalizeSearchText,
+  searchChunkIndex,
+  searchIndex,
+  stripMarkdownForSearch,
+  type IndexedChunk,
+} from './search'
 
 describe('búsqueda local (spec search)', () => {
   const corpus = [
@@ -56,5 +65,81 @@ describe('búsqueda local (spec search)', () => {
     const idx = buildIndex(corpus)
     const results = searchIndex(idx, 'la', 2)
     expect(results.length).toBeLessThanOrEqual(2)
+  })
+})
+
+describe('búsqueda léxica por chunks, normalización y especialidad', () => {
+  const chunks: IndexedChunk[] = [
+    {
+      id: 'art-ic::0',
+      nodeId: 'art-ic',
+      title: 'Insuficiencia Cardíaca',
+      sectionTitle: 'Tratamiento agudo',
+      sectionAnchor: 'reader-sec-tratamiento-agudo',
+      pageNumber: null,
+      sourceKind: 'markdown',
+      rootFolderId: 'esp-med-interna',
+      specialty: 'Medicina Interna / Cardiología',
+      tags: 'disnea edema',
+      text: 'Furosemida intravenosa y vasodilatadores según presión arterial.',
+    },
+    {
+      id: 'art-ped::0',
+      nodeId: 'art-ped',
+      title: 'Bronquiolitis',
+      sectionTitle: 'Página 2',
+      sectionAnchor: null,
+      pageNumber: 2,
+      sourceKind: 'pdf',
+      rootFolderId: 'esp-pediatria',
+      specialty: 'Pediatría',
+      tags: 'lactante VRS',
+      text: 'Oxigenoterapia si saturación menor a 90% y aseo nasal.',
+    },
+    {
+      id: 'art-root::0',
+      nodeId: 'art-root',
+      title: 'Anión Gap',
+      sectionTitle: 'Fórmula',
+      sectionAnchor: 'reader-sec-formula',
+      pageNumber: null,
+      sourceKind: 'markdown',
+      rootFolderId: null,
+      specialty: 'Sin carpeta',
+      tags: 'acidosis',
+      text: 'Anión gap = Na - (Cl + HCO3).',
+    },
+  ]
+
+  it('normaliza diacríticos y limpia markdown para snippets', () => {
+    expect(normalizeSearchText('Hipertensión Arterial (Crónica)')).toBe('hipertension arterial (cronica)')
+    expect(stripMarkdownForSearch('## Dosis\n> [!PERLA]\nUsar **amiodarona** `150 mg` [ver](https://x.cl)'))
+      .toContain('Usar amiodarona 150 mg ver')
+    expect(hashSearchContent('abc')).toBe(hashSearchContent('abc'))
+    expect(hashSearchContent('abc')).not.toBe(hashSearchContent('abd'))
+  })
+
+  it('encuentra términos sin tilde dentro del cuerpo y filtra por especialidad', () => {
+    const idx = buildChunkIndex(chunks)
+
+    const allHits = searchChunkIndex(idx, 'anion gap')
+    expect(allHits.map((r) => r.nodeId)).toEqual(['art-root'])
+
+    const cardioHits = searchChunkIndex(idx, 'furosemida', { specialtyId: 'esp-med-interna' })
+    expect(cardioHits).toHaveLength(1)
+    expect(cardioHits[0]?.sectionTitle).toBe('Tratamiento agudo')
+
+    const wrongSpecHits = searchChunkIndex(idx, 'furosemida', { specialtyId: 'esp-pediatria' })
+    expect(wrongSpecHits).toHaveLength(0)
+
+    const rootOnlyHits = searchChunkIndex(idx, 'acidosis', { specialtyId: '__none__' })
+    expect(rootOnlyHits.map((r) => r.nodeId)).toEqual(['art-root'])
+  })
+
+  it('filtra por conjunto explícito de nodeIds cuando se busca solo en subcarpeta', () => {
+    const idx = buildChunkIndex(chunks)
+    const allowedNodeIds = new Set(['art-ped'])
+    const hits = searchChunkIndex(idx, 'oxigenoterapia', { allowedNodeIds })
+    expect(hits.map((r) => r.nodeId)).toEqual(['art-ped'])
   })
 })

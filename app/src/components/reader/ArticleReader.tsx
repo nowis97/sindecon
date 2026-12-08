@@ -33,6 +33,8 @@ export interface ArticleReaderProps {
   hideReaderToolbar?: boolean
   externalIsTwoColumns?: boolean
   externalIsJustified?: boolean
+  initialPdfPage?: number | null
+  onPdfInitialPageConsumed?: () => void
 }
 
 export type CalloutKind =
@@ -1563,14 +1565,7 @@ function renderCalloutBody(
   return nodes
 }
 
-function slugifyHeading(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-}
+import { buildSectionAnchorId } from '../../domain/headingSlug'
 
 function renderBlock(
   block: Block,
@@ -1578,13 +1573,15 @@ function renderBlock(
   onWikiLinkClick: (uuid: string) => void,
   articleTitle?: string,
   isPrintView: boolean = false,
+  initialPdfPage: number | null = null,
+  onPdfInitialPageConsumed?: () => void,
 ): React.ReactNode {
   const fullWidthClass = 'fullWidth' in block && block.fullWidth ? ' full-width-block' : ''
 
   switch (block.type) {
     case 'header': {
       const Tag = `h${Math.min(block.level, 6)}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
-      const anchorId = `reader-sec-${slugifyHeading(block.text)}`
+      const anchorId = buildSectionAnchorId(block.text)
       return (
         <Tag
           key={key}
@@ -1756,6 +1753,8 @@ function renderBlock(
           key={key}
           src={block.src}
           title={block.title || articleTitle}
+          initialPage={initialPdfPage}
+          onInitialPageConsumed={onPdfInitialPageConsumed}
         />
       )
     case 'list': {
@@ -1977,6 +1976,8 @@ export function ArticleReader({
   hideReaderToolbar = false,
   externalIsTwoColumns,
   externalIsJustified,
+  initialPdfPage = null,
+  onPdfInitialPageConsumed,
 }: ArticleReaderProps) {
   const [internalIsTwoColumns, setInternalIsTwoColumns] = useState<boolean>(() => {
     try {
@@ -2042,7 +2043,7 @@ export function ArticleReader({
     for (const b of preparedDoc.bodyBlocks) {
       if (b.type === 'header' && (b.level === 2 || b.level === 3)) {
         const cleanText = b.text.replace(/[*_`~]/g, '').trim()
-        const id = `reader-sec-${slugifyHeading(b.text)}`
+        const id = buildSectionAnchorId(b.text)
         if (cleanText && !seen.has(id)) {
           seen.add(id)
           list.push({ text: cleanText, id, level: b.level })
@@ -2192,7 +2193,17 @@ export function ArticleReader({
         )
       ) : isPdfArticle ? (
         <div className="article-reader-view pdf-mode">
-          {blocks.map((block, idx) => renderBlock(block, idx, onWikiLinkClick, articleTitle, isPrintView))}
+          {blocks.map((block, idx) =>
+            renderBlock(
+              block,
+              idx,
+              onWikiLinkClick,
+              articleTitle,
+              isPrintView,
+              initialPdfPage,
+              onPdfInitialPageConsumed,
+            ),
+          )}
         </div>
       ) : !markdown.trim() ? (
         <div className="a4-sheet-container">

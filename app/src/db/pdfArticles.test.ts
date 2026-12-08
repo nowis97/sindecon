@@ -1,8 +1,9 @@
 import 'fake-indexeddb/auto'
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { db } from './db'
 import { createNode } from './nodes'
 import { savePdfAsArticle, saveMultiplePdfsAsArticles } from './pdfArticles'
+import * as searchIndex from './searchIndex'
 
 beforeEach(async () => {
   await Promise.all([
@@ -10,7 +11,12 @@ beforeEach(async () => {
     db.articles.clear(),
     db.assets.clear(),
     db.meta.clear(),
+    db.search_chunks.clear(),
   ])
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
 })
 
 describe('pdfArticles persistence service', () => {
@@ -69,5 +75,19 @@ describe('pdfArticles persistence service', () => {
 
     const nodes = (await db.nodes.toArray()).filter((n) => n.parent_id === folder.id)
     expect(nodes).toHaveLength(2)
+  })
+
+  it('invoca syncArticleSearchChunks una sola vez al subir un PDF', async () => {
+    const folder = await createNode({ kind: 'folder', title: 'Urgencias' })
+    const syncSpy = vi.spyOn(searchIndex, 'syncArticleSearchChunks').mockResolvedValue()
+
+    const result = await savePdfAsArticle({
+      file: new Blob(['%PDF-1.4 mock'], { type: 'application/pdf' }),
+      title: 'Protocolo Sepsis PDF',
+      parentId: folder.id,
+    })
+
+    expect(syncSpy).toHaveBeenCalledTimes(1)
+    expect(syncSpy).toHaveBeenCalledWith(result.nodeId)
   })
 })
