@@ -1,8 +1,18 @@
-import { useMemo, useState } from 'react'
-import { AlertTriangle, ClipboardPaste, Plus, Trash2, X } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  BookOpenText,
+  ClipboardPaste,
+  Globe,
+  Plus,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react'
 import {
   resolveMedications,
   splitPastedMedicationText,
+  suggestClosestMedications,
   suggestMedications,
 } from '../../domain/pharma'
 import type { CatalogIndex, ResolutionResult } from '../../domain/pharma'
@@ -16,6 +26,14 @@ export interface PharmaMedicationPickerProps {
   onDiscardAmbiguous: (query: string) => void
   onEditUnresolved: (originalQuery: string, nextQuery: string) => void
   onRemoveResolved: (rawQuery: string, drugId: string) => void
+  onSelectMonograph?: (drugId: string) => void
+  selectedMonographDrugId?: string | null
+  onLookupOnline?: (query: string) => void
+  lookingUpQuery?: string | null
+  lookupNotice?: string | null
+  onImportIspCsv?: (csvText: string) => void
+  cachedCount?: { drugs: number; combinations: number }
+  onClearCache?: () => void
 }
 
 /**
@@ -30,11 +48,21 @@ export function PharmaMedicationPicker({
   onDiscardAmbiguous,
   onEditUnresolved,
   onRemoveResolved,
+  onSelectMonograph,
+  selectedMonographDrugId,
+  onLookupOnline,
+  lookingUpQuery,
+  lookupNotice,
+  onImportIspCsv,
+  cachedCount,
+  onClearCache,
 }: PharmaMedicationPickerProps) {
   const [query, setQuery] = useState('')
   const [pastedText, setPastedText] = useState('')
   const [isPasteMode, setIsPasteMode] = useState(false)
   const [editing, setEditing] = useState<Record<string, string>>({})
+  const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1)
+  const csvInputRef = useRef<HTMLInputElement | null>(null)
 
   const suggestions = useMemo(
     () => suggestMedications(query, catalogIndex, 8),
@@ -56,6 +84,7 @@ export function PharmaMedicationPicker({
     if (trimmed.length === 0) return
     onAddQueries([trimmed])
     setQuery('')
+    setActiveSuggestionIdx(-1)
   }
 
   const handleConfirmPaste = () => {
@@ -65,21 +94,81 @@ export function PharmaMedicationPicker({
     setIsPasteMode(false)
   }
 
+  const totalCached = (cachedCount?.drugs ?? 0) + (cachedCount?.combinations ?? 0)
+
   return (
     <section className="flex flex-col gap-3">
-      <header className="flex items-center justify-between gap-2">
+      <header className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-[var(--ch-text-primary)]">Esquema de medicación</h3>
-        <button
-          type="button"
-          onClick={() => setIsPasteMode((prev) => !prev)}
-          aria-pressed={isPasteMode}
-          className={PILL_BTN_SECONDARY}
-          data-testid="pharma-toggle-paste"
-        >
-          <ClipboardPaste className="h-3.5 w-3.5" />
-          <span>{isPasteMode ? 'Volver al buscador' : 'Pegar lista'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {onImportIspCsv && (
+            <>
+              <input
+                ref={csvInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                className="hidden"
+                data-testid="pharma-csv-input"
+                onChange={(event) => {
+                  const file = event.target.files?.[0]
+                  if (!file) return
+                  void file.text().then((text) => {
+                    onImportIspCsv(text)
+                  })
+                  event.target.value = ''
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => csvInputRef.current?.click()}
+                className={PILL_BTN_SECONDARY}
+                data-testid="pharma-import-csv-btn"
+                title="Importar listado CSV local del ISP Chile (sin conexión)"
+              >
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Importar CSV ISP</span>
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => setIsPasteMode((prev) => !prev)}
+            aria-pressed={isPasteMode}
+            className={PILL_BTN_SECONDARY}
+            data-testid="pharma-toggle-paste"
+          >
+            <ClipboardPaste className="h-3.5 w-3.5" />
+            <span>{isPasteMode ? 'Volver al buscador' : 'Pegar lista'}</span>
+          </button>
+        </div>
       </header>
+
+      {(totalCached > 0 || lookupNotice) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ch-border-subtle)] bg-[var(--ch-bg-primary)] px-3 py-2 text-[11px] text-[var(--ch-text-secondary)]">
+          <div className="flex flex-col gap-0.5">
+            {totalCached > 0 && cachedCount && (
+              <span data-testid="pharma-cache-badge">
+                Caché local: {cachedCount.drugs} fármacos · {cachedCount.combinations} combos
+              </span>
+            )}
+            {lookupNotice && (
+              <span data-testid="pharma-lookup-notice" className="text-[var(--ch-text-muted)]">
+                {lookupNotice}
+              </span>
+            )}
+          </div>
+          {totalCached > 0 && onClearCache && (
+            <button
+              type="button"
+              onClick={onClearCache}
+              className="font-semibold text-[var(--cl-danger)] hover:underline"
+              data-testid="pharma-clear-cache-btn"
+            >
+              Limpiar caché
+            </button>
+          )}
+        </div>
+      )}
 
       {!isPasteMode ? (
         <div className="flex flex-col gap-1.5">
@@ -87,14 +176,29 @@ export function PharmaMedicationPicker({
             <input
               type="text"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setActiveSuggestionIdx(-1)
+              }}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') {
+                if (event.key === 'ArrowDown' && suggestions.length > 0) {
                   event.preventDefault()
-                  handleAddSingle(query)
+                  setActiveSuggestionIdx((prev) => (prev + 1) % suggestions.length)
+                } else if (event.key === 'ArrowUp' && suggestions.length > 0) {
+                  event.preventDefault()
+                  setActiveSuggestionIdx((prev) =>
+                    prev <= 0 ? suggestions.length - 1 : prev - 1,
+                  )
+                } else if (event.key === 'Enter') {
+                  event.preventDefault()
+                  const picked =
+                    activeSuggestionIdx >= 0 && activeSuggestionIdx < suggestions.length
+                      ? suggestions[activeSuggestionIdx].label
+                      : query
+                  handleAddSingle(picked)
                 }
               }}
-              placeholder="Ej. Truvada, Norvir, Simvastatina 20 mg…"
+              placeholder="Ej. Truvada, Warfarina, Simvastatina 20 mg…"
               className={CLINICAL_FIELD_CLASS}
               data-testid="pharma-medication-input"
               aria-label="Buscar fármaco en el catálogo"
@@ -107,22 +211,30 @@ export function PharmaMedicationPicker({
 
           {suggestions.length > 0 && (
             <ul className="flex flex-wrap gap-1.5" data-testid="pharma-suggestions">
-              {suggestions.map((suggestion, idx) => (
-                <li key={`${suggestion.kind}:${suggestion.drugId ?? suggestion.comboId ?? idx}`}>
-                  <button
-                    type="button"
-                    onClick={() => handleAddSingle(suggestion.label)}
-                    className="rounded-full border border-[var(--ch-border-subtle)] px-2.5 py-1 text-xs text-[var(--ch-text-secondary)] hover:border-[var(--ch-accent)]"
-                  >
-                    {suggestion.label}
-                    {suggestion.subtitle ? (
-                      <span className="ml-1 text-[10px] text-[var(--ch-text-muted)]">
-                        {suggestion.subtitle}
-                      </span>
-                    ) : null}
-                  </button>
-                </li>
-              ))}
+              {suggestions.map((suggestion, idx) => {
+                const isActive = idx === activeSuggestionIdx
+                return (
+                  <li key={`${suggestion.kind}:${suggestion.drugId ?? suggestion.comboId ?? idx}`}>
+                    <button
+                      type="button"
+                      onClick={() => handleAddSingle(suggestion.label)}
+                      aria-current={isActive ? 'true' : undefined}
+                      className={`rounded-full border px-2.5 py-1 text-xs transition ${
+                        isActive
+                          ? 'border-[var(--ch-accent)] bg-[var(--ch-accent-soft)] font-semibold text-[var(--ch-accent)]'
+                          : 'border-[var(--ch-border-subtle)] text-[var(--ch-text-secondary)] hover:border-[var(--ch-accent)]'
+                      }`}
+                    >
+                      {suggestion.label}
+                      {suggestion.subtitle ? (
+                        <span className="ml-1 text-[10px] text-[var(--ch-text-muted)]">
+                          {suggestion.subtitle}
+                        </span>
+                      ) : null}
+                    </button>
+                  </li>
+                )
+              })}
             </ul>
           )}
         </div>
@@ -176,6 +288,8 @@ export function PharmaMedicationPicker({
                   : item.matchedBy === 'id'
                     ? (drug?.inn ?? item.medication.sourceLabel ?? item.medication.drugId)
                     : (item.medication.sourceLabel ?? drug?.inn ?? item.medication.drugId)
+              const hasMonograph = Boolean(drug?.monographText || drug?.provenance.referenceUrl)
+              const isSelectedMonograph = selectedMonographDrugId === item.medication.drugId
 
               return (
                 <li
@@ -183,6 +297,18 @@ export function PharmaMedicationPicker({
                   className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ch-accent-soft)] px-2.5 py-1 text-xs text-[var(--ch-accent)]"
                 >
                   <span>{chipLabel}</span>
+                  {onSelectMonograph && hasMonograph && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectMonograph(item.medication.drugId)}
+                      aria-label={`Ver ficha de ${chipLabel}`}
+                      aria-pressed={isSelectedMonograph}
+                      title="Ver ficha / monografía"
+                      className="cursor-pointer hover:opacity-75"
+                    >
+                      <BookOpenText className="h-3 w-3" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onRemoveResolved(item.rawQuery, item.medication.drugId)}
@@ -243,45 +369,82 @@ export function PharmaMedicationPicker({
           <h4 className="text-xs font-semibold text-[var(--cl-danger)]">
             No reconocidos (no se evaluarán)
           </h4>
-          <ul className="mt-2 flex flex-col gap-2">
+          <ul className="mt-2 flex flex-col gap-2.5">
             {resolution.unresolved.map((originalQuery, idx) => {
               const rowKey = `${originalQuery}:${idx}`
               const draftValue = editing[rowKey] ?? originalQuery
-              const submitUnresolvedEdit = () => {
-                const next = draftValue.trim()
-                if (next.length === 0) return
+              const closestMatches = suggestClosestMedications(originalQuery, catalogIndex, 3)
+              const clearDraft = () => {
                 setEditing((prev) => {
                   const updated = { ...prev }
                   delete updated[rowKey]
                   return updated
                 })
+              }
+              const submitUnresolvedEdit = () => {
+                const next = draftValue.trim()
+                if (next.length === 0) return
+                clearDraft()
                 onEditUnresolved(originalQuery, next)
               }
 
               return (
-                <li key={rowKey} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={draftValue}
-                    onChange={(event) =>
-                      setEditing((prev) => ({ ...prev, [rowKey]: event.target.value }))
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault()
-                        submitUnresolvedEdit()
+                <li key={rowKey} className="flex flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={draftValue}
+                      onChange={(event) =>
+                        setEditing((prev) => ({ ...prev, [rowKey]: event.target.value }))
                       }
-                    }}
-                    className={CLINICAL_FIELD_CLASS}
-                    aria-label={`Corregir ${originalQuery}`}
-                  />
-                  <button
-                    type="button"
-                    onClick={submitUnresolvedEdit}
-                    className={PILL_BTN_SECONDARY}
-                  >
-                    <span>Corregir</span>
-                  </button>
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          submitUnresolvedEdit()
+                        }
+                      }}
+                      className={CLINICAL_FIELD_CLASS}
+                      aria-label={`Corregir ${originalQuery}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={submitUnresolvedEdit}
+                      className={PILL_BTN_SECONDARY}
+                    >
+                      <span>Corregir</span>
+                    </button>
+                    {onLookupOnline && (
+                      <button
+                        type="button"
+                        onClick={() => onLookupOnline(originalQuery)}
+                        disabled={Boolean(lookingUpQuery)}
+                        className={PILL_BTN_SECONDARY}
+                        data-testid={`pharma-lookup-${idx}`}
+                      >
+                        <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{lookingUpQuery === originalQuery ? 'Buscando…' : 'Buscar online'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {closestMatches.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--ch-text-secondary)]">
+                      <span>Quizás quisiste decir:</span>
+                      {closestMatches.map((candidate) => (
+                        <button
+                          key={`${candidate.kind}:${candidate.drugId ?? candidate.comboId}`}
+                          type="button"
+                          onClick={() => {
+                            clearDraft()
+                            onEditUnresolved(originalQuery, candidate.label)
+                          }}
+                          className="rounded-full border border-[var(--ch-border-subtle)] bg-[var(--ch-bg-elevated)] px-2 py-0.5 text-[11px] font-medium hover:border-[var(--ch-accent)]"
+                        >
+                          {candidate.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </li>
               )
             })}
