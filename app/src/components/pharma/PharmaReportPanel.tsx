@@ -4,6 +4,7 @@ import type {
   AlertSeverity,
   ClinicalAlert,
   EvaluationReport,
+  MissingFlag,
   UncoveredRule,
 } from '../../domain/pharma'
 import { PILL_BTN_SECONDARY } from '../common/DialogModal'
@@ -21,6 +22,15 @@ const SEVERITY_LABEL: Record<AlertSeverity, string> = {
   high: 'Altas',
   moderate: 'Moderadas',
   info: 'Informativas',
+}
+
+const MISSING_FLAG_LABEL: Record<MissingFlag, string> = {
+  ageYears: 'edad',
+  eGfr: 'eGFR',
+  childPugh: 'Child-Pugh',
+  pregnant: 'embarazo',
+  breastfeeding: 'lactancia',
+  qtcMs: 'QTc',
 }
 
 function severityIcon(severity: AlertSeverity) {
@@ -77,7 +87,7 @@ export function PharmaReportPanel({
   }, [report])
 
   const uncoveredByFlag = useMemo(() => {
-    const map = new Map<string, UncoveredRule[]>()
+    const map = new Map<MissingFlag, UncoveredRule[]>()
     for (const rule of uncoveredRules) {
       const list = map.get(rule.missingFlag)
       if (list) list.push(rule)
@@ -101,7 +111,10 @@ export function PharmaReportPanel({
     <section className="flex flex-col gap-4" data-testid="pharma-report">
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-full bg-[var(--ch-accent-soft)] px-3 py-1 text-xs font-bold text-[var(--ch-accent)]">
-          {report.polypharmacySummary.activeIngredientCount} principios activos
+          {report.polypharmacySummary.activeIngredientCount}{' '}
+          {report.polypharmacySummary.activeIngredientCount === 1
+            ? 'principio activo'
+            : 'principios activos'}
         </span>
         {report.polypharmacySummary.isHyperPolypharmacy ? (
           <span className="rounded-full bg-[var(--cl-danger-soft)] px-3 py-1 text-xs font-bold text-[var(--cl-danger)]">
@@ -138,7 +151,7 @@ export function PharmaReportPanel({
 
           {uncoveredByFlag.map(([flag, rules]) => (
             <p key={flag} className="mt-1.5 text-[11px] text-[var(--ch-text-secondary)]">
-              <span className="font-semibold">Sin {flag}:</span> no se evaluaron{' '}
+              <span className="font-semibold">Sin {MISSING_FLAG_LABEL[flag]}:</span> no se evaluaron{' '}
               {rules.map((rule) => rule.title).join('; ')}.
             </p>
           ))}
@@ -173,6 +186,7 @@ export function PharmaReportPanel({
                 <button
                   type="button"
                   onClick={() => setShowInfoAlerts((prev) => !prev)}
+                  aria-expanded={showInfoAlerts}
                   className={PILL_BTN_SECONDARY}
                 >
                   <span>{showInfoAlerts ? 'Ocultar' : `Ver ${alerts.length} más`}</span>

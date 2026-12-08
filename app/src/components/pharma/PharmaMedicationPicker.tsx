@@ -41,9 +41,14 @@ export function PharmaMedicationPicker({
     [query, catalogIndex],
   )
 
+  const pasteTokens = useMemo(
+    () => (isPasteMode ? splitPastedMedicationText(pastedText) : []),
+    [isPasteMode, pastedText],
+  )
+
   const pastePreview = useMemo(
-    () => (isPasteMode && pastedText.trim().length > 0 ? resolvePastedText(pastedText, catalogIndex) : null),
-    [isPasteMode, pastedText, catalogIndex],
+    () => (isPasteMode && pasteTokens.length > 0 ? resolvePastedText(pastedText, catalogIndex) : null),
+    [isPasteMode, pasteTokens.length, pastedText, catalogIndex],
   )
 
   const handleAddSingle = (value: string) => {
@@ -54,10 +59,8 @@ export function PharmaMedicationPicker({
   }
 
   const handleConfirmPaste = () => {
-    if (!pastePreview) return
-    const queries = splitPastedMedicationText(pastedText)
-    if (queries.length === 0) return
-    onAddQueries(queries)
+    if (!pastePreview || pasteTokens.length === 0) return
+    onAddQueries(pasteTokens)
     setPastedText('')
     setIsPasteMode(false)
   }
@@ -69,6 +72,7 @@ export function PharmaMedicationPicker({
         <button
           type="button"
           onClick={() => setIsPasteMode((prev) => !prev)}
+          aria-pressed={isPasteMode}
           className={PILL_BTN_SECONDARY}
           data-testid="pharma-toggle-paste"
         >
@@ -163,22 +167,31 @@ export function PharmaMedicationPicker({
           </p>
         ) : (
           <ul className="flex flex-wrap gap-1.5" data-testid="pharma-resolved-list">
-            {resolution.resolved.map((item, idx) => (
-              <li
-                key={`${item.rawQuery}:${item.medication.drugId}:${idx}`}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ch-accent-soft)] px-2.5 py-1 text-xs text-[var(--ch-accent)]"
-              >
-                <span>{item.medication.sourceLabel ?? item.medication.drugId}</span>
-                <button
-                  type="button"
-                  onClick={() => onRemoveResolved(item.rawQuery, item.medication.drugId)}
-                  aria-label={`Quitar ${item.medication.sourceLabel ?? item.medication.drugId}`}
-                  className="cursor-pointer hover:opacity-70"
+            {resolution.resolved.map((item, idx) => {
+              const drug = catalogIndex.drugsById.get(item.medication.drugId)
+              const sourceLabel = item.medication.sourceLabel ?? item.rawQuery
+              const chipLabel =
+                item.matchedBy === 'combination' && drug?.inn
+                  ? `${drug.inn} (${sourceLabel})`
+                  : (item.medication.sourceLabel ?? drug?.inn ?? item.medication.drugId)
+
+              return (
+                <li
+                  key={`${item.rawQuery}:${item.medication.drugId}:${idx}`}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ch-accent-soft)] px-2.5 py-1 text-xs text-[var(--ch-accent)]"
                 >
-                  <X className="h-3 w-3" />
-                </button>
-              </li>
-            ))}
+                  <span>{chipLabel}</span>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveResolved(item.rawQuery, item.medication.drugId)}
+                    aria-label={`Quitar ${chipLabel}`}
+                    className="cursor-pointer hover:opacity-70"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         )}
       </div>
@@ -229,30 +242,47 @@ export function PharmaMedicationPicker({
             No reconocidos (no se evaluarán)
           </h4>
           <ul className="mt-2 flex flex-col gap-2">
-            {resolution.unresolved.map((originalQuery, idx) => (
-              <li key={`${originalQuery}:${idx}`} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={editing[originalQuery] ?? originalQuery}
-                  onChange={(event) =>
-                    setEditing((prev) => ({ ...prev, [originalQuery]: event.target.value }))
-                  }
-                  className={CLINICAL_FIELD_CLASS}
-                  aria-label={`Corregir ${originalQuery}`}
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = (editing[originalQuery] ?? originalQuery).trim()
-                    if (next.length === 0) return
-                    onEditUnresolved(originalQuery, next)
-                  }}
-                  className={PILL_BTN_SECONDARY}
-                >
-                  <span>Corregir</span>
-                </button>
-              </li>
-            ))}
+            {resolution.unresolved.map((originalQuery, idx) => {
+              const rowKey = `${originalQuery}:${idx}`
+              const draftValue = editing[rowKey] ?? originalQuery
+              const submitUnresolvedEdit = () => {
+                const next = draftValue.trim()
+                if (next.length === 0) return
+                setEditing((prev) => {
+                  const updated = { ...prev }
+                  delete updated[rowKey]
+                  return updated
+                })
+                onEditUnresolved(originalQuery, next)
+              }
+
+              return (
+                <li key={rowKey} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={draftValue}
+                    onChange={(event) =>
+                      setEditing((prev) => ({ ...prev, [rowKey]: event.target.value }))
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault()
+                        submitUnresolvedEdit()
+                      }
+                    }}
+                    className={CLINICAL_FIELD_CLASS}
+                    aria-label={`Corregir ${originalQuery}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={submitUnresolvedEdit}
+                    className={PILL_BTN_SECONDARY}
+                  >
+                    <span>Corregir</span>
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         </div>
       )}
