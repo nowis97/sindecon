@@ -1,4 +1,5 @@
 import { matchesRuleTarget, type CatalogIndex } from './catalog'
+import { classifyDrugCoverage } from './coverage'
 import type {
   AlertSeverity,
   AtcDuplicationException,
@@ -237,16 +238,17 @@ export function evaluatePatientRegimen(
     }
 
     activeDrugs.push(catalogEntry)
-    if (!catalogEntry.coverage.hasCypProfile) {
+    const coverageTier = classifyDrugCoverage(catalogEntry)
+    if (coverageTier === 'atc_only') {
       coverageWarnings.push({
         drugId,
-        message: 'Ficha sin perfil CYP450 estructurado; interacciones metabólicas no cubiertas automáticamente.',
+        message: `Cobertura parcial por clase WHO ATC (${catalogEntry.atcCodes.join(', ')}): evalúa duplicidad y reglas de clase; sin perfil CYP450 ni indicaciones individuales offline.`,
       })
-    }
-    if (!catalogEntry.coverage.hasStructuredIndications) {
+    } else if (coverageTier === 'name_only') {
       coverageWarnings.push({
         drugId,
-        message: 'Ficha sin indicaciones clínicas mapeadas; auditoría por diagnóstico incompleta.',
+        message:
+          'Solo catálogo nominal ISP: sin código ATC ni reglas clínicas; usa «Buscar ficha» para enriquecer.',
       })
     }
   }

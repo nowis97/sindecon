@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { createCatalogIndex } from './catalog'
 import { evaluatePatientRegimen } from './engine'
-import type { KnowledgeCatalog } from './types'
+import { classifyDrugCoverage } from './index'
+import type { DrugEntry, KnowledgeCatalog } from './types'
 
 function buildClinicalTestCatalog(): KnowledgeCatalog {
   return {
@@ -534,5 +535,47 @@ describe('evaluatePatientRegimen', () => {
         (m) => m.ruleId === 'start-t2dm-oral-unless-insulin',
       ),
     ).toBe(false)
+  })
+
+  it('clasifica DrugEntry en full, atc_only y name_only y consolida coverageWarnings', () => {
+    const index = createCatalogIndex(buildClinicalTestCatalog())
+    const fullDrug = index.drugsById.get('metformina')!
+    const atcOnlyDrug = index.drugsById.get('ingested-only')!
+    const nameOnlyDrug: DrugEntry = {
+      id: 'nominal-only',
+      inn: 'Producto Nominal',
+      atcCodes: [],
+      synonyms: [],
+      cypRoles: [],
+      acbScore: 0,
+      indications: [],
+      coverage: { hasStructuredIndications: false, hasCypProfile: false },
+      provenance: { source: 'isp_cens' },
+    }
+
+    expect(classifyDrugCoverage(fullDrug)).toBe('full')
+    expect(classifyDrugCoverage(atcOnlyDrug)).toBe('atc_only')
+    expect(classifyDrugCoverage(nameOnlyDrug)).toBe('name_only')
+
+    const customIndex = createCatalogIndex({
+      ...index.catalog,
+      drugs: [...index.catalog.drugs, nameOnlyDrug],
+    })
+    const report = evaluatePatientRegimen(
+      {
+        conditions: [],
+        clinicalFlags: {},
+        medications: [{ drugId: 'metformina' }, { drugId: 'ingested-only' }, { drugId: 'nominal-only' }],
+      },
+      customIndex,
+    )
+
+    expect(report.coverageWarnings).toHaveLength(2)
+    expect(report.coverageWarnings.find((w) => w.drugId === 'ingested-only')?.message).toContain(
+      'Cobertura parcial por clase WHO ATC',
+    )
+    expect(report.coverageWarnings.find((w) => w.drugId === 'nominal-only')?.message).toContain(
+      'Solo catálogo nominal ISP',
+    )
   })
 })

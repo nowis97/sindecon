@@ -145,6 +145,7 @@ function mergeIntoExistingDrug(existing: DrugEntry, incoming: DrugEntry): DrugEn
 
   // El Core Pack siempre manda sobre perfiles clínicos curados (CYP, ACB, indicaciones).
   if (existing.provenance.source === 'core') {
+    const referenceUrl = existing.provenance.referenceUrl ?? incoming.provenance.referenceUrl
     return {
       ...existing,
       atcCodes: mergedAtc,
@@ -156,6 +157,9 @@ function mergeIntoExistingDrug(existing: DrugEntry, incoming: DrugEntry): DrugEn
           existing.monographText?.contraindications ?? incoming.monographText?.contraindications,
         interactions: existing.monographText?.interactions ?? incoming.monographText?.interactions,
       },
+      provenance: referenceUrl
+        ? { ...existing.provenance, referenceUrl }
+        : existing.provenance,
     }
   }
 
