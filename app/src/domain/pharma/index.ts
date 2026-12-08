@@ -1,0 +1,53 @@
+export type {
+  AlertCategory,
+  AlertSeverity,
+  AmbiguousResolution,
+  AtcDuplicationException,
+  AtcDuplicationGroup,
+  CatalogStore,
+  ClinicalAlert,
+  CombinationProduct,
+  ConditionRiskRule,
+  ConditionTrigger,
+  CypEnzyme,
+  CypRole,
+  CypRoleType,
+  DrugEntry,
+  DrugIndication,
+  DrugPairRule,
+  EvaluationReport,
+  HttpFetcher,
+  HttpResponseLike,
+  IngestResult,
+  IngestStatus,
+  KnowledgeCatalog,
+  KnowledgeSource,
+  PatientContext,
+  PatientMedicationInput,
+  Provenance,
+  RawMedicationInput,
+  ResolutionResult,
+  ResolvedMedicationItem,
+  RuleTarget,
+  StartRule,
+} from './types'
+
+export {
+  createCatalogIndex,
+  matchesRuleTarget,
+  mergeCatalogWithIngested,
+  normalizePharmaText,
+  stripTrailingDosageText,
+  type CatalogIndex,
+} from './catalog'
+
+export { resolveMedications } from './resolver'
+export { evaluatePatientRegimen } from './engine'
+export { CORE_PHARMA_CATALOG, createCoreCatalogIndex } from './corePack'
+export {
+  createInMemoryCatalogStore,
+  createOnlineIngestor,
+  parseIspChileCsv,
+  type OnlineIngestor,
+  type OnlineIngestorOptions,
+} from './ingestor'
