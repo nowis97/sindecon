@@ -1067,6 +1067,7 @@ export function ArticleWorkspaceView({
                     externalIsTwoColumns={isTwoColumns}
                     externalIsJustified={isJustified}
                     initialPdfPage={targetPdfPage}
+                    onPdfInitialPageConsumed={onConsumeSearchTarget}
                   />
                 </section>
               )}
@@ -1086,6 +1087,7 @@ export function ArticleWorkspaceView({
                   externalIsTwoColumns={isTwoColumns}
                   externalIsJustified={isJustified}
                   initialPdfPage={targetPdfPage}
+                  onPdfInitialPageConsumed={onConsumeSearchTarget}
                 />
               </section>
             )}

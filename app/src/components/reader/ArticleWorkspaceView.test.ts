@@ -3,6 +3,8 @@ import {
   ArticleWorkspaceView,
   type ArticleWorkspaceViewProps,
 } from './ArticleWorkspaceView'
+import type { ArticleReaderProps } from './ArticleReader'
+import type { PdfDocumentViewerProps } from './PdfDocumentViewer'
 
 describe('ArticleWorkspaceView Component Contract', () => {
   it('exporta ArticleWorkspaceView como componente funcional de React', () => {
@@ -133,5 +135,63 @@ describe('ArticleWorkspaceView Component Contract', () => {
     expect(props.targetPdfPage).toBe(4)
     props.onConsumeSearchTarget?.()
     expect(consumed).toBe(true)
+  })
+
+  it('propaga onConsumeSearchTarget hacia onPdfInitialPageConsumed y onInitialPageConsumed para PDFs', () => {
+    let consumedCount = 0
+    const workspaceProps: ArticleWorkspaceViewProps = {
+      articleNode: {
+        id: 'art-pdf',
+        parent_id: null,
+        kind: 'article',
+        title: 'Guía PDF',
+        order: 0,
+        system: null,
+        created_at: 1732147200000,
+        updated_at: 1732147200000,
+        deleted_at: null,
+      },
+      nodes: [],
+      tags: [],
+      currentBody: ':::pdf[Guía PDF](asset://pdf-1)',
+      isArticleReady: true,
+      isPdfArticle: true,
+      effectiveEditMode: false,
+      editorRevision: 0,
+      editorRef: { current: null },
+      backlinks: [],
+      isFavorite: false,
+      onToggleFavorite: () => {},
+      onRenameArticle: () => {},
+      onSelectNode: () => {},
+      onSelectArticle: () => {},
+      onSetEditMode: () => {},
+      onSaveMarkdown: () => {},
+      onOpenExportPdf: () => {},
+      onOpenExportGoogleDocs: () => {},
+      onOpenFlashcards: () => {},
+      onOpenSmartImport: () => {},
+      targetPdfPage: 5,
+      onConsumeSearchTarget: () => {
+        consumedCount += 1
+      },
+    }
+
+    const readerProps: ArticleReaderProps = {
+      markdown: workspaceProps.currentBody,
+      onWikiLinkClick: () => {},
+      initialPdfPage: workspaceProps.targetPdfPage,
+      onPdfInitialPageConsumed: workspaceProps.onConsumeSearchTarget,
+    }
+
+    const pdfProps: PdfDocumentViewerProps = {
+      src: 'asset://pdf-1',
+      title: workspaceProps.articleNode.title,
+      initialPage: readerProps.initialPdfPage,
+      onInitialPageConsumed: readerProps.onPdfInitialPageConsumed,
+    }
+
+    pdfProps.onInitialPageConsumed?.()
+    expect(consumedCount).toBe(1)
   })
 })

@@ -1014,6 +1014,22 @@ describe('Perlas con nombre dado y entre corchetes (Opción A con respaldo)', ()
     expect(html).not.toContain('\\times')
     expect(html).not.toContain('reader-blockquote')
   })
+
+  it('acepta initialPdfPage y onPdfInitialPageConsumed en ArticleReaderProps', () => {
+    let pdfConsumed = false
+    const props: ArticleReaderProps = {
+      markdown: ':::pdf[Guía Clínica](asset://pdf-1)',
+      onWikiLinkClick: () => {},
+      initialPdfPage: 7,
+      onPdfInitialPageConsumed: () => {
+        pdfConsumed = true
+      },
+    }
+
+    expect(props.initialPdfPage).toBe(7)
+    props.onPdfInitialPageConsumed?.()
+    expect(pdfConsumed).toBe(true)
+  })
 })
 
 

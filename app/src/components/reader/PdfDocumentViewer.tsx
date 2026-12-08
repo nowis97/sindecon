@@ -21,11 +21,12 @@ import { PdfAnnotationOverlay } from './PdfAnnotationOverlay'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker
 
-interface PdfDocumentViewerProps {
+export interface PdfDocumentViewerProps {
   src: string
   title?: string
   className?: string
   initialPage?: number | null
+  onInitialPageConsumed?: () => void
 }
 
 interface PdfPageProps {
@@ -206,6 +207,7 @@ export const PdfDocumentViewer: React.FC<PdfDocumentViewerProps> = ({
   title,
   className = '',
   initialPage = null,
+  onInitialPageConsumed,
 }) => {
   const [blobUrl, setBlobUrl] = useState<string | null>(null)
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null)
@@ -228,9 +230,18 @@ export const PdfDocumentViewer: React.FC<PdfDocumentViewerProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const scrolledPageRef = useRef<string | null>(null)
+  const onInitialPageConsumedRef = useRef(onInitialPageConsumed)
 
   useEffect(() => {
-    if (!pdfDoc || numPages === 0 || !initialPage || initialPage < 1 || initialPage > numPages) {
+    onInitialPageConsumedRef.current = onInitialPageConsumed
+  }, [onInitialPageConsumed])
+
+  useEffect(() => {
+    if (!initialPage) {
+      scrolledPageRef.current = null
+      return
+    }
+    if (!pdfDoc || numPages === 0 || initialPage < 1 || initialPage > numPages) {
       return
     }
     const key = `${src}::${initialPage}`
@@ -243,6 +254,7 @@ export const PdfDocumentViewer: React.FC<PdfDocumentViewerProps> = ({
       if (pageEl) {
         scrolledPageRef.current = key
         pageEl.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        onInitialPageConsumedRef.current?.()
       }
     }, 80)
 
