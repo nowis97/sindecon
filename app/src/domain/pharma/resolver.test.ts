@@ -104,4 +104,13 @@ describe('resolveMedications', () => {
     ])
     expect(res.unresolved).toEqual(['farmaco inventado xyz'])
   })
+
+  it('does not perform false-positive partial matching on short indexed names', () => {
+    const index = buildFixtureIndex()
+    const res = resolveMedications(['metafolin'], index)
+
+    expect(res.resolved).toEqual([])
+    expect(res.ambiguous).toEqual([])
+    expect(res.unresolved).toEqual(['metafolin'])
+  })
 })

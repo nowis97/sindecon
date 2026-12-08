@@ -51,7 +51,7 @@ function findPartialDrugCandidates(key: string, catalogIndex: CatalogIndex): Dru
   const unique = new Map<string, DrugEntry>()
 
   for (const [indexedName, drugs] of catalogIndex.drugsByNormalizedName.entries()) {
-    if (indexedName.includes(key) || key.includes(indexedName)) {
+    if (indexedName.includes(key) || (indexedName.length >= 4 && key.includes(indexedName))) {
       for (const drug of drugs) {
         unique.set(drug.id, drug)
       }
