@@ -1,6 +1,8 @@
 import type {
   CombinationProduct,
+  CypRole,
   DrugEntry,
+  DrugIndication,
   KnowledgeCatalog,
   RuleTarget,
 } from './types'
@@ -105,6 +107,33 @@ function dedupeStrings(values: readonly string[]): string[] {
   return out
 }
 
+function mergeCypRoles(existingRoles: readonly CypRole[], incomingRoles: readonly CypRole[]): CypRole[] {
+  const map = new Map<string, CypRole>()
+  for (const role of [...existingRoles, ...incomingRoles]) {
+    const key = `${role.enzyme}::${role.role}`
+    map.set(key, role)
+  }
+  return Array.from(map.values())
+}
+
+function mergeIndications(existingInds: readonly DrugIndication[], incomingInds: readonly DrugIndication[]): DrugIndication[] {
+  const map = new Map<string, DrugIndication>()
+  for (const ind of [...existingInds, ...incomingInds]) {
+    const key = ind.conditionCode.toLowerCase()
+    const current = map.get(key)
+    if (!current) {
+      map.set(key, { ...ind })
+    } else {
+      map.set(key, {
+        ...current,
+        label: current.label || ind.label,
+        firstLine: Boolean(current.firstLine || ind.firstLine),
+      })
+    }
+  }
+  return Array.from(map.values())
+}
+
 function mergeIntoExistingDrug(existing: DrugEntry, incoming: DrugEntry): DrugEntry {
   const mergedAtc = dedupeStrings([...existing.atcCodes, ...incoming.atcCodes]).map((c) =>
     c.toUpperCase(),
@@ -127,10 +156,42 @@ function mergeIntoExistingDrug(existing: DrugEntry, incoming: DrugEntry): DrugEn
     }
   }
 
+  // Non-core merge bidirectional logic
+  const mergedCypRoles = mergeCypRoles(existing.cypRoles, incoming.cypRoles)
+  const mergedIndications = mergeIndications(existing.indications, incoming.indications)
+  const acbScore = Math.max(existing.acbScore, incoming.acbScore) as DrugEntry['acbScore']
+  
+  let qtRisk = existing.qtRisk
+  if (incoming.qtRisk === 'known') {
+    qtRisk = 'known'
+  } else if (!qtRisk && incoming.qtRisk === 'possible') {
+    qtRisk = 'possible'
+  }
+
+  const hasStructuredIndications = existing.coverage.hasStructuredIndications || incoming.coverage.hasStructuredIndications || mergedIndications.length > 0
+  const hasCypProfile = existing.coverage.hasCypProfile || incoming.coverage.hasCypProfile || mergedCypRoles.length > 0
+
+  const existingHasRich = existing.coverage.hasStructuredIndications || existing.coverage.hasCypProfile || existing.cypRoles.length > 0 || existing.indications.length > 0
+  const incomingHasRich = incoming.coverage.hasStructuredIndications || incoming.coverage.hasCypProfile || incoming.cypRoles.length > 0 || incoming.indications.length > 0
+
+  let provenance = existing.provenance
+  if (!existingHasRich && incomingHasRich) {
+    provenance = incoming.provenance
+  } else if (existingHasRich && !incomingHasRich) {
+    provenance = existing.provenance
+  } else {
+    // If both have or both lack, prefer incoming if it's more recent or structured, else keep existing
+    provenance = incoming.provenance.fetchedAt ? incoming.provenance : existing.provenance
+  }
+
   return {
     ...existing,
     atcCodes: mergedAtc,
     synonyms: mergedSynonyms,
+    cypRoles: mergedCypRoles,
+    indications: mergedIndications,
+    acbScore,
+    qtRisk,
     monographText: {
       indications: incoming.monographText?.indications ?? existing.monographText?.indications,
       posology: incoming.monographText?.posology ?? existing.monographText?.posology,
@@ -138,7 +199,11 @@ function mergeIntoExistingDrug(existing: DrugEntry, incoming: DrugEntry): DrugEn
         incoming.monographText?.contraindications ?? existing.monographText?.contraindications,
       interactions: incoming.monographText?.interactions ?? existing.monographText?.interactions,
     },
-    provenance: incoming.provenance,
+    coverage: {
+      hasStructuredIndications,
+      hasCypProfile,
+    },
+    provenance,
   }
 }
 
