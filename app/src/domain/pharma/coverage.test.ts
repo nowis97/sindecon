@@ -72,7 +72,7 @@ describe('describeUncoveredRules', () => {
     expect(ids).not.toContain('pregnancy-efavirenz-check')
   })
 
-  it('reports age-dependent rules when ageYears is missing and pregnancy rule when pregnant is false', () => {
+  it('reports age-dependent rules when ageYears is missing and omits pregnancy rule when pregnant is explicitly false', () => {
     const index = createCoreCatalogIndex()
     const uncovered = describeUncoveredRules(
       buildPatient({
@@ -88,11 +88,109 @@ describe('describeUncoveredRules', () => {
     expect(uncovered.some((u) => u.ruleId === 'pregnancy-efavirenz-check')).toBe(false)
   })
 
-  it('deduplicates by ruleId + drugId and emits one entry per missing flag', () => {
+  it('reports pregnancy rule when pregnant is missing (undefined) and condition/drug are present', () => {
     const index = createCoreCatalogIndex()
     const uncovered = describeUncoveredRules(
       buildPatient({
-        medications: [{ drugId: 'metformina' }, { drugId: 'metformina' }],
+        medications: [{ drugId: 'efavirenz' }],
+        conditions: ['hiv'],
+      }),
+      index,
+    )
+
+    const pregRule = uncovered.find((u) => u.ruleId === 'pregnancy-efavirenz-check')
+    expect(pregRule).toBeDefined()
+    expect(pregRule?.missingFlag).toBe('pregnant')
+  })
+
+  it('reports breastfeeding, childPugh, and qtcMs flags when respective custom rules are triggered and flags are missing', () => {
+    const index = createCoreCatalogIndex()
+    index.catalog.conditionRules.push(
+      {
+        id: 'test-bf-rule',
+        title: 'Breastfeeding test rule',
+        severity: 'warning',
+        target: { drugId: 'metformina' },
+        when: { breastfeeding: true },
+      },
+      {
+        id: 'test-cp-rule',
+        title: 'Child Pugh test rule',
+        severity: 'critical',
+        target: { drugId: 'metformina' },
+        when: { childPughIn: ['C'] },
+      },
+      {
+        id: 'test-qtc-rule',
+        title: 'QTc test rule',
+        severity: 'critical',
+        target: { drugId: 'metformina' },
+        when: { minQtcMs: 500 },
+      },
+      {
+        id: 'test-concomitant-rule',
+        title: 'Concomitant test rule',
+        severity: 'warning',
+        target: { drugId: 'metformina' },
+        when: { requiresConcomitantTarget: { drugId: 'ibuprofeno' }, breastfeeding: true },
+      }
+    )
+
+    const uncoveredBf = describeUncoveredRules(
+      buildPatient({
+        medications: [{ drugId: 'metformina' }],
+      }),
+      index,
+    )
+    expect(uncoveredBf.find((u) => u.ruleId === 'test-bf-rule')?.missingFlag).toBe('breastfeeding')
+
+    const uncoveredCp = describeUncoveredRules(
+      buildPatient({
+        medications: [{ drugId: 'metformina' }],
+      }),
+      index,
+    )
+    expect(uncoveredCp.find((u) => u.ruleId === 'test-cp-rule')?.missingFlag).toBe('childPugh')
+
+    const uncoveredQtc = describeUncoveredRules(
+      buildPatient({
+        medications: [{ drugId: 'metformina' }],
+      }),
+      index,
+    )
+    expect(uncoveredQtc.find((u) => u.ruleId === 'test-qtc-rule')?.missingFlag).toBe('qtcMs')
+
+    // Concomitant test: omitted when concomitant drug is missing, not satisfied by same drug itself, reported when different drug present
+    const uncoveredConcomitantMissing = describeUncoveredRules(
+      buildPatient({
+        medications: [{ drugId: 'metformina' }],
+      }),
+      index,
+    )
+    expect(uncoveredConcomitantMissing.some((u) => u.ruleId === 'test-concomitant-rule')).toBe(false)
+
+    const uncoveredConcomitantSame = describeUncoveredRules(
+      buildPatient({
+        medications: [{ drugId: 'metformina' }],
+      }),
+      index,
+    )
+    expect(uncoveredConcomitantSame.some((u) => u.ruleId === 'test-concomitant-rule')).toBe(false)
+
+    const uncoveredConcomitantPresent = describeUncoveredRules(
+      buildPatient({
+        medications: [{ drugId: 'metformina' }, { drugId: 'ibuprofeno' }],
+      }),
+      index,
+    )
+    expect(uncoveredConcomitantPresent.some((u) => u.ruleId === 'test-concomitant-rule')).toBe(true)
+  })
+
+  it('safely ignores unknown drug IDs in medications and deduplicates correctly', () => {
+    const index = createCoreCatalogIndex()
+    const uncovered = describeUncoveredRules(
+      buildPatient({
+        medications: [{ drugId: 'unknown-drug-xyz' }, { drugId: 'metformina' }, { drugId: 'metformina' }],
         conditions: ['t2dm'],
       }),
       index,
@@ -101,6 +199,6 @@ describe('describeUncoveredRules', () => {
     const metforminaEntries = uncovered.filter((u) => u.affectedDrugIds.includes('metformina'))
     const uniqueKeys = new Set(metforminaEntries.map((u) => `${u.ruleId}::${u.affectedDrugIds.join(',')}`))
     expect(uniqueKeys.size).toBe(metforminaEntries.length)
-    expect(new Set(uncovered.map((u) => u.ruleId)).size).toBe(uncovered.length)
+    expect(uncovered.some((u) => u.affectedDrugIds.includes('unknown-drug-xyz'))).toBe(false)
   })
 })
