@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { mergeCatalogWithIngested, createCatalogIndex } from './catalog'
 import { CORE_PHARMA_CATALOG, createCoreCatalogIndex } from './corePack'
 import { evaluatePatientRegimen } from './engine'
+import { ACUTE_INTERNAL_DRUGS } from './packs/acuteInternal'
+import { CHRONIC_MENTAL_DRUGS } from './packs/chronicMental'
+import { HIV_INFECTIOUS_DRUGS } from './packs/hivInfectious'
 import { PSYCHIATRY_GERIATRICS_DRUGS } from './packs/psychiatryGeriatrics'
 import { resolveMedications } from './resolver'
 import type { DrugEntry } from './types'
@@ -361,5 +364,76 @@ describe('CORE_PHARMA_CATALOG', () => {
       expect(drug.coverage.hasCypProfile).toBe(true)
       expect(drug.coverage.hasStructuredIndications).toBe(true)
     }
+  })
+
+  it('amplía acuteInternal (25) y hivInfectious (8) con anticoagulantes, ARA-II, BB, BCC, AINEs y antimicrobianos clave en Chile', () => {
+    const expectedAcuteIds = [
+      'acenocumarol',
+      'valsartan',
+      'candesartan',
+      'irbesartan',
+      'olmesartan',
+      'telmisartan',
+      'carvedilol',
+      'bisoprolol',
+      'propranolol',
+      'diltiazem',
+      'verapamilo',
+      'nifedipino',
+      'ezetimiba',
+      'indapamida',
+      'celecoxib',
+      'etoricoxib',
+      'meloxicam',
+      'ketoprofeno',
+      'metamizol',
+      'codeina',
+      'esomeprazol',
+      'lansoprazol',
+      'domperidona',
+      'ondansetron',
+      'metoclopramida',
+    ] as const
+    const expectedHivIds = [
+      'voriconazol',
+      'ketoconazol',
+      'moxifloxacino',
+      'doxiciclina',
+      'cloxacilina',
+      'ceftriaxona',
+      'meropenem',
+      'vancomicina',
+    ] as const
+
+    const acuteById = new Map(ACUTE_INTERNAL_DRUGS.map((d) => [d.id, d]))
+    const hivById = new Map(HIV_INFECTIOUS_DRUGS.map((d) => [d.id, d]))
+
+    for (const id of expectedAcuteIds) {
+      const drug = acuteById.get(id)
+      expect(drug).toBeDefined()
+      expect(drug?.atcCodes.length).toBeGreaterThan(0)
+      expect(drug?.indications.length).toBeGreaterThan(0)
+      expect(drug?.provenance.source).toBe('core')
+      expect(drug?.coverage.hasCypProfile).toBe(true)
+      expect(drug?.coverage.hasStructuredIndications).toBe(true)
+    }
+
+    for (const id of expectedHivIds) {
+      const drug = hivById.get(id)
+      expect(drug).toBeDefined()
+      expect(drug?.atcCodes.length).toBeGreaterThan(0)
+      expect(drug?.indications.length).toBeGreaterThan(0)
+      expect(drug?.provenance.source).toBe('core')
+      expect(drug?.coverage.hasCypProfile).toBe(true)
+      expect(drug?.coverage.hasStructuredIndications).toBe(true)
+    }
+
+    const allCuratedIds = [
+      ...ACUTE_INTERNAL_DRUGS.map((d) => d.id),
+      ...HIV_INFECTIOUS_DRUGS.map((d) => d.id),
+      ...CHRONIC_MENTAL_DRUGS.map((d) => d.id),
+      ...PSYCHIATRY_GERIATRICS_DRUGS.map((d) => d.id),
+    ]
+    expect(new Set(allCuratedIds).size).toBe(allCuratedIds.length)
   })
 })
