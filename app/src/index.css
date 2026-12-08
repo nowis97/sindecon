@@ -10229,4 +10229,29 @@ select.dialog-input {
   flex-shrink: 0;
 }
 
+@keyframes searchAnchorPulse {
+  0% {
+    background-color: rgba(245, 158, 11, 0.35);
+    box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.25);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.search-anchor-highlight {
+  border-radius: 6px;
+  animation: searchAnchorPulse 1.5s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search-anchor-highlight {
+    animation: none;
+    outline: 2px solid var(--cl-accent);
+    outline-offset: 2px;
+  }
+}
+
+
 

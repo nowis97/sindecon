@@ -7,6 +7,7 @@ import {
   useTemplates,
 } from './hooks/useNodes'
 import { useBacklinks } from './hooks/useBacklinks'
+import type { SearchNavigationTarget } from './hooks/useSearch'
 import { useTheme } from './hooks/useTheme'
 import { useFavorites } from './hooks/useFavorites'
 import { useAuth } from './hooks/useAuth'
@@ -79,6 +80,7 @@ import {
 } from './db/nodes'
 import { saveArticle } from './db/articles'
 import { saveArticleRevision } from './db/articleRevisions'
+import { reconcileSearchChunks } from './db/searchIndex'
 import { ensureInboxFolder } from './db/inbox'
 import {
   fillTitlePlaceholder,
@@ -193,6 +195,11 @@ function App() {
   const [isEditMode, setIsEditMode] = useState(false)
   const [isQuickCaptureOpen, setIsQuickCaptureOpen] = useState(false)
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false)
+  const [pendingSearchTarget, setPendingSearchTarget] = useState<SearchNavigationTarget | null>(null)
+  const [commandPaletteInitial, setCommandPaletteInitial] = useState<{
+    query?: string
+    specialtyId?: string
+  }>({})
   const [isGoogleModalOpen, setIsGoogleModalOpen] = useState(false)
   const [isCalendarModalOpen, setIsCalendarModalOpen] = useState(false)
   const [calendarFormState, setCalendarFormState] = useState<{
@@ -357,6 +364,7 @@ function App() {
       await seedTemplatesIfNeeded()
       await ensureInboxFolder()
       await deduplicateSystemNodes()
+      await reconcileSearchChunks()
     })()
   }, [])
 
@@ -365,6 +373,7 @@ function App() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
+        setCommandPaletteInitial({})
         setIsCommandPaletteOpen((prev) => !prev)
       }
     }
@@ -749,10 +758,19 @@ function App() {
     )
   }, [selectedId])
 
-  const selectArticle = (id: string) => {
+  const selectArticle = (id: string, target?: SearchNavigationTarget) => {
     setSelectedId(id)
     setMoveMode(false)
     setSeedBody(null)
+    setPendingSearchTarget(target ?? null)
+    if (target) {
+      setIsEditMode(false)
+    }
+  }
+
+  const openCommandPalette = (initial?: { query?: string; specialtyId?: string }) => {
+    setCommandPaletteInitial(initial ?? {})
+    setIsCommandPaletteOpen(true)
   }
 
   // --- Manejo de Creación y Edición mediante Diálogos Modales ---
@@ -1191,6 +1209,7 @@ function App() {
                   onSelectNode={(id) => {
                     setSelectedId(id)
                   }}
+                  onSelectSearchHit={selectArticle}
                   onCreateArticle={(folderId) => handleOpenCreatePrompt('article', folderId)}
                   onCreateSubfolder={(folderId) => handleOpenCreatePrompt('folder', folderId)}
                   onSmartImport={(folderId) => handleOpenSmartImport(folderId)}
@@ -1219,7 +1238,7 @@ function App() {
                   onGoBack={() => setSelectedId(selected.parent_id)}
                   onGoHome={() => setSelectedId(null)}
                   onOpenQuickCapture={() => setIsQuickCaptureOpen(true)}
-                  onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+                  onOpenCommandPalette={openCommandPalette}
                   templates={templates}
                   onCreateFromTemplate={(tplTitle, folderId) => handleOpenTemplatePrompt(tplTitle, folderId)}
                   onOpenStudy={(folderArticleIds) => void handleStartGeneralStudy(folderArticleIds)}
@@ -1287,10 +1306,13 @@ function App() {
                   onOpenFlashcards={() => setIsArticleFlashcardsOpen(true)}
                   onOpenSmartImport={() => handleOpenSmartImport()}
                   onCreateArticle={(folderId) => handleOpenCreatePrompt('article', folderId)}
-                  onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+                  onOpenCommandPalette={() => openCommandPalette()}
                   onMoveArticle={(nodeId, folderId) => void handleMoveNodeDirect(nodeId, folderId)}
                   onDuplicateArticle={(nodeId) => void handleDuplicateArticle(nodeId)}
                   onDeleteArticle={(nodeId) => handleOpenDeleteConfirm(nodeId)}
+                  targetSectionAnchor={pendingSearchTarget?.sectionAnchor}
+                  targetPdfPage={pendingSearchTarget?.pageNumber}
+                  onConsumeSearchTarget={() => setPendingSearchTarget(null)}
                 />
               )}
             </div>
@@ -1319,7 +1341,7 @@ function App() {
               onToggleTheme={toggleTheme}
               onOpenSecuritySettings={() => setIsSecurityModalOpen(true)}
               onLockTerminal={handleLockTerminal}
-              onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+              onOpenCommandPalette={openCommandPalette}
               favoriteIds={favoriteIds}
               onToggleFavorite={toggleFavorite}
               showTemplatesFolder={showTemplatesFolder}
@@ -1376,9 +1398,14 @@ function App() {
       {/* Modal de Paleta de Comandos Global (Ctrl+K) */}
       <CommandPalette
         isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
+        onClose={() => {
+          setIsCommandPaletteOpen(false)
+          setCommandPaletteInitial({})
+        }}
         nodes={nodes}
         favoriteIds={favoriteIds}
+        initialQuery={commandPaletteInitial.query}
+        initialSpecialtyId={commandPaletteInitial.specialtyId}
         onSelectArticle={selectArticle}
         onOpenCreatePrompt={(kind) => handleOpenCreatePrompt(kind)}
         onOpenQuickCapture={() => setIsQuickCaptureOpen(true)}

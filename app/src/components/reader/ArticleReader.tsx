@@ -33,6 +33,7 @@ export interface ArticleReaderProps {
   hideReaderToolbar?: boolean
   externalIsTwoColumns?: boolean
   externalIsJustified?: boolean
+  initialPdfPage?: number | null
 }
 
 export type CalloutKind =
@@ -1571,6 +1572,7 @@ function renderBlock(
   onWikiLinkClick: (uuid: string) => void,
   articleTitle?: string,
   isPrintView: boolean = false,
+  initialPdfPage: number | null = null,
 ): React.ReactNode {
   const fullWidthClass = 'fullWidth' in block && block.fullWidth ? ' full-width-block' : ''
 
@@ -1749,6 +1751,7 @@ function renderBlock(
           key={key}
           src={block.src}
           title={block.title || articleTitle}
+          initialPage={initialPdfPage}
         />
       )
     case 'list': {
@@ -1970,6 +1973,7 @@ export function ArticleReader({
   hideReaderToolbar = false,
   externalIsTwoColumns,
   externalIsJustified,
+  initialPdfPage = null,
 }: ArticleReaderProps) {
   const [internalIsTwoColumns, setInternalIsTwoColumns] = useState<boolean>(() => {
     try {
@@ -2185,7 +2189,9 @@ export function ArticleReader({
         )
       ) : isPdfArticle ? (
         <div className="article-reader-view pdf-mode">
-          {blocks.map((block, idx) => renderBlock(block, idx, onWikiLinkClick, articleTitle, isPrintView))}
+          {blocks.map((block, idx) =>
+            renderBlock(block, idx, onWikiLinkClick, articleTitle, isPrintView, initialPdfPage),
+          )}
         </div>
       ) : !markdown.trim() ? (
         <div className="a4-sheet-container">

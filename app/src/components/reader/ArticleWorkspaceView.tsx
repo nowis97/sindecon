@@ -95,6 +95,9 @@ export interface ArticleWorkspaceViewProps {
   onDuplicateArticle?: (nodeId: string) => void
   onDeleteArticle?: (nodeId: string) => void
   onRestoreArticleVersion?: (body: string) => Promise<void> | void
+  targetSectionAnchor?: string | null
+  targetPdfPage?: number | null
+  onConsumeSearchTarget?: () => void
 }
 
 export function ArticleWorkspaceView({
@@ -125,6 +128,9 @@ export function ArticleWorkspaceView({
   onDuplicateArticle,
   onDeleteArticle,
   onRestoreArticleVersion,
+  targetSectionAnchor = null,
+  targetPdfPage = null,
+  onConsumeSearchTarget,
 }: ArticleWorkspaceViewProps) {
   const [isSplitMode, setIsSplitMode] = useState(false)
   const [isTagPopoverOpen, setIsTagPopoverOpen] = useState(false)
@@ -148,6 +154,41 @@ export function ArticleWorkspaceView({
   const [localMarks, setLocalMarks] = useState<Record<string, ClinicalMark>>(() =>
     readAllClinicalMarks(),
   )
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const onConsumeSearchTargetRef = useRef(onConsumeSearchTarget)
+
+  useEffect(() => {
+    onConsumeSearchTargetRef.current = onConsumeSearchTarget
+  }, [onConsumeSearchTarget])
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!targetSectionAnchor || !isArticleReady || effectiveEditMode || isPdfArticle) return
+    const rafId = requestAnimationFrame(() => {
+      const el = document.getElementById(targetSectionAnchor)
+      if (!el) return
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      el.classList.add('search-anchor-highlight')
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current)
+      }
+      highlightTimerRef.current = setTimeout(() => {
+        el.classList.remove('search-anchor-highlight')
+        highlightTimerRef.current = null
+      }, 1500)
+      onConsumeSearchTargetRef.current?.()
+    })
+    return () => {
+      cancelAnimationFrame(rafId)
+    }
+  }, [articleNode.id, targetSectionAnchor, isArticleReady, effectiveEditMode, isPdfArticle])
 
   // Reader Format States controlled directly from the 1-Line Top Bar (Option C)
   const [isTwoColumns, setIsTwoColumns] = useState<boolean>(() => {
@@ -1025,6 +1066,7 @@ export function ArticleWorkspaceView({
                     hideReaderToolbar={true}
                     externalIsTwoColumns={isTwoColumns}
                     externalIsJustified={isJustified}
+                    initialPdfPage={targetPdfPage}
                   />
                 </section>
               )}
@@ -1043,6 +1085,7 @@ export function ArticleWorkspaceView({
                   hideReaderToolbar={true}
                   externalIsTwoColumns={isTwoColumns}
                   externalIsJustified={isJustified}
+                  initialPdfPage={targetPdfPage}
                 />
               </section>
             )}

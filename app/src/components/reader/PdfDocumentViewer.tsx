@@ -25,6 +25,7 @@ interface PdfDocumentViewerProps {
   src: string
   title?: string
   className?: string
+  initialPage?: number | null
 }
 
 interface PdfPageProps {
@@ -204,6 +205,7 @@ export const PdfDocumentViewer: React.FC<PdfDocumentViewerProps> = ({
   src,
   title,
   className = '',
+  initialPage = null,
 }) => {
   const [blobUrl, setBlobUrl] = useState<string | null>(null)
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null)
@@ -225,6 +227,27 @@ export const PdfDocumentViewer: React.FC<PdfDocumentViewerProps> = ({
 
   const containerRef = useRef<HTMLDivElement | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const scrolledPageRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!pdfDoc || numPages === 0 || !initialPage || initialPage < 1 || initialPage > numPages) {
+      return
+    }
+    const key = `${src}::${initialPage}`
+    if (scrolledPageRef.current === key) return
+
+    const timer = setTimeout(() => {
+      const pageEl = scrollContainerRef.current?.querySelector(
+        `[data-page-number="${initialPage}"]`,
+      )
+      if (pageEl) {
+        scrolledPageRef.current = key
+        pageEl.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    }, 80)
+
+    return () => clearTimeout(timer)
+  }, [pdfDoc, numPages, initialPage, src])
 
   const handleSelectTool = (tool: AnnotationTool) => {
     setActiveTool(tool)

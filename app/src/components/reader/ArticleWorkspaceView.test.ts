@@ -87,4 +87,51 @@ describe('ArticleWorkspaceView Component Contract', () => {
     expect(duplicatedId).toBe('art-ic')
     expect(deletedId).toBe('art-ic')
   })
+
+  it('acepta props opcionales de salto directo desde búsqueda (targetSectionAnchor, targetPdfPage)', () => {
+    let consumed = false
+    const props: ArticleWorkspaceViewProps = {
+      articleNode: {
+        id: 'art-ic',
+        parent_id: null,
+        kind: 'article',
+        title: 'Insuficiencia Cardíaca',
+        order: 0,
+        system: null,
+        created_at: 1732147200000,
+        updated_at: 1732147200000,
+        deleted_at: null,
+      },
+      nodes: [],
+      tags: [],
+      currentBody: '# IC\n\n## Tratamiento\nFurosemida.',
+      isArticleReady: true,
+      isPdfArticle: false,
+      effectiveEditMode: false,
+      editorRevision: 0,
+      editorRef: { current: null },
+      backlinks: [],
+      isFavorite: false,
+      onToggleFavorite: () => {},
+      onRenameArticle: () => {},
+      onSelectNode: () => {},
+      onSelectArticle: () => {},
+      onSetEditMode: () => {},
+      onSaveMarkdown: () => {},
+      onOpenExportPdf: () => {},
+      onOpenExportGoogleDocs: () => {},
+      onOpenFlashcards: () => {},
+      onOpenSmartImport: () => {},
+      targetSectionAnchor: 'reader-sec-tratamiento',
+      targetPdfPage: 4,
+      onConsumeSearchTarget: () => {
+        consumed = true
+      },
+    }
+
+    expect(props.targetSectionAnchor).toBe('reader-sec-tratamiento')
+    expect(props.targetPdfPage).toBe(4)
+    props.onConsumeSearchTarget?.()
+    expect(consumed).toBe(true)
+  })
 })
