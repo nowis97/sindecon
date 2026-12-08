@@ -216,7 +216,7 @@ export function ClinicalStationHeader({
             className={HEADER_ACTION_BTN_CLASS}
             title="Revisar interacciones y polifarmacia de un esquema"
           >
-            <Pill className="w-3.5 h-3.5" />
+            <Pill className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Fármacos</span>
           </button>
         )}

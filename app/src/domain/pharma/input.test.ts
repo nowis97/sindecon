@@ -54,8 +54,11 @@ describe('suggestMedications', () => {
     const many = suggestMedications('a', index, 5)
     expect(many.length).toBeLessThanOrEqual(5)
 
-    const manyTwo = suggestMedications('at', index, 3)
-    expect(manyTwo.length).toBeLessThanOrEqual(3)
+    const manyTwo = suggestMedications('at', index, 2)
+    expect(manyTwo).toHaveLength(2)
+
+    expect(suggestMedications('at', index, 0)).toEqual([])
+    expect(suggestMedications('at', index, -3)).toEqual([])
   })
 
   it('deduplicates drugs and combinations matched across multiple synonyms', () => {
@@ -84,6 +87,7 @@ describe('parseOptionalNumber', () => {
     expect(parseOptionalNumber('0')).toBe(0)
     expect(parseOptionalNumber(' 72.5 ')).toBe(72.5)
     expect(parseOptionalNumber('72,5')).toBe(72.5)
+    expect(parseOptionalNumber('-5')).toBe(-5)
   })
 })
 
@@ -132,6 +136,42 @@ describe('buildPatientContext', () => {
       eGfr: 45,
       childPugh: 'B',
       pregnant: true,
+    })
+  })
+
+  it('ignores negative clinical numeric inputs while keeping zero intact', () => {
+    const ctx = buildPatientContext({
+      medications: [],
+      conditionCodes: [],
+      ageYears: '-5',
+      eGfr: '-12',
+      qtcMs: '-450',
+      pregnant: false,
+      breastfeeding: false,
+      childPugh: '',
+    })
+
+    expect(ctx.clinicalFlags).toMatchObject({
+      ageYears: undefined,
+      eGfr: undefined,
+      qtcMs: undefined,
+    })
+
+    const zeroCtx = buildPatientContext({
+      medications: [],
+      conditionCodes: [],
+      ageYears: '0',
+      eGfr: '0',
+      qtcMs: '0',
+      pregnant: false,
+      breastfeeding: false,
+      childPugh: '',
+    })
+
+    expect(zeroCtx.clinicalFlags).toMatchObject({
+      ageYears: 0,
+      eGfr: 0,
+      qtcMs: 0,
     })
   })
 })

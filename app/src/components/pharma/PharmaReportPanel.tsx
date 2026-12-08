@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Info, OctagonAlert, ShieldAlert } from 'lucide-react'
 import type {
   AlertSeverity,
+  CatalogIndex,
   ClinicalAlert,
   EvaluationReport,
   MissingFlag,
@@ -10,9 +11,14 @@ import type {
 import { PILL_BTN_SECONDARY } from '../common/DialogModal'
 
 export interface PharmaReportPanelProps {
+  catalogIndex: CatalogIndex
   report: EvaluationReport | null
   uncoveredRules: UncoveredRule[]
   unresolvedQueries: string[]
+}
+
+function resolveDrugLabel(id: string, catalogIndex: CatalogIndex): string {
+  return catalogIndex.drugsById.get(id)?.inn ?? id
 }
 
 const SEVERITY_ORDER: AlertSeverity[] = ['critical', 'high', 'moderate', 'info']
@@ -46,13 +52,18 @@ function severityIcon(severity: AlertSeverity) {
   }
 }
 
-function AlertCard({ alert }: { alert: ClinicalAlert }) {
+function AlertCard({ alert, catalogIndex }: { alert: ClinicalAlert; catalogIndex: CatalogIndex }) {
   return (
     <li className="rounded-xl border border-[var(--ch-border-subtle)] bg-[var(--ch-bg-primary)] p-3">
       <div className="flex items-start gap-2">
         {severityIcon(alert.severity)}
         <div className="flex flex-col gap-1">
           <p className="text-xs font-bold text-[var(--ch-text-primary)]">{alert.title}</p>
+          {alert.involvedDrugIds.length > 0 ? (
+            <p className="text-[11px] font-medium text-[var(--ch-text-secondary)]">
+              Fármacos: {alert.involvedDrugIds.map((id) => resolveDrugLabel(id, catalogIndex)).join(', ')}
+            </p>
+          ) : null}
           {alert.mechanism ? (
             <p className="text-[11px] text-[var(--ch-text-muted)]">Mecanismo: {alert.mechanism}</p>
           ) : null}
@@ -72,6 +83,7 @@ function AlertCard({ alert }: { alert: ClinicalAlert }) {
  * alertas agrupadas por severidad y auditoría de indicaciones/omisiones.
  */
 export function PharmaReportPanel({
+  catalogIndex,
   report,
   uncoveredRules,
   unresolvedQueries,
@@ -87,13 +99,34 @@ export function PharmaReportPanel({
   }, [report])
 
   const uncoveredByFlag = useMemo(() => {
-    const map = new Map<MissingFlag, UncoveredRule[]>()
+    const byFlag = new Map<
+      MissingFlag,
+      Map<string, { ruleId: string; title: string; affectedDrugIds: string[] }>
+    >()
     for (const rule of uncoveredRules) {
-      const list = map.get(rule.missingFlag)
-      if (list) list.push(rule)
-      else map.set(rule.missingFlag, [rule])
+      let byRule = byFlag.get(rule.missingFlag)
+      if (!byRule) {
+        byRule = new Map()
+        byFlag.set(rule.missingFlag, byRule)
+      }
+      const existing = byRule.get(rule.ruleId)
+      if (existing) {
+        for (const drugId of rule.affectedDrugIds) {
+          if (!existing.affectedDrugIds.includes(drugId)) {
+            existing.affectedDrugIds.push(drugId)
+          }
+        }
+      } else {
+        byRule.set(rule.ruleId, {
+          ruleId: rule.ruleId,
+          title: rule.title,
+          affectedDrugIds: [...rule.affectedDrugIds],
+        })
+      }
     }
-    return Array.from(map.entries())
+    return Array.from(byFlag.entries()).map(
+      ([flag, byRule]) => [flag, Array.from(byRule.values())] as const,
+    )
   }, [uncoveredRules])
 
   if (!report) {
@@ -152,7 +185,17 @@ export function PharmaReportPanel({
           {uncoveredByFlag.map(([flag, rules]) => (
             <p key={flag} className="mt-1.5 text-[11px] text-[var(--ch-text-secondary)]">
               <span className="font-semibold">Sin {MISSING_FLAG_LABEL[flag]}:</span> no se evaluaron{' '}
-              {rules.map((rule) => rule.title).join('; ')}.
+              {rules
+                .map((rule) => {
+                  const drugLabels = rule.affectedDrugIds.map((id) =>
+                    resolveDrugLabel(id, catalogIndex),
+                  )
+                  return drugLabels.length > 0
+                    ? `${rule.title} (${drugLabels.join(', ')})`
+                    : rule.title
+                })
+                .join('; ')}
+              .
             </p>
           ))}
 
@@ -167,7 +210,7 @@ export function PharmaReportPanel({
               key={`${warning.drugId}:${warning.message}:${idx}`}
               className="mt-1.5 text-[11px] text-[var(--ch-text-muted)]"
             >
-              {warning.drugId}: {warning.message}
+              {resolveDrugLabel(warning.drugId, catalogIndex)}: {warning.message}
             </p>
           ))}
         </div>
@@ -199,6 +242,7 @@ export function PharmaReportPanel({
                   <AlertCard
                     key={`${alert.id}:${alert.involvedDrugIds.join(',')}:${idx}`}
                     alert={alert}
+                    catalogIndex={catalogIndex}
                   />
                 ))}
               </ul>
@@ -223,7 +267,7 @@ export function PharmaReportPanel({
             {report.indicationAudit.drugsWithoutDocumentedIndication
               .map(
                 (item) =>
-                  `${item.drugId} (${item.reason === 'no_matching_condition' ? 'sin diagnóstico que coincida' : 'ficha sin indicaciones mapeadas'})`,
+                  `${resolveDrugLabel(item.drugId, catalogIndex)} (${item.reason === 'no_matching_condition' ? 'sin diagnóstico que coincida' : 'ficha sin indicaciones mapeadas'})`,
               )
               .join(', ')}
           </p>

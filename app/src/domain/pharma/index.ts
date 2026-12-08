@@ -70,4 +70,4 @@ export {
   parseOptionalNumber,
   buildPatientContext,
 } from './input'
-export type { PharmaSuggestion } from './input'
+export type { PatientContextParts, PharmaSuggestion } from './input'

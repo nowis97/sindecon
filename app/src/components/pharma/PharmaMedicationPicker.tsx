@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { AlertTriangle, ClipboardPaste, Plus, Trash2, X } from 'lucide-react'
 import {
-  resolvePastedText,
+  resolveMedications,
   splitPastedMedicationText,
   suggestMedications,
 } from '../../domain/pharma'
@@ -47,8 +47,8 @@ export function PharmaMedicationPicker({
   )
 
   const pastePreview = useMemo(
-    () => (isPasteMode && pasteTokens.length > 0 ? resolvePastedText(pastedText, catalogIndex) : null),
-    [isPasteMode, pasteTokens.length, pastedText, catalogIndex],
+    () => (isPasteMode && pasteTokens.length > 0 ? resolveMedications(pasteTokens, catalogIndex) : null),
+    [isPasteMode, pasteTokens, catalogIndex],
   )
 
   const handleAddSingle = (value: string) => {
@@ -173,7 +173,9 @@ export function PharmaMedicationPicker({
               const chipLabel =
                 item.matchedBy === 'combination' && drug?.inn
                   ? `${drug.inn} (${sourceLabel})`
-                  : (item.medication.sourceLabel ?? drug?.inn ?? item.medication.drugId)
+                  : item.matchedBy === 'id'
+                    ? (drug?.inn ?? item.medication.sourceLabel ?? item.medication.drugId)
+                    : (item.medication.sourceLabel ?? drug?.inn ?? item.medication.drugId)
 
               return (
                 <li

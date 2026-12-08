@@ -2,13 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createCoreCatalogIndex } from '../../domain/pharma'
-import type { RawMedicationInput } from '../../domain/pharma'
+import type { EvaluationReport, RawMedicationInput, ResolutionResult, UncoveredRule } from '../../domain/pharma'
 import {
   PharmaCheckModal,
   chooseAmbiguousInput,
   editUnresolvedInput,
   removeResolvedInput,
 } from './PharmaCheckModal'
+import { PharmaMedicationPicker } from './PharmaMedicationPicker'
+import { PharmaReportPanel } from './PharmaReportPanel'
 
 const catalogIndex = createCoreCatalogIndex()
 
@@ -131,5 +133,131 @@ describe('editUnresolvedInput', () => {
     const next = editUnresolvedInput(prev, 'otro', 'Simvastatina')
 
     expect(next).toEqual(['Atorvastatina'])
+  })
+})
+
+describe('PharmaReportPanel Contract', () => {
+  it('muestra INN de fármacos implicados, reglas descubiertas deduplicadas, alertas info colapsadas y etiquetas INN en cobertura/auditoría', () => {
+    const report: EvaluationReport = {
+      alerts: [
+        {
+          id: 'ddi-ritonavir-simvastatina',
+          category: 'ddi',
+          severity: 'critical',
+          title: 'Contraindicación por inhibición potente CYP3A4',
+          involvedDrugIds: ['ritonavir', 'simvastatina'],
+          mechanism: 'Inhibición CYP3A4',
+          clinicalRisk: 'Riesgo grave de rabdomiólisis.',
+          recommendedAction: 'Suspender simvastatina.',
+          source: 'core',
+        },
+        {
+          id: 'info-start-statin',
+          category: 'omission_start',
+          severity: 'info',
+          title: 'Considerar terapia preventiva',
+          involvedDrugIds: ['tenofovir-disoproxil'],
+          clinicalRisk: 'Riesgo cardiovascular residual.',
+          recommendedAction: 'Evaluar estatinas compatibles.',
+          source: 'core',
+        },
+      ],
+      polypharmacySummary: {
+        activeIngredientCount: 3,
+        isPolypharmacy: false,
+        isHyperPolypharmacy: false,
+        acbTotalScore: 0,
+        duplicateAtcGroups: [],
+      },
+      indicationAudit: {
+        coveredDrugs: [],
+        drugsWithoutDocumentedIndication: [
+          { drugId: 'tenofovir-disoproxil', reason: 'no_matching_condition' },
+        ],
+        missingStartTherapies: [],
+      },
+      coverageWarnings: [
+        { drugId: 'tenofovir-disoproxil', message: 'Perfil CYP incompleto' },
+      ],
+    }
+
+    const uncoveredRules: UncoveredRule[] = [
+      {
+        ruleId: 'stopp-nsaid-ckd',
+        title: 'AINE en enfermedad renal crónica',
+        missingFlag: 'eGfr',
+        affectedDrugIds: ['ibuprofeno'],
+        severity: 'high',
+      },
+      {
+        ruleId: 'stopp-nsaid-ckd',
+        title: 'AINE en enfermedad renal crónica',
+        missingFlag: 'eGfr',
+        affectedDrugIds: ['diclofenaco'],
+        severity: 'high',
+      },
+    ]
+
+    const html = renderToStaticMarkup(
+      createElement(PharmaReportPanel, {
+        catalogIndex,
+        report,
+        uncoveredRules,
+        unresolvedQueries: [],
+      }),
+    )
+
+    expect(html).toContain('Fármacos: Ritonavir, Simvastatina')
+    expect(html).toContain('AINE en enfermedad renal crónica (Ibuprofeno, Diclofenaco)')
+    expect(html.match(/AINE en enfermedad renal crónica/g)).toHaveLength(1)
+    expect(html).toContain('Informativas (1)')
+    expect(html).toContain('Ver 1 más')
+    expect(html).not.toContain('Considerar terapia preventiva')
+    expect(html).toContain('Tenofovir disoproxil: Perfil CYP incompleto')
+    expect(html).toContain('Tenofovir disoproxil (sin diagnóstico que coincida)')
+    expect(html).not.toContain('tenofovir-disoproxil')
+  })
+})
+
+describe('PharmaMedicationPicker Contract', () => {
+  it('renderiza INN en chip resuelto cuando matchedBy es id, más secciones de ambiguos y no reconocidos', () => {
+    const resolution: ResolutionResult = {
+      resolved: [
+        {
+          medication: {
+            drugId: 'tenofovir-disoproxil',
+            sourceLabel: 'tenofovir-disoproxil',
+          },
+          matchedBy: 'id',
+          rawQuery: 'tenofovir-disoproxil',
+        },
+      ],
+      ambiguous: [
+        {
+          query: 'tenofovir',
+          candidateDrugIds: ['tenofovir-disoproxil', 'tenofovir-alafenamida'],
+        },
+      ],
+      unresolved: ['farmaco-desconocido'],
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(PharmaMedicationPicker, {
+        catalogIndex,
+        resolution,
+        onAddQueries: () => {},
+        onChooseAmbiguous: () => {},
+        onDiscardAmbiguous: () => {},
+        onEditUnresolved: () => {},
+        onRemoveResolved: () => {},
+      }),
+    )
+
+    expect(html).toContain('<span>Tenofovir disoproxil</span>')
+    expect(html).toContain('Quitar Tenofovir disoproxil')
+    expect(html).toContain('data-testid="pharma-ambiguous-list"')
+    expect(html).toContain('Tenofovir alafenamida')
+    expect(html).toContain('data-testid="pharma-unresolved-list"')
+    expect(html).toContain('farmaco-desconocido')
   })
 })

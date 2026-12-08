@@ -24,6 +24,10 @@ export interface PatientContextParts {
 const MIN_SUGGESTION_QUERY = 2
 const MIN_INDEXED_NAME = 4
 
+function suggestionKey(item: PharmaSuggestion): string {
+  return item.kind === 'drug' ? `drug:${item.drugId}` : `combo:${item.comboId}`
+}
+
 /**
  * Sugerencias de autocompletado sobre el catálogo local (fármacos y combinaciones),
  * priorizando coincidencias por prefijo y respetando un límite máximo.
@@ -42,7 +46,8 @@ export function suggestMedications(
   const seenPrefix = new Set<string>()
   const seenSubstring = new Set<string>()
 
-  const recordMatch = (isPrefix: boolean, suggestion: PharmaSuggestion, dedupeKey: string) => {
+  const recordMatch = (isPrefix: boolean, suggestion: PharmaSuggestion) => {
+    const dedupeKey = suggestionKey(suggestion)
     if (isPrefix) {
       if (seenPrefix.has(dedupeKey)) return
       seenPrefix.add(dedupeKey)
@@ -58,16 +63,12 @@ export function suggestMedications(
     if (!indexedName.includes(key)) continue
     const isPrefix = indexedName.startsWith(key)
     for (const drug of drugs) {
-      recordMatch(
-        isPrefix,
-        {
-          kind: 'drug',
-          drugId: drug.id,
-          label: drug.inn,
-          subtitle: drug.atcCodes[0],
-        },
-        `drug:${drug.id}`,
-      )
+      recordMatch(isPrefix, {
+        kind: 'drug',
+        drugId: drug.id,
+        label: drug.inn,
+        subtitle: drug.atcCodes[0],
+      })
     }
   }
 
@@ -76,23 +77,16 @@ export function suggestMedications(
     if (!indexedName.includes(key)) continue
     const isPrefix = indexedName.startsWith(key)
     for (const combo of combos) {
-      recordMatch(
-        isPrefix,
-        {
-          kind: 'combination',
-          comboId: combo.id,
-          label: combo.displayName,
-          subtitle: combo.atcCode,
-        },
-        `combo:${combo.id}`,
-      )
+      recordMatch(isPrefix, {
+        kind: 'combination',
+        comboId: combo.id,
+        label: combo.displayName,
+        subtitle: combo.atcCode,
+      })
     }
   }
 
-  const remaining = substring.filter((item) => {
-    const dedupeKey = item.kind === 'drug' ? `drug:${item.drugId}` : `combo:${item.comboId}`
-    return !seenPrefix.has(dedupeKey)
-  })
+  const remaining = substring.filter((item) => !seenPrefix.has(suggestionKey(item)))
 
   return [...prefix, ...remaining].slice(0, limit)
 }
@@ -129,6 +123,11 @@ export function parseOptionalNumber(raw: string): number | undefined {
   return value === 0 ? 0 : value
 }
 
+function parseNonNegativeNumber(raw: string): number | undefined {
+  const value = parseOptionalNumber(raw)
+  return value !== undefined && value >= 0 ? value : undefined
+}
+
 /**
  * Construye el perfil anónimo del paciente a partir del estado del formulario.
  */
@@ -141,10 +140,10 @@ export function buildPatientContext(parts: PatientContextParts): PatientContext 
     medications: parts.medications,
     conditions,
     clinicalFlags: {
-      ageYears: parseOptionalNumber(parts.ageYears),
-      eGfr: parseOptionalNumber(parts.eGfr),
+      ageYears: parseNonNegativeNumber(parts.ageYears),
+      eGfr: parseNonNegativeNumber(parts.eGfr),
       childPugh: parts.childPugh === '' ? undefined : parts.childPugh,
-      qtcMs: parseOptionalNumber(parts.qtcMs),
+      qtcMs: parseNonNegativeNumber(parts.qtcMs),
       pregnant: parts.pregnant,
       breastfeeding: parts.breastfeeding,
     },

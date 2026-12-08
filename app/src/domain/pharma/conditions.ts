@@ -7,7 +7,7 @@ export interface PharmaConditionOption {
  * Chips de condiciones frecuentes para la UI. Todos los códigos existen en el
  * Core Pack (indications, startRules o excludeIfConditionPresent).
  */
-export const PHARMA_CONDITION_OPTIONS: PharmaConditionOption[] = [
+export const PHARMA_CONDITION_OPTIONS: readonly PharmaConditionOption[] = [
   { code: 'hiv', label: 'VIH / TARV' },
   { code: 't2dm', label: 'Diabetes mellitus tipo 2' },
   { code: 'ckd', label: 'Enfermedad renal crónica' },

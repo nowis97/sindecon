@@ -100,6 +100,7 @@ export function editUnresolvedInput(
 }
 
 function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
+  const [sessionKey, setSessionKey] = useState(0)
   const [rawInputs, setRawInputs] = useState<RawMedicationInput[]>([])
   const [conditionCodes, setConditionCodes] = useState<string[]>([])
   const [ageYears, setAgeYears] = useState('')
@@ -175,6 +176,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
   }
 
   const handleReset = () => {
+    setSessionKey((k) => k + 1)
     setRawInputs([])
     setConditionCodes([])
     setAgeYears('')
@@ -204,6 +206,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <div className="flex flex-col gap-4">
           <PharmaMedicationPicker
+            key={`picker-${sessionKey}`}
             catalogIndex={catalogIndex}
             resolution={resolution}
             onAddQueries={handleAddQueries}
@@ -242,7 +245,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
                 <span>Edad (años)</span>
                 <input
                   type="text"
-                  inputMode="numeric"
+                  inputMode="decimal"
                   value={ageYears}
                   onChange={(event) => setAgeYears(event.target.value)}
                   className={CLINICAL_FIELD_CLASS}
@@ -253,7 +256,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
                 <span>eGFR (mL/min)</span>
                 <input
                   type="text"
-                  inputMode="numeric"
+                  inputMode="decimal"
                   value={eGfr}
                   onChange={(event) => setEGfr(event.target.value)}
                   className={CLINICAL_FIELD_CLASS}
@@ -264,7 +267,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
                 <span>QTc (ms)</span>
                 <input
                   type="text"
-                  inputMode="numeric"
+                  inputMode="decimal"
                   value={qtcMs}
                   onChange={(event) => setQtcMs(event.target.value)}
                   className={CLINICAL_FIELD_CLASS}
@@ -309,6 +312,8 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
         </div>
 
         <PharmaReportPanel
+          key={`report-${sessionKey}`}
+          catalogIndex={catalogIndex}
           report={report}
           uncoveredRules={uncoveredRules}
           unresolvedQueries={resolution.unresolved}

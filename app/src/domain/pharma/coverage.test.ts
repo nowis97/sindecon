@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { createCatalogIndex } from './catalog'
 import { describeUncoveredRules } from './coverage'
-import { createCoreCatalogIndex } from './corePack'
+import { CORE_PHARMA_CATALOG, createCoreCatalogIndex } from './corePack'
 import type { PatientContext } from './types'
 
 function buildPatient(overrides: Partial<PatientContext> = {}): PatientContext {
@@ -104,53 +105,56 @@ describe('describeUncoveredRules', () => {
   })
 
   it('reports breastfeeding, childPugh, and qtcMs flags when respective custom rules are triggered and flags are missing', () => {
-    const index = createCoreCatalogIndex()
-    index.catalog.conditionRules.push(
-      {
-        id: 'test-bf-rule',
-        framework: 'renal_hepatic',
-        target: { drugId: 'metformina' },
-        when: { breastfeeding: true },
-        severity: 'moderate',
-        title: 'Breastfeeding test rule',
-        clinicalRisk: 'Risk during breastfeeding',
-        recommendation: 'Avoid',
-        source: 'test',
-      },
-      {
-        id: 'test-cp-rule',
-        framework: 'renal_hepatic',
-        target: { drugId: 'metformina' },
-        when: { childPughIn: ['C'] },
-        severity: 'critical',
-        title: 'Child Pugh test rule',
-        clinicalRisk: 'Risk with hepatic impairment',
-        recommendation: 'Avoid',
-        source: 'test',
-      },
-      {
-        id: 'test-qtc-rule',
-        framework: 'pregnancy_qt',
-        target: { drugId: 'metformina' },
-        when: { minQtcMs: 500 },
-        severity: 'critical',
-        title: 'QTc test rule',
-        clinicalRisk: 'QT prolongation',
-        recommendation: 'Monitor ECG',
-        source: 'test',
-      },
-      {
-        id: 'test-concomitant-rule',
-        framework: 'hiv_arv',
-        target: { drugId: 'metformina' },
-        when: { requiresConcomitantTarget: { drugId: 'ibuprofeno' }, breastfeeding: true },
-        severity: 'moderate',
-        title: 'Concomitant test rule',
-        clinicalRisk: 'Interaction',
-        recommendation: 'Caution',
-        source: 'test',
-      }
-    )
+    const index = createCatalogIndex({
+      ...CORE_PHARMA_CATALOG,
+      conditionRules: [
+        ...CORE_PHARMA_CATALOG.conditionRules,
+        {
+          id: 'test-bf-rule',
+          framework: 'renal_hepatic',
+          target: { drugId: 'metformina' },
+          when: { breastfeeding: true },
+          severity: 'moderate',
+          title: 'Breastfeeding test rule',
+          clinicalRisk: 'Risk during breastfeeding',
+          recommendation: 'Avoid',
+          source: 'test',
+        },
+        {
+          id: 'test-cp-rule',
+          framework: 'renal_hepatic',
+          target: { drugId: 'metformina' },
+          when: { childPughIn: ['C'] },
+          severity: 'critical',
+          title: 'Child Pugh test rule',
+          clinicalRisk: 'Risk with hepatic impairment',
+          recommendation: 'Avoid',
+          source: 'test',
+        },
+        {
+          id: 'test-qtc-rule',
+          framework: 'pregnancy_qt',
+          target: { drugId: 'metformina' },
+          when: { minQtcMs: 500 },
+          severity: 'critical',
+          title: 'QTc test rule',
+          clinicalRisk: 'QT prolongation',
+          recommendation: 'Monitor ECG',
+          source: 'test',
+        },
+        {
+          id: 'test-concomitant-rule',
+          framework: 'hiv_arv',
+          target: { atcPrefix: 'M01A' },
+          when: { requiresConcomitantTarget: { atcPrefix: 'M01A' }, breastfeeding: true },
+          severity: 'moderate',
+          title: 'Concomitant test rule',
+          clinicalRisk: 'Interaction',
+          recommendation: 'Caution',
+          source: 'test',
+        },
+      ],
+    })
 
     const uncoveredBf = describeUncoveredRules(
       buildPatient({
@@ -176,7 +180,7 @@ describe('describeUncoveredRules', () => {
     )
     expect(uncoveredQtc.find((u) => u.ruleId === 'test-qtc-rule')?.missingFlag).toBe('qtcMs')
 
-    // Concomitant test: omitted when concomitant drug is missing, not satisfied by same drug itself, reported when different drug present
+    // Concomitant test: omitted when target absent, self-excluded when only 1 M01A drug is present, reported when 2 different M01A drugs are present
     const uncoveredConcomitantMissing = describeUncoveredRules(
       buildPatient({
         medications: [{ drugId: 'metformina' }],
@@ -187,7 +191,7 @@ describe('describeUncoveredRules', () => {
 
     const uncoveredConcomitantSame = describeUncoveredRules(
       buildPatient({
-        medications: [{ drugId: 'metformina' }],
+        medications: [{ drugId: 'ibuprofeno' }],
       }),
       index,
     )
@@ -195,7 +199,7 @@ describe('describeUncoveredRules', () => {
 
     const uncoveredConcomitantPresent = describeUncoveredRules(
       buildPatient({
-        medications: [{ drugId: 'metformina' }, { drugId: 'ibuprofeno' }],
+        medications: [{ drugId: 'ibuprofeno' }, { drugId: 'diclofenaco' }],
       }),
       index,
     )
