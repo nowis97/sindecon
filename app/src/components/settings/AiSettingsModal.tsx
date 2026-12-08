@@ -32,6 +32,7 @@ import {
   hasClinicalMlModelsCached,
   clearClinicalMlCache,
 } from '../../domain/ai/clinicalMlClient'
+import { clearSearchEmbeddings, setSemanticSearchEnabled } from '../../db/searchIndex'
 import {
   PROVIDER_MODELS,
   PROVIDER_GUIDES,
@@ -194,6 +195,8 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ isOpen, onClos
     setClearingOnnx(true)
     try {
       await clearClinicalMlCache(activeNerModelId)
+      await clearSearchEmbeddings()
+      await setSemanticSearchEnabled(false)
       const cached = await hasClinicalMlModelsCached(activeNerModelId)
       setOnnxCached(cached)
       setOnnxActionMsg('Caché de modelos ML (ONNX) eliminada correctamente.')

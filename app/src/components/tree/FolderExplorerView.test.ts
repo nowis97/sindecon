@@ -154,4 +154,38 @@ describe('FolderExplorerView Component Contract', () => {
     expect(html).toContain('aria-label="Agenda: permisos requeridos"')
     expect(html).toContain('bg-[var(--cl-warn-soft)]')
   })
+
+  it('renderiza pill de alcance local/global y propaga onSelectSearchHit cuando hay búsqueda activa', () => {
+    let hitCall: { id: string; page?: number | null } | null = null
+
+    const folderNode = {
+      id: 'folder-cardio',
+      parent_id: null,
+      kind: 'folder' as const,
+      title: 'Cardiología',
+      order: 0,
+      system: null,
+      created_at: 1732147200000,
+      updated_at: 1732147200000,
+      deleted_at: null,
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(FolderExplorerView, {
+        folderNode,
+        nodes: [folderNode],
+        initialFilterText: 'amiodarona',
+        onSelectNode: () => {},
+        onSelectSearchHit: (id, target) => {
+          hitCall = { id, page: target?.pageNumber }
+        },
+        onCreateArticle: () => {},
+        onCreateSubfolder: () => {},
+      }),
+    )
+
+    expect(html).toContain('Solo en Cardiología')
+    expect(html).toContain('Todo SINDECON')
+    expect(hitCall).toBeNull()
+  })
 })

@@ -198,4 +198,29 @@ describe('Dashboard Component Contract', () => {
     )
     expect(headerOfflineHtml).toContain('aria-label="Agenda offline"')
   })
+
+  it('acepta target de navegación en onSelectArticle y contexto inicial en onOpenCommandPalette', () => {
+    let selectedCall: { id: string; anchor?: string | null } | null = null
+    let paletteCall: { query?: string; specialtyId?: string } | undefined
+
+    const props: DashboardProps = {
+      nodes: [],
+      templates: [],
+      onSelectArticle: (id, target) => {
+        selectedCall = { id, anchor: target?.sectionAnchor }
+      },
+      onOpenQuickCapture: () => {},
+      onCreateNode: () => {},
+      onCreateFromTemplate: () => {},
+      onOpenCommandPalette: (initial) => {
+        paletteCall = initial
+      },
+    }
+
+    props.onSelectArticle('art-fa', { sectionAnchor: 'reader-sec-tratamiento' })
+    props.onOpenCommandPalette?.({ query: 'amiodarona', specialtyId: 'f-med' })
+
+    expect(selectedCall).toEqual({ id: 'art-fa', anchor: 'reader-sec-tratamiento' })
+    expect(paletteCall).toEqual({ query: 'amiodarona', specialtyId: 'f-med' })
+  })
 })

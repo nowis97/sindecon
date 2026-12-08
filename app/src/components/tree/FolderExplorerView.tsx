@@ -36,7 +36,16 @@ import {
 } from 'lucide-react'
 import { db, type NodeRow, type ArticleRow } from '../../db/db'
 import { saveArticle } from '../../db/articles'
-import { childrenOf, canMove, pathTo, sortNodesBy, type SortCriteria } from '../../domain/tree'
+import {
+  childrenOf,
+  canMove,
+  collectDescendantIds,
+  pathTo,
+  sortNodesBy,
+  type SortCriteria,
+} from '../../domain/tree'
+import { useConceptSearch, type SearchNavigationTarget } from '../../hooks/useSearch'
+import { ConceptSearchResults } from '../search/ConceptSearchResults'
 import { ClinicalBackTrail } from '../common/ClinicalBackTrail'
 import {
   CLINICAL_MARK_META,
@@ -62,7 +71,9 @@ import { ClinicalStationHeader } from '../common/ClinicalStationHeader'
 export interface FolderExplorerViewProps {
   folderNode: NodeRow
   nodes: NodeRow[]
+  initialFilterText?: string
   onSelectNode: (id: string) => void
+  onSelectSearchHit?: (nodeId: string, target?: SearchNavigationTarget) => void
   onCreateArticle: (folderId: string) => void
   onCreateSubfolder: (folderId: string) => void
   onSmartImport?: (folderId: string) => void
@@ -81,7 +92,7 @@ export interface FolderExplorerViewProps {
   onGoBack?: () => void
   onGoHome?: () => void
   onOpenQuickCapture?: () => void
-  onOpenCommandPalette?: () => void
+  onOpenCommandPalette?: (initial?: { query?: string; specialtyId?: string }) => void
   templates?: Array<{ node: NodeRow; body: string }>
   onCreateFromTemplate?: (templateTitle: string, parentId: string | null) => void
   onOpenStudy?: (folderArticleIds?: string[]) => void
@@ -125,7 +136,9 @@ function formatClinicalDate(timestamp: number): string {
 export function FolderExplorerView({
   folderNode,
   nodes,
+  initialFilterText,
   onSelectNode,
+  onSelectSearchHit,
   onCreateArticle,
   onCreateSubfolder,
   onSmartImport,
@@ -170,7 +183,8 @@ export function FolderExplorerView({
   onInstallPwa,
   canInstallPwa = false,
 }: FolderExplorerViewProps) {
-  const [filterText, setFilterText] = useState('')
+  const [filterText, setFilterText] = useState(initialFilterText ?? '')
+  const [searchScope, setSearchScope] = useState<'folder' | 'all'>('folder')
   const [sortMode, setSortMode] = useState<SortCriteria>('manual')
   const [markFilter, setMarkFilter] = useState<'all' | ClinicalMark>('all')
   const [showTemplatePicker, setShowTemplatePicker] = useState(false)
@@ -316,6 +330,24 @@ export function FolderExplorerView({
       return Boolean(titleMatch || tagsMatch)
     })
   }, [allArticles, filterText, markFilter, effectiveClinicalMarks, articleMap])
+
+  const scopedNodeIds = useMemo(
+    () => new Set(collectDescendantIds(nodes, folderNode.id)),
+    [nodes, folderNode.id],
+  )
+
+  const conceptSearch = useConceptSearch({
+    query: filterText,
+    allowedNodeIds: searchScope === 'folder' ? scopedNodeIds : undefined,
+    limit: 25,
+  })
+
+  const scopedConceptResults = useMemo(() => {
+    if (markFilter === 'all') return conceptSearch.results
+    return conceptSearch.results.filter(
+      (r) => effectiveClinicalMarks[r.nodeId] === markFilter,
+    )
+  }, [conceptSearch.results, markFilter, effectiveClinicalMarks])
 
   // Available target folders for "Mover a"
   const availableTargetFolders = useMemo(() => {
@@ -928,7 +960,7 @@ export function FolderExplorerView({
                   onOpenCommandPalette && (
                     <button
                       type="button"
-                      onClick={onOpenCommandPalette}
+                      onClick={() => onOpenCommandPalette()}
                       className="font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded bg-[var(--cl-surface-warm)] border border-[var(--cl-border)] text-[var(--cl-fg-2)] cursor-pointer hover:border-[var(--cl-accent)]"
                       title="Abrir búsqueda global y comandos (Ctrl+K)"
                     >
@@ -1117,6 +1149,64 @@ export function FolderExplorerView({
             )}
 
             {/* Tabla de Documentos de la Carpeta */}
+            {filterText.trim().length > 0 ? (
+              <section
+                aria-label="Resultados de búsqueda en carpeta"
+                className="rounded-[14px] border border-[var(--cl-border)] bg-[var(--cl-surface)] p-3 shadow-[var(--cl-shadow-card)] flex flex-col gap-2.5"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="inline-flex rounded-full border border-[var(--cl-border)] bg-[var(--cl-surface-warm)] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setSearchScope('folder')}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                        searchScope === 'folder'
+                          ? 'bg-[var(--cl-accent)] text-white'
+                          : 'text-[var(--cl-fg-2)]'
+                      }`}
+                    >
+                      Solo en {folderNode.title}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSearchScope('all')}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                        searchScope === 'all'
+                          ? 'bg-[var(--cl-accent)] text-white'
+                          : 'text-[var(--cl-fg-2)]'
+                      }`}
+                    >
+                      Todo SINDECON
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFilterText('')}
+                    className="text-[11px] font-semibold text-[var(--cl-muted)] hover:text-[var(--cl-fg)] cursor-pointer"
+                  >
+                    Limpiar búsqueda
+                  </button>
+                </div>
+
+                <ConceptSearchResults
+                  query={filterText}
+                  results={scopedConceptResults}
+                  specialtyOptions={[]}
+                  activeSpecialtyId="all"
+                  onChangeSpecialty={() => {}}
+                  showSpecialtyFilter={false}
+                  semanticEnabled={conceptSearch.semanticEnabled}
+                  semanticStatus={conceptSearch.semanticStatus}
+                  semanticProgress={conceptSearch.semanticProgress}
+                  semanticError={conceptSearch.semanticError}
+                  onToggleSemantic={() => void conceptSearch.toggleSemanticSearch()}
+                  clinicalMarks={effectiveClinicalMarks}
+                  onSelectResult={(nodeId, target) =>
+                    onSelectSearchHit ? onSelectSearchHit(nodeId, target) : onSelectNode(nodeId)
+                  }
+                />
+              </section>
+            ) : (
             <section
               aria-label="Tabla de documentos de la carpeta"
               className="rounded-[14px] border border-[var(--cl-border)] bg-[var(--cl-surface)] shadow-[var(--cl-shadow-card)]"
@@ -1598,6 +1688,7 @@ export function FolderExplorerView({
             </div>
           )}
         </section>
+            )}
           </div>
 
         {/* 3. RIGHT COLUMN: Panel clínico de carpeta matching Dashboard (Repaso SM-2 + Índice rápido + Triage/Etiquetas/Plantillas) */}
