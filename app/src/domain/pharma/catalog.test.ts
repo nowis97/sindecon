@@ -34,10 +34,16 @@ function makeBaseCatalog(): KnowledgeCatalog {
 }
 
 describe('pharma catalog', () => {
-  it('normalizes diacritics, casing, and whitespace and strips trailing dosage', () => {
+  it('normalizes diacritics, casing, and whitespace and strips trailing dosage including slashed strengths', () => {
     expect(normalizePharmaText('  Ácido   Acetilsalicílico  ')).toBe('acido acetilsalicilico')
     expect(stripTrailingDosageText(normalizePharmaText('Ibuprofeno 600 mg'))).toBe('ibuprofeno')
     expect(stripTrailingDosageText(normalizePharmaText('Atorvastatina 20mg'))).toBe('atorvastatina')
+    expect(stripTrailingDosageText(normalizePharmaText('Truvada 200/300 mg'))).toBe('truvada')
+    expect(stripTrailingDosageText(normalizePharmaText('Prezcobix 800/150mg'))).toBe('prezcobix')
+    expect(stripTrailingDosageText(normalizePharmaText('Cozaar Plus 50/12.5 mg'))).toBe('cozaar plus')
+    expect(stripTrailingDosageText(normalizePharmaText('Amoxicilina / Acido clavulanico 875/125 mg'))).toBe(
+      'amoxicilina / acido clavulanico',
+    )
   })
 
   it('indexes drugs by normalized id, inn, and synonyms and matches rule targets', () => {

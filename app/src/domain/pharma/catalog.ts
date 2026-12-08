@@ -28,11 +28,14 @@ export function normalizePharmaText(raw: string): string {
 }
 
 /**
- * Retira sufijos simples de dosis al final del texto normalizado (ej. "600 mg", "20mg").
+ * Retira sufijos de dosis simples o combinadas al final del texto normalizado (ej. "600 mg", "20mg", "200/300 mg").
  */
 export function stripTrailingDosageText(normalized: string): string {
   return normalized
-    .replace(/\s+\d+(?:[.,]\d+)?\s*(?:mg|mcg|ug|g|ml|ui|iu)(?:\s*\/\s*\d+(?:[.,]\d+)?\s*(?:mg|mcg|ug|g|ml))?$/i, '')
+    .replace(
+      /\s+\d+(?:[.,]\d+)?(?:\s*(?:mg|mcg|ug|g|ml|ui|iu)?\s*\/\s*\d+(?:[.,]\d+)?)*\s*(?:mg|mcg|ug|g|ml|ui|iu)$/i,
+      '',
+    )
     .replace(/\s*\d+(?:[.,]\d+)?(?:mg|mcg|ug|g|ml|ui|iu)$/i, '')
     .trim()
 }

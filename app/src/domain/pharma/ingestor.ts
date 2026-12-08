@@ -259,6 +259,13 @@ export function createOnlineIngestor(options: OnlineIngestorOptions = {}): Onlin
   }
 
   const ingestDrug: OnlineIngestor['ingestDrug'] = async (drugQuery, store) => {
+    if (!drugQuery.trim()) {
+      return {
+        status: 'not_found',
+        warnings: ['Consulta farmacológica vacía.'],
+      }
+    }
+
     const warnings: string[] = []
     const [rxResult, cimaResult] = await Promise.all([
       fetchRxNormAndAtc(drugQuery),
@@ -285,11 +292,14 @@ export function createOnlineIngestor(options: OnlineIngestorOptions = {}): Onlin
     }
 
     const displayInn = cimaResult.inn?.trim() || drugQuery.trim()
-    const source: DrugEntry['provenance']['source'] = hasCimaData
-      ? 'cima'
-      : hasOpenFdaData
-        ? 'openfda'
-        : 'rxclass'
+    const monographFromOpenFda = !cimaResult.monographText && hasOpenFdaData
+    const source: DrugEntry['provenance']['source'] = monographFromOpenFda
+      ? 'openfda'
+      : hasCimaData
+        ? 'cima'
+        : hasOpenFdaData
+          ? 'openfda'
+          : 'rxclass'
 
     const entry: DrugEntry = {
       id: toDrugIdSlug(displayInn),
@@ -307,7 +317,9 @@ export function createOnlineIngestor(options: OnlineIngestorOptions = {}): Onlin
       provenance: {
         source,
         fetchedAt: new Date().toISOString(),
-        referenceUrl: cimaResult.referenceUrl ?? openFdaResult?.referenceUrl,
+        referenceUrl: monographFromOpenFda
+          ? openFdaResult?.referenceUrl
+          : cimaResult.referenceUrl ?? openFdaResult?.referenceUrl,
       },
     }
 
@@ -365,7 +377,7 @@ export function parseIspChileCsv(csvText: string): {
   }
 
   const drugMap = new Map<string, DrugEntry>()
-  const combinations: CombinationProduct[] = []
+  const comboMap = new Map<string, CombinationProduct>()
   let skippedRows = 0
 
   for (const line of lines.slice(1)) {
@@ -384,6 +396,10 @@ export function parseIspChileCsv(csvText: string): {
 
     if (parts.length === 1) {
       const id = toDrugIdSlug(parts[0])
+      if (!id) {
+        skippedRows += 1
+        continue
+      }
       const existing = drugMap.get(id)
       if (existing) {
         if (!existing.synonyms.includes(product)) existing.synonyms.push(product)
@@ -403,19 +419,32 @@ export function parseIspChileCsv(csvText: string): {
       continue
     }
 
-    const componentDrugIds = Array.from(new Set(parts.map((p) => toDrugIdSlug(p))))
-    combinations.push({
-      id: toDrugIdSlug(product),
-      displayName: product,
-      synonyms: [product],
-      componentDrugIds,
-      provenance: { source: 'isp_cens' },
-    })
+    const componentDrugIds = Array.from(new Set(parts.map((p) => toDrugIdSlug(p)).filter(Boolean)))
+    const comboId = toDrugIdSlug(product)
+    if (componentDrugIds.length < 2 || !comboId) {
+      skippedRows += 1
+      continue
+    }
+
+    const existingCombo = comboMap.get(comboId)
+    if (existingCombo) {
+      if (!existingCombo.synonyms.includes(product)) {
+        existingCombo.synonyms.push(product)
+      }
+    } else {
+      comboMap.set(comboId, {
+        id: comboId,
+        displayName: product,
+        synonyms: [product],
+        componentDrugIds,
+        provenance: { source: 'isp_cens' },
+      })
+    }
   }
 
   return {
     drugs: Array.from(drugMap.values()),
-    combinations,
+    combinations: Array.from(comboMap.values()),
     skippedRows,
   }
 }

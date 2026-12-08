@@ -173,6 +173,81 @@ describe('OnlineIngestor', () => {
     expect(rxRes.drugEntry?.atcCodes).toEqual(['C09CA01'])
   })
 
+  it('returns early with not_found on blank or whitespace query without calling fetcher', async () => {
+    let called = false
+    const ingestor = createOnlineIngestor({
+      fetcher: async () => {
+        called = true
+        return jsonResponse({})
+      },
+    })
+    const store = createInMemoryCatalogStore()
+
+    const blankRes = await ingestor.ingestDrug('   ', store)
+    expect(blankRes.status).toBe('not_found')
+    expect(blankRes.warnings).toEqual(['Consulta farmacológica vacía.'])
+    expect(called).toBe(false)
+    expect(await store.load()).toHaveLength(0)
+  })
+
+  it('attributes provenance to openfda when CIMA returns INN only and openFDA provides the monograph', async () => {
+    const ingestor = createOnlineIngestor({
+      fetcher: async (url) => {
+        if (url.includes('rxnav.nlm.nih.gov')) {
+          return jsonResponse({})
+        }
+        if (url.includes('cima.aemps.es/cima/rest/medicamentos')) {
+          return jsonResponse({
+            resultados: [{ nregistro: '99999', nombre: 'DORAVIRINA TEST 100 MG' }],
+          })
+        }
+        if (url.includes('cima.aemps.es/cima/rest/medicamento?nregistro=99999')) {
+          return jsonResponse({
+            nregistro: '99999',
+            nombre: 'DORAVIRINA TEST 100 MG',
+            vtm: { id: 9999, nombre: 'doravirina' },
+            atcs: [],
+            secciones: [],
+          })
+        }
+        if (url.includes('api.fda.gov/drug/label.json')) {
+          return jsonResponse({
+            results: [
+              {
+                indications_and_usage: ['Indicated for the treatment of HIV-1 infection.'],
+              },
+            ],
+          })
+        }
+        return jsonResponse({}, 404)
+      },
+    })
+    const store = createInMemoryCatalogStore()
+    const res = await ingestor.ingestDrug('doravirina', store)
+
+    expect(res.drugEntry?.monographText?.indications).toContain('HIV-1 infection')
+    expect(res.drugEntry?.provenance.source).toBe('openfda')
+    expect(res.drugEntry?.provenance.referenceUrl).toContain('https://api.fda.gov/drug/label.json')
+  })
+
+  it('skips invalid <2-component ISP Chile CSV rows and deduplicates combination products by id', () => {
+    const csv = [
+      'registro;producto;principio_activo',
+      'F-1001/22;Invalido Mas;+',
+      'F-1002/22;Invalido Barra;/',
+      'F-1003/22;Losartan Duplicado;Losartan + Losartan',
+      'F-2001/22;Losartan Compuesto;Losartan + Hidroclorotiazida',
+      'F-2002/22;Losartán Compuesto;Losartan / Hidroclorotiazida',
+    ].join('\n')
+
+    const parsed = parseIspChileCsv(csv)
+    expect(parsed.skippedRows).toBe(3)
+    expect(parsed.combinations).toHaveLength(1)
+    expect(parsed.combinations[0].id).toBe('losartan-compuesto')
+    expect(parsed.combinations[0].componentDrugIds).toEqual(['losartan', 'hidroclorotiazida'])
+    expect(parsed.combinations[0].synonyms).toEqual(['Losartan Compuesto', 'Losartán Compuesto'])
+  })
+
   it('exposes the public pharma domain facade from index.ts', async () => {
     const facade = await import('./index')
     const index = facade.createCoreCatalogIndex()

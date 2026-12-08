@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { mergeCatalogWithIngested, createCatalogIndex } from './catalog'
 import { CORE_PHARMA_CATALOG, createCoreCatalogIndex } from './corePack'
 import { evaluatePatientRegimen } from './engine'
 import { resolveMedications } from './resolver'
+import type { DrugEntry } from './types'
 
 describe('CORE_PHARMA_CATALOG', () => {
   it('contains valid unique drug IDs, combination references, and source citations on every rule', () => {
@@ -120,5 +122,96 @@ describe('CORE_PHARMA_CATALOG', () => {
       index,
     )
     expect(reportStart.indicationAudit.missingStartTherapies.some((m) => m.ruleId === 'start-hiv-art-coverage')).toBe(true)
+  })
+
+  it('satisfies START HIV/T2DM rules via ATC prefixes, suppresses T2DM START in CKD stage 5, and resolves slashed combo strengths', () => {
+    const ingestedDrugs: DrugEntry[] = [
+      {
+        id: 'raltegravir',
+        inn: 'Raltegravir',
+        atcCodes: ['J05AJ01'],
+        synonyms: ['Isentress'],
+        cypRoles: [],
+        acbScore: 0,
+        indications: [],
+        coverage: { hasStructuredIndications: false, hasCypProfile: false },
+        provenance: { source: 'rxclass' },
+      },
+      {
+        id: 'empagliflozina',
+        inn: 'Empagliflozina',
+        atcCodes: ['A10BK03'],
+        synonyms: ['Jardiance'],
+        cypRoles: [],
+        acbScore: 0,
+        indications: [],
+        coverage: { hasStructuredIndications: false, hasCypProfile: false },
+        provenance: { source: 'rxclass' },
+      },
+    ]
+    const mergedIndex = createCatalogIndex(mergeCatalogWithIngested(CORE_PHARMA_CATALOG, ingestedDrugs))
+
+    // Online-ingested J05A ARV satisfies start-hiv-art-coverage
+    const hivWithIngestedArv = evaluatePatientRegimen(
+      {
+        conditions: ['hiv'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'raltegravir' }],
+      },
+      mergedIndex,
+    )
+    expect(
+      hivWithIngestedArv.indicationAudit.missingStartTherapies.some(
+        (m) => m.ruleId === 'start-hiv-art-coverage',
+      ),
+    ).toBe(false)
+
+    // T2DM without antidiabetic triggers start-t2dm-firstline with info severity
+    const t2dmMissing = evaluatePatientRegimen(
+      {
+        conditions: ['t2dm'],
+        clinicalFlags: {},
+        medications: [],
+      },
+      mergedIndex,
+    )
+    const t2dmAlert = t2dmMissing.alerts.find((a) => a.id === 'start-t2dm-firstline')
+    expect(t2dmAlert?.severity).toBe('info')
+
+    // ckd_stage5 suppresses start-t2dm-firstline
+    const t2dmCkd5 = evaluatePatientRegimen(
+      {
+        conditions: ['t2dm', 'ckd_stage5'],
+        clinicalFlags: { eGfr: 10 },
+        medications: [],
+      },
+      mergedIndex,
+    )
+    expect(
+      t2dmCkd5.indicationAudit.missingStartTherapies.some((m) => m.ruleId === 'start-t2dm-firstline'),
+    ).toBe(false)
+
+    // Non-metformin A10 drug satisfies start-t2dm-firstline
+    const t2dmWithSglt2 = evaluatePatientRegimen(
+      {
+        conditions: ['t2dm'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'empagliflozina' }],
+      },
+      mergedIndex,
+    )
+    expect(
+      t2dmWithSglt2.indicationAudit.missingStartTherapies.some(
+        (m) => m.ruleId === 'start-t2dm-firstline',
+      ),
+    ).toBe(false)
+
+    // Slashed combo strength resolves Truvada 200/300 mg to Emtricitabina + Tenofovir disoproxil
+    const truvadaResolved = resolveMedications(['Truvada 200/300 mg'], mergedIndex)
+    expect(truvadaResolved.unresolved).toEqual([])
+    expect(truvadaResolved.resolved.map((r) => r.medication.drugId)).toEqual([
+      'emtricitabina',
+      'tenofovir-disoproxil',
+    ])
   })
 })

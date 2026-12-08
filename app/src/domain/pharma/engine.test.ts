@@ -314,4 +314,225 @@ describe('evaluatePatientRegimen', () => {
     const renalAlert = report.alerts.find((a) => a.id === 'renal-metformin-contraindicated')
     expect(renalAlert?.severity).toBe('critical')
   })
+
+  it('generates generic CYP inhibition and induction alerts when no explicit pairRule suppresses them', () => {
+    const base = buildClinicalTestCatalog()
+    base.drugs.push(
+      {
+        id: 'claritromicina',
+        inn: 'Claritromicina',
+        atcCodes: ['J01FA09'],
+        synonyms: [],
+        cypRoles: [{ enzyme: 'CYP3A4', role: 'strong_inhibitor' }],
+        acbScore: 0,
+        indications: [],
+        coverage: { hasStructuredIndications: false, hasCypProfile: true },
+        provenance: { source: 'core' },
+      },
+      {
+        id: 'carbamazepina',
+        inn: 'Carbamazepina',
+        atcCodes: ['N03AF01'],
+        synonyms: [],
+        cypRoles: [{ enzyme: 'CYP3A4', role: 'strong_inducer' }],
+        acbScore: 0,
+        indications: [],
+        coverage: { hasStructuredIndications: false, hasCypProfile: true },
+        provenance: { source: 'core' },
+      },
+    )
+    const index = createCatalogIndex(base)
+
+    const inhReport = evaluatePatientRegimen(
+      {
+        conditions: [],
+        clinicalFlags: {},
+        medications: [{ drugId: 'claritromicina' }, { drugId: 'simvastatina' }],
+      },
+      index,
+    )
+    const inhAlert = inhReport.alerts.find((a) => a.id === 'cyp-inh-CYP3A4-claritromicina::simvastatina')
+    expect(inhAlert?.category).toBe('cyp_pk')
+    expect(inhAlert?.severity).toBe('high')
+
+    const indReport = evaluatePatientRegimen(
+      {
+        conditions: [],
+        clinicalFlags: {},
+        medications: [{ drugId: 'carbamazepina' }, { drugId: 'simvastatina' }],
+      },
+      index,
+    )
+    const indAlert = indReport.alerts.find((a) => a.id === 'cyp-ind-CYP3A4-carbamazepina::simvastatina')
+    expect(indAlert?.category).toBe('cyp_pk')
+    expect(indAlert?.severity).toBe('high')
+  })
+
+  it('detects ATC level-4 fallback duplication outside explicit duplicationGroups', () => {
+    const base = buildClinicalTestCatalog()
+    base.drugs.push(
+      {
+        id: 'sertralina',
+        inn: 'Sertralina',
+        atcCodes: ['N06AB06'],
+        synonyms: [],
+        cypRoles: [],
+        acbScore: 0,
+        indications: [],
+        coverage: { hasStructuredIndications: false, hasCypProfile: true },
+        provenance: { source: 'core' },
+      },
+      {
+        id: 'fluoxetina',
+        inn: 'Fluoxetina',
+        atcCodes: ['N06AB03'],
+        synonyms: [],
+        cypRoles: [],
+        acbScore: 0,
+        indications: [],
+        coverage: { hasStructuredIndications: false, hasCypProfile: true },
+        provenance: { source: 'core' },
+      },
+    )
+    const index = createCatalogIndex(base)
+
+    const report = evaluatePatientRegimen(
+      {
+        conditions: [],
+        clinicalFlags: {},
+        medications: [{ drugId: 'sertralina' }, { drugId: 'fluoxetina' }],
+      },
+      index,
+    )
+
+    const l4Alert = report.alerts.find((a) => a.id === 'atc-dup-l4-N06AB')
+    expect(l4Alert?.category).toBe('atc_duplication')
+    expect(l4Alert?.severity).toBe('moderate')
+    expect(report.polypharmacySummary.duplicateAtcGroups).toContain('N06AB')
+  })
+
+  it('flags additive QT prolongation risk for >=2 known QT drugs or >=1 known QT drug with QTc >= 500 ms', () => {
+    const base = buildClinicalTestCatalog()
+    base.drugs.push(
+      {
+        id: 'amiodarona',
+        inn: 'Amiodarona',
+        atcCodes: ['C01BD01'],
+        synonyms: [],
+        cypRoles: [],
+        acbScore: 0,
+        qtRisk: 'known',
+        indications: [],
+        coverage: { hasStructuredIndications: false, hasCypProfile: true },
+        provenance: { source: 'core' },
+      },
+      {
+        id: 'ondansetron',
+        inn: 'Ondansetrón',
+        atcCodes: ['A04AA01'],
+        synonyms: [],
+        cypRoles: [],
+        acbScore: 0,
+        qtRisk: 'known',
+        indications: [],
+        coverage: { hasStructuredIndications: false, hasCypProfile: true },
+        provenance: { source: 'core' },
+      },
+    )
+    const index = createCatalogIndex(base)
+
+    const twoQtReport = evaluatePatientRegimen(
+      {
+        conditions: [],
+        clinicalFlags: {},
+        medications: [{ drugId: 'amiodarona' }, { drugId: 'ondansetron' }],
+      },
+      index,
+    )
+    const twoQtAlert = twoQtReport.alerts.find((a) => a.id === 'qt-prolongation-risk')
+    expect(twoQtAlert?.category).toBe('ddi')
+    expect(twoQtAlert?.severity).toBe('high')
+    expect(twoQtAlert?.involvedDrugIds).toEqual(['amiodarona', 'ondansetron'])
+
+    const prolongedQtcReport = evaluatePatientRegimen(
+      {
+        conditions: [],
+        clinicalFlags: { qtcMs: 505 },
+        medications: [{ drugId: 'amiodarona' }],
+      },
+      index,
+    )
+    const qtcAlert = prolongedQtcReport.alerts.find((a) => a.id === 'qt-prolongation-risk')
+    expect(qtcAlert?.severity).toBe('high')
+    expect(qtcAlert?.involvedDrugIds).toEqual(['amiodarona'])
+
+    const normalSingleQtReport = evaluatePatientRegimen(
+      {
+        conditions: [],
+        clinicalFlags: { qtcMs: 430 },
+        medications: [{ drugId: 'amiodarona' }],
+      },
+      index,
+    )
+    expect(normalSingleQtReport.alerts.some((a) => a.id === 'qt-prolongation-risk')).toBe(false)
+  })
+
+  it('respects StartRule excludeIfConditionPresent and excludeIfTargetPresent', () => {
+    const base = buildClinicalTestCatalog()
+    base.drugs.push({
+      id: 'insulina-glargina',
+      inn: 'Insulina glargina',
+      atcCodes: ['A10AE04'],
+      synonyms: [],
+      cypRoles: [],
+      acbScore: 0,
+      indications: [{ conditionCode: 't2dm', label: 'DM2' }],
+      coverage: { hasStructuredIndications: true, hasCypProfile: true },
+      provenance: { source: 'core' },
+    })
+    base.startRules.push({
+      id: 'start-t2dm-oral-unless-insulin',
+      conditionCode: 't2dm',
+      expectedAnyOf: [{ drugId: 'metformina' }],
+      excludeIfTargetPresent: [{ atcPrefix: 'A10A' }],
+      severity: 'info',
+      title: 'Evaluar hipoglicemiante oral si no usa insulina',
+      rationale: 'Prueba de exclusión por fármaco objetivo.',
+      source: 'Test Guideline',
+    })
+    const index = createCatalogIndex(base)
+
+    const excludedByCondition = evaluatePatientRegimen(
+      {
+        conditions: ['t2dm', 'ckd_stage5'],
+        clinicalFlags: {},
+        medications: [],
+      },
+      index,
+    )
+    expect(
+      excludedByCondition.indicationAudit.missingStartTherapies.some(
+        (m) => m.ruleId === 'start-t2dm-metformin',
+      ),
+    ).toBe(false)
+    expect(
+      excludedByCondition.indicationAudit.missingStartTherapies.some(
+        (m) => m.ruleId === 'start-t2dm-oral-unless-insulin',
+      ),
+    ).toBe(true)
+
+    const excludedByTarget = evaluatePatientRegimen(
+      {
+        conditions: ['t2dm'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'insulina-glargina' }],
+      },
+      index,
+    )
+    expect(
+      excludedByTarget.indicationAudit.missingStartTherapies.some(
+        (m) => m.ruleId === 'start-t2dm-oral-unless-insulin',
+      ),
+    ).toBe(false)
+  })
 })
