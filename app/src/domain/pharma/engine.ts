@@ -1,0 +1,585 @@
+import { matchesRuleTarget, type CatalogIndex } from './catalog'
+import type {
+  AlertSeverity,
+  AtcDuplicationException,
+  ClinicalAlert,
+  ConditionRiskRule,
+  CypEnzyme,
+  CypRoleType,
+  DrugEntry,
+  DrugPairRule,
+  EvaluationReport,
+  PatientContext,
+  PatientMedicationInput,
+} from './types'
+
+const SEVERITY_ORDER: Record<AlertSeverity, number> = {
+  critical: 0,
+  high: 1,
+  moderate: 2,
+  info: 3,
+}
+
+function mapPairSeverity(severity: DrugPairRule['severity']): AlertSeverity {
+  switch (severity) {
+    case 'contraindicated':
+      return 'critical'
+    case 'major':
+      return 'high'
+    case 'moderate':
+      return 'moderate'
+    case 'minor':
+      return 'info'
+  }
+}
+
+function canonicalPairKey(idA: string, idB: string): string {
+  return idA < idB ? `${idA}::${idB}` : `${idB}::${idA}`
+}
+
+function isTopicalOnly(items: readonly PatientMedicationInput[]): boolean {
+  return items.length > 0 && items.every((item) => item.route === 'topical')
+}
+
+function isAtcExceptionSatisfied(
+  exception: AtcDuplicationException,
+  drugIdsInGroup: readonly string[],
+  patientConditions: ReadonlySet<string>,
+): boolean {
+  if (
+    exception.requiredPatientCondition &&
+    !patientConditions.has(exception.requiredPatientCondition)
+  ) {
+    return false
+  }
+  if (!exception.allowedDrugIds || exception.allowedDrugIds.length === 0) {
+    return true
+  }
+  const allowed = new Set(exception.allowedDrugIds)
+  return drugIdsInGroup.every((id) => allowed.has(id))
+}
+
+function evaluateCypPair(
+  drugA: DrugEntry,
+  drugB: DrugEntry,
+): ClinicalAlert | null {
+  let bestAlert: ClinicalAlert | null = null
+
+  const updateBest = (candidate: ClinicalAlert) => {
+    if (!bestAlert || SEVERITY_ORDER[candidate.severity] < SEVERITY_ORDER[bestAlert.severity]) {
+      bestAlert = candidate
+    }
+  }
+
+  for (const roleA of drugA.cypRoles) {
+    for (const roleB of drugB.cypRoles) {
+      if (roleA.enzyme !== roleB.enzyme) continue
+      const match = classifyCypInteraction(roleA.enzyme, drugA, roleA.role, drugB, roleB.role)
+      if (match) {
+        updateBest(match)
+      }
+      const reverseMatch = classifyCypInteraction(roleB.enzyme, drugB, roleB.role, drugA, roleA.role)
+      if (reverseMatch) {
+        updateBest(reverseMatch)
+      }
+    }
+  }
+
+  return bestAlert
+}
+
+function classifyCypInteraction(
+  enzyme: CypEnzyme,
+  perpetrator: DrugEntry,
+  perpetratorRole: CypRoleType,
+  victim: DrugEntry,
+  victimRole: CypRoleType,
+): ClinicalAlert | null {
+  const isVictimSubstrate = victimRole === 'sensitive_substrate' || victimRole === 'substrate'
+  if (!isVictimSubstrate) return null
+
+  const pairId = canonicalPairKey(perpetrator.id, victim.id)
+
+  if (perpetratorRole === 'strong_inhibitor' || perpetratorRole === 'moderate_inhibitor') {
+    const severity: AlertSeverity =
+      perpetratorRole === 'strong_inhibitor' && victimRole === 'sensitive_substrate'
+        ? 'high'
+        : 'moderate'
+    return {
+      id: `cyp-inh-${enzyme}-${pairId}`,
+      category: 'cyp_pk',
+      severity,
+      title: `${perpetrator.inn} inhibe metabolismo de ${victim.inn} (${enzyme})`,
+      involvedDrugIds: [perpetrator.id, victim.id],
+      mechanism: `${perpetrator.inn} (${perpetratorRole}) sobre ${victim.inn} (${victimRole} de ${enzyme})`,
+      clinicalRisk: `Riesgo de acumulación plasmática y toxicidad de ${victim.inn}.`,
+      recommendedAction: 'Evaluar alternativa sin interacción o ajustar dosis y monitorizar toxicidad.',
+      source: 'FDA CYP450 Tables',
+    }
+  }
+
+  if (perpetratorRole === 'strong_inducer' || perpetratorRole === 'moderate_inducer') {
+    const severity: AlertSeverity = perpetratorRole === 'strong_inducer' ? 'high' : 'moderate'
+    return {
+      id: `cyp-ind-${enzyme}-${pairId}`,
+      category: 'cyp_pk',
+      severity,
+      title: `${perpetrator.inn} reduce exposición de ${victim.inn} (${enzyme})`,
+      involvedDrugIds: [perpetrator.id, victim.id],
+      mechanism: `${perpetrator.inn} (${perpetratorRole}) sobre ${victim.inn} (${victimRole} de ${enzyme})`,
+      clinicalRisk: `Riesgo de pérdida de eficacia terapéutica o fallo del tratamiento con ${victim.inn}.`,
+      recommendedAction: 'Revisar esquema alternativo o ajuste posológico según guía clínica.',
+      source: 'FDA CYP450 Tables',
+    }
+  }
+
+  return null
+}
+
+function matchesConditionRule(
+  rule: ConditionRiskRule,
+  patient: PatientContext,
+  conditionSet: ReadonlySet<string>,
+  activeDrugs: readonly DrugEntry[],
+): boolean {
+  const { when } = rule
+  const { clinicalFlags } = patient
+
+  if (when.conditionCodes && !when.conditionCodes.some((c) => conditionSet.has(c))) {
+    return false
+  }
+  if (
+    typeof when.minAgeYears === 'number' &&
+    (typeof clinicalFlags.ageYears !== 'number' || clinicalFlags.ageYears < when.minAgeYears)
+  ) {
+    return false
+  }
+  if (
+    typeof when.maxEgfr === 'number' &&
+    (typeof clinicalFlags.eGfr !== 'number' || clinicalFlags.eGfr > when.maxEgfr)
+  ) {
+    return false
+  }
+  if (
+    when.childPughIn &&
+    (!clinicalFlags.childPugh || !when.childPughIn.includes(clinicalFlags.childPugh))
+  ) {
+    return false
+  }
+  if (when.pregnant === true && clinicalFlags.pregnant !== true) {
+    return false
+  }
+  if (when.breastfeeding === true && clinicalFlags.breastfeeding !== true) {
+    return false
+  }
+  if (
+    typeof when.minQtcMs === 'number' &&
+    (typeof clinicalFlags.qtcMs !== 'number' || clinicalFlags.qtcMs < when.minQtcMs)
+  ) {
+    return false
+  }
+  if (when.requiresConcomitantTarget) {
+    const hasConcomitant = activeDrugs.some((d) =>
+      matchesRuleTarget(d, when.requiresConcomitantTarget!),
+    )
+    if (!hasConcomitant) return false
+  }
+  return true
+}
+
+/**
+ * Evalúa un esquema farmacoterapéutico completo de forma síncrona, pura y determinística.
+ */
+export function evaluatePatientRegimen(
+  patient: PatientContext,
+  catalogIndex: CatalogIndex,
+): EvaluationReport {
+  const alerts: ClinicalAlert[] = []
+  const coverageWarnings: Array<{ drugId: string; message: string }> = []
+  const conditionSet = new Set(patient.conditions)
+
+  // 1. Inventario por drugId y duplicidad exacta de principio activo
+  const inputsByDrugId = new Map<string, PatientMedicationInput[]>()
+  for (const med of patient.medications) {
+    const existing = inputsByDrugId.get(med.drugId)
+    if (existing) {
+      existing.push(med)
+    } else {
+      inputsByDrugId.set(med.drugId, [med])
+    }
+  }
+
+  const activeDrugs: DrugEntry[] = []
+  for (const [drugId, entries] of inputsByDrugId.entries()) {
+    if (entries.length > 1) {
+      const labels = entries
+        .map((e) => e.sourceLabel || drugId)
+        .filter((v, idx, arr) => arr.indexOf(v) === idx)
+      alerts.push({
+        id: `exact-dup-${drugId}`,
+        category: 'exact_duplication',
+        severity: 'high',
+        title: `Principio activo duplicado: ${catalogIndex.drugsById.get(drugId)?.inn ?? drugId}`,
+        involvedDrugIds: [drugId],
+        clinicalRisk: `El mismo principio activo aparece ${entries.length} veces en el esquema (${labels.join(' + ')}).`,
+        recommendedAction: 'Verificar si proviene de marcas combinadas superpuestas y consolidar posología.',
+        source: 'Duplication Check',
+      })
+    }
+
+    const catalogEntry = catalogIndex.drugsById.get(drugId)
+    if (!catalogEntry) {
+      coverageWarnings.push({
+        drugId,
+        message: 'Fármaco no encontrado en el catálogo local; no se evaluaron interacciones ni perfil clínico.',
+      })
+      continue
+    }
+
+    activeDrugs.push(catalogEntry)
+    if (!catalogEntry.coverage.hasCypProfile) {
+      coverageWarnings.push({
+        drugId,
+        message: 'Ficha sin perfil CYP450 estructurado; interacciones metabólicas no cubiertas automáticamente.',
+      })
+    }
+    if (!catalogEntry.coverage.hasStructuredIndications) {
+      coverageWarnings.push({
+        drugId,
+        message: 'Ficha sin indicaciones clínicas mapeadas; auditoría por diagnóstico incompleta.',
+      })
+    }
+  }
+
+  // 2. Polifarmacia: conteo, duplicidad ATC y carga anticolinérgica
+  const systemicDrugs = activeDrugs.filter((drug) => {
+    const items = inputsByDrugId.get(drug.id) ?? []
+    return !isTopicalOnly(items)
+  })
+
+  const duplicateAtcGroups: string[] = []
+  const matchedPairInAtc = new Set<string>()
+
+  // 2a. Grupos explícitos por prefijo ATC (p. ej. AINEs M01A nivel 3)
+  for (const group of catalogIndex.catalog.duplicationGroups) {
+    const members = systemicDrugs.filter((drug) =>
+      drug.atcCodes.some((code) =>
+        group.atcPrefixes.some((prefix) => code.toUpperCase().startsWith(prefix.toUpperCase())),
+      ),
+    )
+    if (members.length < 2) continue
+
+    const memberIds = members.map((m) => m.id)
+    const exempted = catalogIndex.catalog.duplicationExceptions.some(
+      (ex) =>
+        group.atcPrefixes.some((p) => {
+          const pUpper = p.toUpperCase()
+          const exUpper = ex.atcPrefix.toUpperCase()
+          return pUpper.startsWith(exUpper) || exUpper.startsWith(pUpper)
+        }) && isAtcExceptionSatisfied(ex, memberIds, conditionSet),
+    )
+    if (exempted) continue
+
+    duplicateAtcGroups.push(group.label)
+    for (let i = 0; i < memberIds.length; i += 1) {
+      for (let j = i + 1; j < memberIds.length; j += 1) {
+        matchedPairInAtc.add(canonicalPairKey(memberIds[i], memberIds[j]))
+      }
+    }
+    alerts.push({
+      id: `atc-dup-group-${group.id}`,
+      category: 'atc_duplication',
+      severity: 'moderate',
+      title: `Duplicidad terapéutica: ${group.label}`,
+      involvedDrugIds: memberIds,
+      clinicalRisk: `Uso concomitante de ${members.map((m) => m.inn).join(' + ')} dentro de la misma clase terapéutica.`,
+      recommendedAction: 'Revisar indicación diferenciada o desprescribir el fármaco redundante.',
+      source: 'WHO ATC',
+    })
+  }
+
+  // 2b. Respaldo genérico por ATC Nivel 4 (5 caracteres)
+  const drugsByLevel4 = new Map<string, DrugEntry[]>()
+  for (const drug of systemicDrugs) {
+    const prefixes = new Set(
+      drug.atcCodes
+        .map((c) => c.trim().toUpperCase())
+        .filter((c) => c.length >= 5)
+        .map((c) => c.slice(0, 5)),
+    )
+    for (const prefix of prefixes) {
+      const list = drugsByLevel4.get(prefix)
+      if (list) list.push(drug)
+      else drugsByLevel4.set(prefix, [drug])
+    }
+  }
+
+  for (const [prefix, members] of drugsByLevel4.entries()) {
+    if (members.length < 2) continue
+    const memberIds = members.map((m) => m.id)
+    const alreadyCovered = memberIds.every((idA, i) =>
+      memberIds.slice(i + 1).every((idB) => matchedPairInAtc.has(canonicalPairKey(idA, idB))),
+    )
+    if (alreadyCovered) continue
+
+    const exempted = catalogIndex.catalog.duplicationExceptions.some(
+      (ex) =>
+        prefix.startsWith(ex.atcPrefix.toUpperCase()) &&
+        isAtcExceptionSatisfied(ex, memberIds, conditionSet),
+    )
+    if (exempted) continue
+
+    duplicateAtcGroups.push(prefix)
+    alerts.push({
+      id: `atc-dup-l4-${prefix}`,
+      category: 'atc_duplication',
+      severity: 'moderate',
+      title: `Posible duplicidad en subgrupo ATC ${prefix}`,
+      involvedDrugIds: memberIds,
+      clinicalRisk: `Coexistencia de ${members.map((m) => m.inn).join(' + ')} en el mismo subgrupo ATC nivel 4.`,
+      recommendedAction: 'Confirmar si la combinación responde a protocolo o corresponde duplicidad.',
+      source: 'WHO ATC',
+    })
+  }
+
+  const acbTotalScore = systemicDrugs.reduce((acc, drug) => acc + drug.acbScore, 0)
+  const isOlderAdult =
+    typeof patient.clinicalFlags.ageYears === 'number' && patient.clinicalFlags.ageYears >= 65
+  if (acbTotalScore >= 2) {
+    const severity: AlertSeverity = acbTotalScore >= 3 || isOlderAdult ? 'high' : 'moderate'
+    const acbContributors = systemicDrugs.filter((d) => d.acbScore > 0).map((d) => d.id)
+    alerts.push({
+      id: 'acb-cumulative-burden',
+      category: 'anticholinergic_burden',
+      severity,
+      title: `Carga anticolinérgica acumulada elevada (ACB = ${acbTotalScore})`,
+      involvedDrugIds: acbContributors,
+      clinicalRisk:
+        'Una carga ACB >= 2 (y especialmente >= 3 en adultos mayores) aumenta el riesgo de delirium, caídas y deterioro cognitivo.',
+      recommendedAction: 'Reemplazar fármacos con puntaje ACB 2–3 por alternativas de menor carga anticolinérgica.',
+      source: 'Anticholinergic Cognitive Burden (ACB) Scale',
+    })
+  }
+
+  // 3. Interacciones (pares explícitos + supresión booster PK + CYP450 + QT + condiciones)
+  const suppressedCypPairs = new Set<string>()
+  const explicitAlertPairs = new Set<string>()
+
+  for (let i = 0; i < activeDrugs.length; i += 1) {
+    for (let j = i + 1; j < activeDrugs.length; j += 1) {
+      const drugA = activeDrugs[i]
+      const drugB = activeDrugs[j]
+      const pairKey = canonicalPairKey(drugA.id, drugB.id)
+
+      for (const rule of catalogIndex.catalog.pairRules) {
+        const directMatch =
+          matchesRuleTarget(drugA, rule.targetA) && matchesRuleTarget(drugB, rule.targetB)
+        const reverseMatch =
+          matchesRuleTarget(drugB, rule.targetA) && matchesRuleTarget(drugA, rule.targetB)
+        if (!directMatch && !reverseMatch) continue
+
+        if (rule.suppressGenericCyp || rule.kind === 'intentional_pk_boost') {
+          suppressedCypPairs.add(pairKey)
+        }
+
+        if (rule.kind === 'intentional_pk_boost') {
+          continue
+        }
+
+        explicitAlertPairs.add(pairKey)
+        alerts.push({
+          id: rule.id,
+          category: 'ddi',
+          severity: mapPairSeverity(rule.severity),
+          title: `${drugA.inn} + ${drugB.inn}`,
+          involvedDrugIds: [drugA.id, drugB.id],
+          mechanism: rule.mechanism,
+          clinicalRisk: rule.clinicalRisk,
+          recommendedAction: rule.recommendation,
+          source: rule.source,
+        })
+      }
+
+      if (!suppressedCypPairs.has(pairKey) && !explicitAlertPairs.has(pairKey)) {
+        const cypAlert = evaluateCypPair(drugA, drugB)
+        if (cypAlert) {
+          alerts.push(cypAlert)
+        }
+      }
+    }
+  }
+
+  // Riesgo QT aditivo
+  const qtKnownDrugs = systemicDrugs.filter((d) => d.qtRisk === 'known')
+  const hasProlongedQtc =
+    typeof patient.clinicalFlags.qtcMs === 'number' && patient.clinicalFlags.qtcMs >= 500
+  if (qtKnownDrugs.length >= 2 || (hasProlongedQtc && qtKnownDrugs.length >= 1)) {
+    alerts.push({
+      id: 'qt-prolongation-risk',
+      category: 'ddi',
+      severity: 'high',
+      title: 'Riesgo aditivo de prolongación del intervalo QTc',
+      involvedDrugIds: qtKnownDrugs.map((d) => d.id),
+      clinicalRisk: 'Asociación de fármacos con riesgo conocido de torsades de pointes o QTc basal >= 500 ms.',
+      recommendedAction: 'Controlar ECG/QTc, electrolitos (K+, Mg2+) y considerar alternativas sin riesgo QT.',
+      source: 'Clinical QT Risk Check',
+    })
+  }
+
+  // Reglas por condición (VIH/TARV, STOPP v3, Beers 2023, renal/hepático, embarazo)
+  for (const rule of catalogIndex.catalog.conditionRules) {
+    const matchingDrugs = activeDrugs.filter((d) => matchesRuleTarget(d, rule.target))
+    if (matchingDrugs.length === 0) continue
+
+    for (const drug of matchingDrugs) {
+      const otherDrugs = activeDrugs.filter((d) => d.id !== drug.id)
+      if (!matchesConditionRule(rule, patient, conditionSet, otherDrugs)) continue
+
+      const category =
+        rule.framework === 'stopp_v3' || rule.framework === 'beers_2023'
+          ? 'polypharmacy_criteria'
+          : 'condition_risk'
+
+      alerts.push({
+        id: matchingDrugs.length > 1 ? `${rule.id}-${drug.id}` : rule.id,
+        category,
+        severity: rule.severity,
+        title: rule.title,
+        involvedDrugIds: [drug.id],
+        clinicalRisk: rule.clinicalRisk,
+        recommendedAction: rule.recommendation,
+        source: rule.source,
+      })
+    }
+  }
+
+  // 4. Auditoría de indicaciones y omisiones (START)
+  const coveredDrugs: Array<{ drugId: string; matchedConditions: string[] }> = []
+  const drugsWithoutDocumentedIndication: Array<{
+    drugId: string
+    reason: 'no_matching_condition' | 'unmapped_indications'
+  }> = []
+
+  if (patient.conditions.length > 0) {
+    for (const drug of activeDrugs) {
+      if (!drug.coverage.hasStructuredIndications) {
+        drugsWithoutDocumentedIndication.push({
+          drugId: drug.id,
+          reason: 'unmapped_indications',
+        })
+        continue
+      }
+
+      const linkedCondition = inputsByDrugId
+        .get(drug.id)
+        ?.find((item) => item.linkedConditionCode && conditionSet.has(item.linkedConditionCode))
+        ?.linkedConditionCode
+
+      const matched = drug.indications
+        .map((ind) => ind.conditionCode)
+        .filter((code) => conditionSet.has(code))
+
+      if (linkedCondition && !matched.includes(linkedCondition)) {
+        matched.push(linkedCondition)
+      }
+
+      if (matched.length > 0) {
+        coveredDrugs.push({ drugId: drug.id, matchedConditions: matched })
+      } else {
+        drugsWithoutDocumentedIndication.push({
+          drugId: drug.id,
+          reason: 'no_matching_condition',
+        })
+        alerts.push({
+          id: `indication-gap-${drug.id}`,
+          category: 'indication_gap',
+          severity: 'info',
+          title: `${drug.inn} sin indicación documentada en el perfil`,
+          involvedDrugIds: [drug.id],
+          clinicalRisk:
+            'Ninguno de los diagnósticos cargados coincide con las indicaciones registradas de este fármaco.',
+          recommendedAction:
+            'Verificar si falta registrar un diagnóstico del paciente o evaluar desprescripción si ya no está indicado.',
+          source: 'Indication Audit',
+        })
+      }
+    }
+  }
+
+  const missingStartTherapies: EvaluationReport['indicationAudit']['missingStartTherapies'] = []
+  for (const startRule of catalogIndex.catalog.startRules) {
+    if (!conditionSet.has(startRule.conditionCode)) continue
+    if (
+      startRule.excludeIfConditionPresent &&
+      startRule.excludeIfConditionPresent.some((c) => conditionSet.has(c))
+    ) {
+      continue
+    }
+    if (
+      startRule.excludeIfTargetPresent &&
+      activeDrugs.some((d) =>
+        startRule.excludeIfTargetPresent!.some((t) => matchesRuleTarget(d, t)),
+      )
+    ) {
+      continue
+    }
+
+    const covered = activeDrugs.some((d) =>
+      startRule.expectedAnyOf.some((t) => matchesRuleTarget(d, t)),
+    )
+    if (covered) continue
+
+    missingStartTherapies.push({
+      ruleId: startRule.id,
+      conditionCode: startRule.conditionCode,
+      title: startRule.title,
+      rationale: startRule.rationale,
+    })
+    alerts.push({
+      id: startRule.id,
+      category: 'omission_start',
+      severity: startRule.severity,
+      title: startRule.title,
+      involvedDrugIds: [],
+      clinicalRisk: startRule.rationale,
+      recommendedAction: 'Confirmar si corresponde iniciar terapia indicada o si existe contraindicación clínica.',
+      source: startRule.source,
+    })
+  }
+
+  // 5. Deduplicación y orden determinístico
+  const uniqueAlerts = new Map<string, ClinicalAlert>()
+  for (const alert of alerts) {
+    const key = `${alert.id}::${[...alert.involvedDrugIds].sort().join(',')}`
+    if (!uniqueAlerts.has(key)) {
+      uniqueAlerts.set(key, alert)
+    }
+  }
+
+  const sortedAlerts = Array.from(uniqueAlerts.values()).sort((a, b) => {
+    const sevDiff = SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]
+    if (sevDiff !== 0) return sevDiff
+    const catDiff = a.category.localeCompare(b.category)
+    if (catDiff !== 0) return catDiff
+    return a.id.localeCompare(b.id)
+  })
+
+  const activeIngredientCount = inputsByDrugId.size
+
+  return {
+    alerts: sortedAlerts,
+    polypharmacySummary: {
+      activeIngredientCount,
+      isPolypharmacy: activeIngredientCount >= 5,
+      isHyperPolypharmacy: activeIngredientCount >= 10,
+      acbTotalScore,
+      duplicateAtcGroups,
+    },
+    indicationAudit: {
+      coveredDrugs,
+      drugsWithoutDocumentedIndication,
+      missingStartTherapies,
+    },
+    coverageWarnings,
+  }
+}
