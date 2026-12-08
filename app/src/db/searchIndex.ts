@@ -266,7 +266,7 @@ export async function reconcileSearchChunks(
   return updated
 }
 
-export async function getSemanticSearchEnabled(): Promise<boolean> {
+export async function getSemanticSearchPreference(): Promise<boolean | null> {
   try {
     const meta = await db.meta.get(SEMANTIC_META_KEY)
     if (typeof meta?.value === 'boolean') return meta.value
@@ -275,12 +275,18 @@ export async function getSemanticSearchEnabled(): Promise<boolean> {
   }
   if (typeof window !== 'undefined') {
     try {
-      return window.localStorage.getItem(SEMANTIC_LS_KEY) === 'true'
+      const raw = window.localStorage.getItem(SEMANTIC_LS_KEY)
+      if (raw === 'true') return true
+      if (raw === 'false') return false
     } catch {
-      return false
+      return null
     }
   }
-  return false
+  return null
+}
+
+export async function getSemanticSearchEnabled(): Promise<boolean> {
+  return (await getSemanticSearchPreference()) ?? false
 }
 
 export async function setSemanticSearchEnabled(enabled: boolean): Promise<void> {

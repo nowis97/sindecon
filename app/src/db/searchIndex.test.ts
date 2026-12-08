@@ -8,6 +8,7 @@ import {
   clearSearchEmbeddings,
   ensureSearchEmbeddings,
   getSemanticSearchEnabled,
+  getSemanticSearchPreference,
   reconcileSearchChunks,
   setSemanticSearchEnabled,
   syncArticleSearchChunks,
@@ -175,10 +176,13 @@ describe('db/searchIndex incremental', () => {
   })
 
   it('persiste flag semantic_search_enabled y degrada hasEmbeddingModelCached sin Cache API', async () => {
+    expect(await getSemanticSearchPreference()).toBeNull()
     expect(await getSemanticSearchEnabled()).toBe(false)
     await setSemanticSearchEnabled(true)
+    expect(await getSemanticSearchPreference()).toBe(true)
     expect(await getSemanticSearchEnabled()).toBe(true)
     await setSemanticSearchEnabled(false)
+    expect(await getSemanticSearchPreference()).toBe(false)
     expect(await getSemanticSearchEnabled()).toBe(false)
     expect(await hasEmbeddingModelCached()).toBe(false)
   })

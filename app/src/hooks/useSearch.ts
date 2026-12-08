@@ -9,7 +9,7 @@ import {
 } from '../domain/hybridSearch'
 import {
   ensureSearchEmbeddings,
-  getSemanticSearchEnabled,
+  getSemanticSearchPreference,
   resolveSpecialtyContext,
   setSemanticSearchEnabled,
 } from '../db/searchIndex'
@@ -165,18 +165,26 @@ export function useConceptSearch(options: {
     vector: number[]
   } | null>(null)
   const indexingRef = useRef(false)
+  const backfillAbortRef = useRef<AbortController | null>(null)
 
   const rawChunks = useLiveQuery(() => db.search_chunks.toArray(), [], [] as SearchChunkRow[])
   const nodes = useLiveQuery(() => db.nodes.filter((n) => n.deleted_at === null).toArray(), [], [] as NodeRow[])
   const articles = useLiveQuery(() => db.articles.toArray(), [], [])
 
   useEffect(() => {
+    return () => {
+      backfillAbortRef.current?.abort()
+      backfillAbortRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
     let active = true
     void (async () => {
-      const saved = await getSemanticSearchEnabled()
+      const pref = await getSemanticSearchPreference()
       const cached = await hasEmbeddingModelCached()
       if (!active) return
-      const shouldEnable = saved || cached
+      const shouldEnable = pref !== null ? pref : cached
       setSemanticEnabledState(shouldEnable)
       if (shouldEnable) {
         setSemanticStatus('ready')
@@ -223,12 +231,16 @@ export function useConceptSearch(options: {
 
   const runEmbeddingBackfill = useCallback(async () => {
     if (indexingRef.current) return
+    backfillAbortRef.current?.abort()
+    const controller = new AbortController()
+    backfillAbortRef.current = controller
     indexingRef.current = true
     setSemanticError(null)
     setSemanticStatus('downloading')
     try {
       const backend = createWorkerClinicalMlBackend({
         onProgress: (prog) => {
+          if (controller.signal.aborted) return
           if (prog.model !== 'embeddings') return
           if (prog.stage === 'downloading' || prog.stage === 'loading') {
             setSemanticStatus('downloading')
@@ -240,18 +252,25 @@ export function useConceptSearch(options: {
       })
       await ensureSearchEmbeddings({
         backend,
+        signal: controller.signal,
         onProgress: (done, total) => {
+          if (controller.signal.aborted) return
           setSemanticStatus('indexing')
           setSemanticProgress(total > 0 ? Math.round((done / total) * 100) : 100)
         },
       })
+      if (controller.signal.aborted) return
       setSemanticStatus('ready')
       setSemanticProgress(100)
     } catch {
+      if (controller.signal.aborted) return
       setSemanticStatus('error')
       setSemanticError('Modelo conceptual no disponible offline; usando búsqueda textual.')
     } finally {
-      indexingRef.current = false
+      if (backfillAbortRef.current === controller) {
+        backfillAbortRef.current = null
+        indexingRef.current = false
+      }
     }
   }, [])
 
@@ -301,13 +320,17 @@ export function useConceptSearch(options: {
   const toggleSemanticSearch = useCallback(async () => {
     const next = !semanticEnabled
     setSemanticEnabledState(next)
-    await setSemanticSearchEnabled(next)
-    if (next) {
-      await runEmbeddingBackfill()
-    } else {
+    if (!next) {
+      backfillAbortRef.current?.abort()
+      backfillAbortRef.current = null
+      indexingRef.current = false
       setQueryEmbeddingState(null)
       setSemanticStatus('idle')
       setSemanticError(null)
+    }
+    await setSemanticSearchEnabled(next)
+    if (next) {
+      await runEmbeddingBackfill()
     }
   }, [semanticEnabled, runEmbeddingBackfill])
 
