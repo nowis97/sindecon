@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { createCoreCatalogIndex } from '../../domain/pharma'
+import {
+  CORE_PHARMA_CATALOG,
+  createCatalogIndex,
+  createCoreCatalogIndex,
+  mergeCatalogWithIngested,
+  resolveMedications,
+} from '../../domain/pharma'
 import type {
   DrugEntry,
   EvaluationReport,
@@ -227,6 +233,7 @@ describe('PharmaReportPanel Contract', () => {
     expect(html).toContain('Informativas (1)')
     expect(html).toContain('Ver 1 más')
     expect(html).not.toContain('Considerar terapia preventiva')
+    expect(html).toContain('data-testid="pharma-coverage"')
     expect(html).toContain('Tenofovir disoproxil: Perfil CYP incompleto')
     expect(html).toContain('Tenofovir disoproxil (sin diagnóstico que coincida)')
     expect(html).not.toContain('tenofovir-disoproxil')
@@ -277,6 +284,50 @@ describe('PharmaMedicationPicker Contract', () => {
     expect(html).toContain('Quizás quisiste decir:')
     expect(html).toContain('Metformina')
     expect(html).toContain('Buscar online')
+  })
+
+  it('renderiza badge ATC/ISP y botón Buscar ficha en chips resueltos sin monografía, omitiéndolo en fichas completas con monografía', () => {
+    const nameOnlyDrug: DrugEntry = {
+      id: 'farmaco-sin-atc',
+      inn: 'Fármaco Nominal',
+      atcCodes: [],
+      synonyms: [],
+      cypRoles: [],
+      acbScore: 0,
+      indications: [],
+      coverage: { hasStructuredIndications: false, hasCypProfile: false },
+      provenance: { source: 'isp_cens' },
+    }
+    const index = createCatalogIndex(
+      mergeCatalogWithIngested(CORE_PHARMA_CATALOG, [nameOnlyDrug]),
+    )
+    const resolution = resolveMedications(['Bicalutamida', 'Atorvastatina', 'Fármaco Nominal'], index)
+
+    const html = renderToStaticMarkup(
+      createElement(PharmaMedicationPicker, {
+        catalogIndex: index,
+        resolution,
+        onAddQueries: () => {},
+        onChooseAmbiguous: () => {},
+        onDiscardAmbiguous: () => {},
+        onEditUnresolved: () => {},
+        onRemoveResolved: () => {},
+        onLookupOnline: () => {},
+      }),
+    )
+
+    expect(html).toContain('data-testid="pharma-chip-lookup-bicalutamida"')
+    expect(html).toContain('Buscar ficha de Bicalutamida')
+    expect(html).toContain('data-testid="pharma-chip-tier-bicalutamida"')
+    expect(html).toContain('>ATC</span>')
+
+    expect(html).toContain('data-testid="pharma-chip-tier-farmaco-sin-atc"')
+    expect(html).toContain('>ISP</span>')
+    expect(html).toContain('data-testid="pharma-chip-lookup-farmaco-sin-atc"')
+    expect(html).toContain('Buscar ficha de Fármaco Nominal')
+
+    expect(html).not.toContain('data-testid="pharma-chip-tier-atorvastatina"')
+    expect(html).not.toContain('data-testid="pharma-chip-lookup-atorvastatina"')
   })
 })
 

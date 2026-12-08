@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react'
 import {
+  classifyDrugCoverage,
   resolveMedications,
   splitPastedMedicationText,
   suggestClosestMedications,
@@ -257,6 +258,9 @@ export function PharmaMedicationPicker({
                     : (item.medication.sourceLabel ?? drug?.inn ?? item.medication.drugId)
               const hasMonograph = Boolean(drug?.monographText || drug?.provenance.referenceUrl)
               const isSelectedMonograph = selectedMonographDrugId === item.medication.drugId
+              const coverageTier = drug ? classifyDrugCoverage(drug) : 'name_only'
+              const lookupTarget = drug?.inn ?? chipLabel
+              const isChipLookingUp = lookingUpQuery === lookupTarget
 
               return (
                 <li
@@ -264,6 +268,19 @@ export function PharmaMedicationPicker({
                   className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ch-accent-soft)] px-2.5 py-1 text-xs text-[var(--ch-accent)]"
                 >
                   <span>{chipLabel}</span>
+                  {coverageTier !== 'full' && (
+                    <span
+                      data-testid={`pharma-chip-tier-${item.medication.drugId}`}
+                      title={
+                        coverageTier === 'atc_only'
+                          ? 'Cobertura parcial por clase WHO ATC'
+                          : 'Solo catálogo nominal ISP; usa Buscar ficha para enriquecer'
+                      }
+                      className="rounded bg-[var(--ch-bg-primary)] px-1 py-0.2 text-[10px] font-semibold uppercase tracking-wide text-[var(--ch-text-muted)]"
+                    >
+                      {coverageTier === 'atc_only' ? 'ATC' : 'ISP'}
+                    </span>
+                  )}
                   {onSelectMonograph && hasMonograph && (
                     <button
                       type="button"
@@ -274,6 +291,19 @@ export function PharmaMedicationPicker({
                       className="cursor-pointer hover:opacity-75"
                     >
                       <BookOpenText className="h-3 w-3" />
+                    </button>
+                  )}
+                  {onLookupOnline && !hasMonograph && (
+                    <button
+                      type="button"
+                      disabled={Boolean(lookingUpQuery)}
+                      onClick={() => onLookupOnline(lookupTarget)}
+                      aria-label={`Buscar ficha de ${chipLabel}`}
+                      data-testid={`pharma-chip-lookup-${item.medication.drugId}`}
+                      title="Buscar ficha clínica online (CIMA / RxNorm / FDA)"
+                      className="cursor-pointer hover:opacity-75 disabled:opacity-50"
+                    >
+                      <Globe className={`h-3 w-3 ${isChipLookingUp ? 'animate-pulse' : ''}`} />
                     </button>
                   )}
                   <button
