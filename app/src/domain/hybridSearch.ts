@@ -60,10 +60,12 @@ export interface FuseHybridParams {
   queryEmbedding?: number[] | null
   filter?: ChunkSearchFilter
   semanticThreshold?: number
+  semanticTopBand?: number
   limit?: number
 }
 
-export const DEFAULT_SEMANTIC_THRESHOLD = 0.72
+export const DEFAULT_SEMANTIC_THRESHOLD = 0.84
+export const DEFAULT_SEMANTIC_TOP_BAND = 0.025
 const RRF_K = 60
 
 export function rankSemanticChunks(
@@ -72,6 +74,7 @@ export function rankSemanticChunks(
   filter?: ChunkSearchFilter,
   threshold = DEFAULT_SEMANTIC_THRESHOLD,
   limit = 30,
+  topBand = DEFAULT_SEMANTIC_TOP_BAND,
 ): SemanticChunkHit[] {
   if (queryEmbedding.length === 0) return []
   const hits: SemanticChunkHit[] = []
@@ -86,7 +89,14 @@ export function rankSemanticChunks(
   }
 
   hits.sort((a, b) => b.similarity - a.similarity)
-  return hits.slice(0, limit)
+  if (hits.length === 0) return []
+
+  const minAccepted =
+    Number.isFinite(topBand) && topBand >= 0
+      ? Math.max(threshold, hits[0]!.similarity - topBand)
+      : threshold
+
+  return hits.filter((hit) => hit.similarity >= minAccepted).slice(0, limit)
 }
 
 function findNormalizedMatchWindow(text: string, tokens: string[]): { start: number; end: number } | null {
@@ -178,6 +188,7 @@ export function fuseAndGroupHybridResults(
     queryEmbedding,
     filter,
     semanticThreshold = DEFAULT_SEMANTIC_THRESHOLD,
+    semanticTopBand = DEFAULT_SEMANTIC_TOP_BAND,
     limit = 20,
   } = params
 
@@ -187,7 +198,7 @@ export function fuseAndGroupHybridResults(
   const lexicalHits = searchChunkIndex(chunkIndex, trimmed, filter, 45)
   const semanticHits =
     queryEmbedding && queryEmbedding.length > 0
-      ? rankSemanticChunks(allChunks, queryEmbedding, filter, semanticThreshold, 35)
+      ? rankSemanticChunks(allChunks, queryEmbedding, filter, semanticThreshold, 35, semanticTopBand)
       : []
 
   const chunkById = new Map(allChunks.map((c) => [c.id, c]))
