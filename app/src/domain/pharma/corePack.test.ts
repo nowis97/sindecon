@@ -23,6 +23,14 @@ describe('CORE_PHARMA_CATALOG', () => {
     for (const rule of CORE_PHARMA_CATALOG.conditionRules) {
       expect(rule.source.trim().length).toBeGreaterThan(0)
     }
+    for (const rule of CORE_PHARMA_CATALOG.startRules) {
+      expect(rule.source.trim().length).toBeGreaterThan(0)
+    }
+
+    // Verify duplication groups and exceptions
+    const groupIds = CORE_PHARMA_CATALOG.duplicationGroups.map((g) => g.id)
+    expect(groupIds).toEqual(['nsaid-systemic', 'acei', 'arb', 'ppi', 'statins'])
+    expect(CORE_PHARMA_CATALOG.duplicationExceptions.length).toBeGreaterThanOrEqual(2)
   })
 
   it('evaluates end-to-end HIV Biktarvy/Prezcobix + comorbidities scenarios cleanly', () => {
@@ -46,6 +54,9 @@ describe('CORE_PHARMA_CATALOG', () => {
 
     // Darunavir + Cobicistat es potenciación PK intencional, no debe generar falsa alerta DDI entre sí
     expect(report.alerts.some((a) => a.id === 'pk-boost-drv-cobi')).toBe(false)
+    // Truvada (TDF/FTC) no debe generar falsa duplicidad ATC en VIH gracias a duplicationExceptions
+    expect(report.polypharmacySummary.duplicateAtcGroups).toEqual([])
+
     // Cobicistat + Simvastatina y + Fluticasona deben alertar como critical/high
     expect(
       report.alerts.some(
@@ -61,5 +72,53 @@ describe('CORE_PHARMA_CATALOG', () => {
           a.involvedDrugIds.includes('fluticasona'),
       ),
     ).toBe(true)
+  })
+
+  it('evaluates renal and pregnancy condition rules and START omission rules correctly', () => {
+    const index = createCoreCatalogIndex()
+
+    // 1. Metformin with eGFR < 30 triggers renal-metformin-egfr-lt30
+    const reportRenal = evaluatePatientRegimen(
+      {
+        conditions: ['t2dm'],
+        clinicalFlags: { eGfr: 25 },
+        medications: [{ drugId: 'metformina' }],
+      },
+      index,
+    )
+    expect(reportRenal.alerts.some((a) => a.id === 'renal-metformin-egfr-lt30')).toBe(true)
+
+    // 2. TDF with eGFR <= 59 triggers hiv-tdf-ckd-warning
+    const reportTdf = evaluatePatientRegimen(
+      {
+        conditions: ['hiv'],
+        clinicalFlags: { eGfr: 45 },
+        medications: [{ drugId: 'tenofovir-disoproxil' }],
+      },
+      index,
+    )
+    expect(reportTdf.alerts.some((a) => a.id === 'hiv-tdf-ckd-warning')).toBe(true)
+
+    // 3. Efavirenz in pregnancy triggers pregnancy-efavirenz-check
+    const reportPreg = evaluatePatientRegimen(
+      {
+        conditions: ['hiv'],
+        clinicalFlags: { pregnant: true },
+        medications: [{ drugId: 'efavirenz' }],
+      },
+      index,
+    )
+    expect(reportPreg.alerts.some((a) => a.id === 'pregnancy-efavirenz-check')).toBe(true)
+
+    // 4. HIV without ART triggers start-hiv-art-coverage omission alert
+    const reportStart = evaluatePatientRegimen(
+      {
+        conditions: ['hiv'],
+        clinicalFlags: {},
+        medications: [],
+      },
+      index,
+    )
+    expect(reportStart.indicationAudit.missingStartTherapies.some((m) => m.ruleId === 'start-hiv-art-coverage')).toBe(true)
   })
 })
