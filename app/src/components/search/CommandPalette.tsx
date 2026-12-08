@@ -4,6 +4,7 @@ import {
   Search,
   Camera,
   Sparkles,
+  Pill,
   FilePlus,
   FolderPlus,
   SunMoon,
@@ -37,6 +38,7 @@ export interface CommandPaletteProps {
   onOpenCreatePrompt: (kind: 'folder' | 'article') => void
   onOpenQuickCapture: () => void
   onOpenSmartImport?: () => void
+  onOpenPharmaCheck?: () => void
   onToggleTheme: () => void
   onGoHome: () => void
   onGoInbox: () => void
@@ -82,6 +84,7 @@ function CommandPaletteDialog({
   onOpenCreatePrompt,
   onOpenQuickCapture,
   onOpenSmartImport,
+  onOpenPharmaCheck,
   onToggleTheme,
   onGoHome,
   onGoInbox,
@@ -129,6 +132,20 @@ function CommandPaletteDialog({
           onOpenSmartImport?.()
         },
       },
+      ...(onOpenPharmaCheck
+        ? [
+            {
+              id: 'action-pharma-check',
+              type: 'action' as const,
+              title: 'Revisar interacciones de fármacos',
+              icon: <Pill className="h-4 w-4 text-[var(--ch-accent)]" />,
+              run: () => {
+                onClose()
+                onOpenPharmaCheck()
+              },
+            },
+          ]
+        : []),
       {
         id: 'action-new-article',
         type: 'action',
@@ -185,6 +202,7 @@ function CommandPaletteDialog({
       onOpenCreatePrompt,
       onOpenQuickCapture,
       onOpenSmartImport,
+      onOpenPharmaCheck,
       onToggleTheme,
       onGoHome,
       onGoInbox,

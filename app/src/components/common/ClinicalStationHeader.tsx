@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react'
-import { CalendarDays, Layers, Lock, Moon, ShieldCheck, Smartphone, Sun } from 'lucide-react'
+import { CalendarDays, Layers, Lock, Moon, Pill, ShieldCheck, Smartphone, Sun } from 'lucide-react'
 import type { Theme } from '../../hooks/useTheme'
 import { getSyncStatusDetails, type SyncProgress, type SyncState } from '../../pwa/syncEngine'
 
@@ -14,6 +14,7 @@ export interface ClinicalStationHeaderProps {
   onOpenSecuritySettings?: () => void
   onLockTerminal?: () => void
   onOpenDecks?: () => void
+  onOpenPharmaCheck?: () => void
   isGoogleConnected?: boolean
   isGoogleSessionExpired?: boolean
   googleHasPendingChanges?: boolean
@@ -82,6 +83,7 @@ export function ClinicalStationHeader({
   onOpenSecuritySettings,
   onLockTerminal,
   onOpenDecks,
+  onOpenPharmaCheck,
   isGoogleConnected = false,
   isGoogleSessionExpired = false,
   googleHasPendingChanges = false,
@@ -203,6 +205,19 @@ export function ClinicalStationHeader({
           >
             <Layers className="w-3.5 h-3.5" />
             <span>Mazos</span>
+          </button>
+        )}
+
+        {onOpenPharmaCheck && (
+          <button
+            type="button"
+            data-testid="header-pharma-btn"
+            onClick={onOpenPharmaCheck}
+            className={HEADER_ACTION_BTN_CLASS}
+            title="Revisar interacciones y polifarmacia de un esquema"
+          >
+            <Pill className="w-3.5 h-3.5" />
+            <span>Fármacos</span>
           </button>
         )}
 

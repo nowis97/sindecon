@@ -66,6 +66,23 @@ describe('Dashboard Component Contract', () => {
     expect(html).toContain('Mazos')
   })
 
+  it('muestra el acceso a Fármacos en la cabecera cuando se pasa onOpenPharmaCheck', () => {
+    const html = renderToStaticMarkup(
+      createElement(Dashboard, {
+        nodes: [],
+        templates: [],
+        onSelectArticle: () => {},
+        onOpenQuickCapture: () => {},
+        onCreateNode: () => {},
+        onCreateFromTemplate: () => {},
+        onOpenPharmaCheck: () => {},
+      }),
+    )
+
+    expect(html).toContain('data-testid="header-pharma-btn"')
+    expect(html).toContain('Fármacos')
+  })
+
   it('acepta props opcionales de Google Calendar y renderiza CalendarGuardCard y botón Agenda en cabecera', () => {
     let calendarOpened = false
     let quickCreated = false
