@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mergeCatalogWithIngested, createCatalogIndex } from './catalog'
 import { CORE_PHARMA_CATALOG, createCoreCatalogIndex } from './corePack'
 import { evaluatePatientRegimen } from './engine'
+import { PSYCHIATRY_GERIATRICS_DRUGS } from './packs/psychiatryGeriatrics'
 import { resolveMedications } from './resolver'
 import type { DrugEntry } from './types'
 
@@ -348,5 +349,17 @@ describe('CORE_PHARMA_CATALOG', () => {
         'hidroclorotiazida',
       ]),
     )
+  })
+
+  it('expone los 24 fármacos curados de psiquiatría, geriatría y neurología con ATC y perfiles clínicos', () => {
+    expect(PSYCHIATRY_GERIATRICS_DRUGS.length).toBe(24)
+    expect(new Set(PSYCHIATRY_GERIATRICS_DRUGS.map((d) => d.id)).size).toBe(24)
+    for (const drug of PSYCHIATRY_GERIATRICS_DRUGS) {
+      expect(drug.atcCodes.length).toBeGreaterThan(0)
+      expect(drug.indications.length).toBeGreaterThan(0)
+      expect(drug.provenance.source).toBe('core')
+      expect(drug.coverage.hasCypProfile).toBe(true)
+      expect(drug.coverage.hasStructuredIndications).toBe(true)
+    }
   })
 })
