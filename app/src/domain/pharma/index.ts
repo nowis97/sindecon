@@ -65,9 +65,11 @@ export {
 
 export {
   suggestMedications,
+  suggestClosestMedications,
   splitPastedMedicationText,
   resolvePastedText,
   parseOptionalNumber,
   buildPatientContext,
+  formatClinicalSummary,
 } from './input'
-export type { PatientContextParts, PharmaSuggestion } from './input'
+export type { PatientContextParts, PharmaSuggestion, PharmaTriState } from './input'

@@ -1,6 +1,16 @@
-import { normalizePharmaText, type CatalogIndex } from './catalog'
+import { normalizePharmaText, stripTrailingDosageText, type CatalogIndex } from './catalog'
+import type { MissingFlag, UncoveredRule } from './coverage'
 import { resolveMedications } from './resolver'
-import type { PatientContext, PatientMedicationInput, ResolutionResult } from './types'
+import type {
+  AlertSeverity,
+  DrugEntry,
+  EvaluationReport,
+  PatientContext,
+  PatientMedicationInput,
+  ResolutionResult,
+} from './types'
+
+export type PharmaTriState = '' | 'yes' | 'no'
 
 export interface PharmaSuggestion {
   kind: 'drug' | 'combination'
@@ -16,8 +26,8 @@ export interface PatientContextParts {
   ageYears: string
   eGfr: string
   qtcMs: string
-  pregnant: boolean
-  breastfeeding: boolean
+  pregnant: PharmaTriState | boolean
+  breastfeeding: PharmaTriState | boolean
   childPugh: '' | 'A' | 'B' | 'C'
 }
 
@@ -128,6 +138,182 @@ function parseNonNegativeNumber(raw: string): number | undefined {
   return value !== undefined && value >= 0 ? value : undefined
 }
 
+function resolveTriStateFlag(value: PharmaTriState | boolean): boolean | undefined {
+  if (value === true || value === 'yes') return true
+  if (value === false || value === 'no') return false
+  return undefined
+}
+
+function damerauLevenshtein(a: string, b: string, maxDist: number): number {
+  const lenA = a.length
+  const lenB = b.length
+  if (Math.abs(lenA - lenB) > maxDist) return maxDist + 1
+  if (a === b) return 0
+
+  let prev2 = new Array<number>(lenB + 1).fill(0)
+  let prev = Array.from({ length: lenB + 1 }, (_, j) => j)
+  let curr = new Array<number>(lenB + 1).fill(0)
+
+  for (let i = 1; i <= lenA; i += 1) {
+    curr[0] = i
+    let rowMin = curr[0]
+    for (let j = 1; j <= lenB; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      let best = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        best = Math.min(best, prev2[j - 2] + 1)
+      }
+      curr[j] = best
+      if (best < rowMin) rowMin = best
+    }
+    if (rowMin > maxDist) return maxDist + 1
+    const nextPrev2 = prev2
+    prev2 = prev
+    prev = curr
+    curr = nextPrev2
+  }
+
+  return prev[lenB]
+}
+
+/**
+ * Sugiere coincidencias cercanas en el catálogo para entradas con posibles errores tipográficos,
+ * sin resolverlas automáticamente.
+ */
+export function suggestClosestMedications(
+  query: string,
+  catalogIndex: CatalogIndex,
+  limit = 3,
+): PharmaSuggestion[] {
+  if (limit <= 0) return []
+  const key = stripTrailingDosageText(normalizePharmaText(query))
+  if (key.length < 3) return []
+
+  const maxDist = key.length >= 7 ? 2 : 1
+  const candidates: Array<{ distance: number; lenDiff: number; suggestion: PharmaSuggestion }> = []
+
+  for (const [indexedName, drugs] of catalogIndex.drugsByNormalizedName.entries()) {
+    if (indexedName.length < 3) continue
+    const distance = damerauLevenshtein(key, indexedName, maxDist)
+    if (distance > maxDist) continue
+    const lenDiff = Math.abs(indexedName.length - key.length)
+    for (const drug of drugs) {
+      candidates.push({
+        distance,
+        lenDiff,
+        suggestion: {
+          kind: 'drug',
+          drugId: drug.id,
+          label: drug.inn,
+          subtitle: drug.atcCodes[0],
+        },
+      })
+    }
+  }
+
+  for (const [indexedName, combos] of catalogIndex.combosByNormalizedName.entries()) {
+    if (indexedName.length < MIN_INDEXED_NAME) continue
+    const distance = damerauLevenshtein(key, indexedName, maxDist)
+    if (distance > maxDist) continue
+    const lenDiff = Math.abs(indexedName.length - key.length)
+    for (const combo of combos) {
+      candidates.push({
+        distance,
+        lenDiff,
+        suggestion: {
+          kind: 'combination',
+          comboId: combo.id,
+          label: combo.displayName,
+          subtitle: combo.atcCode,
+        },
+      })
+    }
+  }
+
+  candidates.sort(
+    (a, b) =>
+      a.distance - b.distance ||
+      a.lenDiff - b.lenDiff ||
+      a.suggestion.label.localeCompare(b.suggestion.label),
+  )
+
+  const seen = new Set<string>()
+  const unique: PharmaSuggestion[] = []
+  for (const item of candidates) {
+    const k = suggestionKey(item.suggestion)
+    if (seen.has(k)) continue
+    seen.add(k)
+    unique.push(item.suggestion)
+    if (unique.length >= limit) break
+  }
+
+  return unique
+}
+
+const SUMMARY_FLAG_LABEL: Record<MissingFlag, string> = {
+  ageYears: 'edad',
+  eGfr: 'eGFR',
+  childPugh: 'Child-Pugh',
+  pregnant: 'embarazo',
+  breastfeeding: 'lactancia',
+  qtcMs: 'QTc',
+}
+
+const SUMMARY_SEVERITY_LABEL: Record<AlertSeverity, string> = {
+  critical: 'Crítica',
+  high: 'Alta',
+  moderate: 'Moderada',
+  info: 'Informativa',
+}
+
+/**
+ * Formatea un resumen clínico anónimo en texto plano listo para copiar a ficha o evolución.
+ */
+export function formatClinicalSummary(parts: {
+  resolvedDrugs: readonly DrugEntry[]
+  conditionLabels: readonly string[]
+  report: EvaluationReport
+  uncoveredRules: readonly UncoveredRule[]
+  unresolvedQueries: readonly string[]
+}): string {
+  const lines: string[] = ['Revisión farmacoterapéutica SINDECON (sesión anónima)']
+  const uniqueDrugs = Array.from(new Map(parts.resolvedDrugs.map((d) => [d.id, d.inn])).values())
+  lines.push(`Esquema (${uniqueDrugs.length} principios activos): ${uniqueDrugs.join(', ') || 'ninguno'}`)
+
+  if (parts.conditionLabels.length > 0) {
+    lines.push(`Condiciones activas: ${parts.conditionLabels.join(', ')}`)
+  }
+
+  const priorityAlerts = parts.report.alerts.filter(
+    (a) => a.severity === 'critical' || a.severity === 'high' || a.severity === 'moderate',
+  )
+  if (priorityAlerts.length > 0) {
+    lines.push(`Alertas (${priorityAlerts.length}):`)
+    for (const alert of priorityAlerts) {
+      lines.push(
+        `- [${SUMMARY_SEVERITY_LABEL[alert.severity]}] ${alert.title}: ${alert.recommendedAction}`,
+      )
+    }
+  } else {
+    lines.push('Alertas críticas/altas/moderadas: ninguna detectada en catálogo actual.')
+  }
+
+  if (parts.uncoveredRules.length > 0) {
+    const missingFlags = Array.from(
+      new Set(parts.uncoveredRules.map((u) => SUMMARY_FLAG_LABEL[u.missingFlag])),
+    )
+    lines.push(
+      `Parámetros clínicos pendientes (${parts.uncoveredRules.length} reglas): falta ${missingFlags.join(', ')}.`,
+    )
+  }
+
+  if (parts.unresolvedQueries.length > 0) {
+    lines.push(`No reconocidos (sin evaluar): ${parts.unresolvedQueries.join(', ')}.`)
+  }
+
+  return lines.join('\n')
+}
+
 /**
  * Construye el perfil anónimo del paciente a partir del estado del formulario.
  */
@@ -144,8 +330,8 @@ export function buildPatientContext(parts: PatientContextParts): PatientContext 
       eGfr: parseNonNegativeNumber(parts.eGfr),
       childPugh: parts.childPugh === '' ? undefined : parts.childPugh,
       qtcMs: parseNonNegativeNumber(parts.qtcMs),
-      pregnant: parts.pregnant,
-      breastfeeding: parts.breastfeeding,
+      pregnant: resolveTriStateFlag(parts.pregnant),
+      breastfeeding: resolveTriStateFlag(parts.breastfeeding),
     },
   }
 }
