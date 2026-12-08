@@ -219,4 +219,146 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
     await expect(reopenedModal.getByTestId('pharma-report-empty')).toBeVisible()
     await expect(reopenedModal.getByTestId('pharma-resolved-list')).toHaveCount(0)
   })
+
+  test('evalúa Core Pack v2 (Warfarina + Cotrimoxazol) y reactividad tri-estado de embarazo', async ({
+    page,
+  }) => {
+    await onboardCleanSession(page)
+    await page.getByTestId('header-pharma-btn').click()
+
+    const dialog = page.getByRole('dialog')
+    const medInput = dialog.getByTestId('pharma-medication-input')
+    await medInput.fill('Warfarina')
+    await medInput.press('Enter')
+    await medInput.fill('Cotrimoxazol')
+    await medInput.press('Enter')
+
+    const highSection = dialog.getByTestId('pharma-alerts-high')
+    await expect(highSection).toBeVisible()
+    await expect(highSection).toContainText('Fármacos: Warfarina, Trimetoprim / Sulfametoxazol')
+
+    // Tri-estado por defecto ('') advierte explícitamente que falta descartar embarazo
+    const pregnantSelect = dialog.getByTestId('pharma-pregnant-select')
+    await expect(pregnantSelect).toHaveValue('')
+    await expect(dialog.getByTestId('pharma-coverage')).toContainText('Sin embarazo:')
+
+    // Al seleccionar 'yes' se dispara la alerta crítica teratogénica y desaparece Sin embarazo
+    await pregnantSelect.selectOption('yes')
+    const criticalSection = dialog.getByTestId('pharma-alerts-critical')
+    await expect(criticalSection).toBeVisible()
+    await expect(criticalSection).toContainText('Warfarina durante el embarazo')
+    await expect(criticalSection).toContainText('Fármacos: Warfarina')
+    await expect(dialog.getByTestId('pharma-coverage')).toHaveCount(0)
+
+    // Al descartar ('no') desaparece la alerta crítica de embarazo sin dejar pendiente
+    await pregnantSelect.selectOption('no')
+    await expect(dialog.getByTestId('pharma-alerts-critical')).toHaveCount(0)
+    await expect(dialog.getByTestId('pharma-coverage')).toHaveCount(0)
+  })
+
+  test('asiste errores tipográficos con sugerencias difusas y soporta navegación por teclado', async ({
+    page,
+  }) => {
+    await onboardCleanSession(page)
+    await page.getByTestId('header-pharma-btn').click()
+
+    const dialog = page.getByRole('dialog')
+    const medInput = dialog.getByTestId('pharma-medication-input')
+
+    await medInput.fill('metfomina')
+    await medInput.press('Enter')
+    const unresolved = dialog.getByTestId('pharma-unresolved-list')
+    await expect(unresolved).toContainText('Quizás quisiste decir:')
+    await unresolved.getByRole('button', { name: 'Metformina', exact: true }).click()
+
+    await expect(dialog.getByTestId('pharma-unresolved-list')).toHaveCount(0)
+    await expect(dialog.getByTestId('pharma-resolved-list')).toContainText(/Metformina/i)
+
+    // Navegación con ArrowDown + Enter en el autocompletado
+    await medInput.fill('ibup')
+    await expect(dialog.getByTestId('pharma-suggestions')).toBeVisible()
+    await medInput.press('ArrowDown')
+    await medInput.press('Enter')
+    await expect(dialog.getByTestId('pharma-resolved-list')).toContainText('Ibuprofeno')
+  })
+
+  test('importa CSV ISP en Dexie, busca online vía proxy CIMA simulado y abre visor de monografía', async ({
+    page,
+  }) => {
+    await page.route(/\/api\/pharma\/cima\/medicamentos(\?|$)/, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ resultados: [{ nregistro: '80259' }] }),
+      })
+    })
+    await page.route(/\/api\/pharma\/cima\/medicamento(\?|$)/, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          nregistro: '80259',
+          nombre: 'LYRICA 75 mg CAPSULAS DURAS',
+          vtm: { nombre: 'PREGABALINA' },
+          atcs: [{ codigo: 'N02BF02' }],
+          secciones: [{ titulo: 'Indicaciones terapéuticas' }, { titulo: 'Contraindicaciones' }],
+        }),
+      })
+    })
+    await page.route('https://rxnav.nlm.nih.gov/**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ idGroup: {} }),
+      })
+    })
+    await page.route('https://api.fda.gov/**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ results: [] }),
+      })
+    })
+
+    await onboardCleanSession(page)
+    await page.getByTestId('header-pharma-btn').click()
+    const dialog = page.getByRole('dialog')
+
+    // 1. Importación CSV ISP local (persistida en Dexie v7)
+    await dialog.getByTestId('pharma-csv-input').setInputFiles({
+      name: 'isp-muestra.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('Producto;Principio Activo\nCardioX;Propranolol', 'utf8'),
+    })
+    await expect(dialog.getByTestId('pharma-cache-badge')).toContainText('1 fármacos')
+
+    // Cerrar y reabrir para confirmar persistencia del caché ISP en IndexedDB
+    await dialog.getByRole('button', { name: 'Cerrar' }).click()
+    await expect(dialog).toBeHidden()
+    await page.getByTestId('header-pharma-btn').click()
+
+    const reopened = page.getByRole('dialog')
+    await expect(reopened.getByTestId('pharma-cache-badge')).toContainText('1 fármacos')
+    await reopened.getByTestId('pharma-medication-input').fill('CardioX')
+    await reopened.getByTestId('pharma-medication-input').press('Enter')
+    await expect(reopened.getByTestId('pharma-resolved-list')).toContainText('CardioX')
+
+    // 2. Búsqueda online explícita sobre fármaco externo + visor de monografía
+    await reopened.getByTestId('pharma-medication-input').fill('pregabalina')
+    await reopened.getByTestId('pharma-medication-input').press('Enter')
+    await expect(reopened.getByLabel('Corregir pregabalina')).toHaveValue('pregabalina')
+
+    await reopened.getByTestId('pharma-lookup-0').click()
+    await expect(reopened.getByTestId('pharma-unresolved-list')).toHaveCount(0)
+    await expect(reopened.getByTestId('pharma-resolved-list')).toContainText(/Pregabalina/i)
+
+    await reopened.getByRole('button', { name: /Ver ficha de/i }).click()
+    const monograph = reopened.getByTestId('pharma-monograph-panel')
+    await expect(monograph).toBeVisible()
+    await expect(monograph).toContainText('CIMA AEMPS')
+    await expect(monograph).toContainText('N02BF02')
+
+    await reopened.getByTestId('pharma-clear-cache-btn').click()
+    await expect(reopened.getByTestId('pharma-cache-badge')).toHaveCount(0)
+  })
 })
