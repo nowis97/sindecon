@@ -246,7 +246,9 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
     await pregnantSelect.selectOption('yes')
     const criticalSection = dialog.getByTestId('pharma-alerts-critical')
     await expect(criticalSection).toBeVisible()
-    await expect(criticalSection).toContainText('Warfarina durante el embarazo')
+    await expect(criticalSection).toContainText(
+      'Antagonista de vitamina K (Warfarina/Acenocumarol) durante el embarazo',
+    )
     await expect(criticalSection).toContainText('Fármacos: Warfarina')
     await expect(dialog.getByTestId('pharma-coverage')).toHaveCount(0)
 
@@ -348,7 +350,7 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
     await expect(dialog.getByTestId('pharma-cache-badge')).toContainText('1 fármacos')
 
     // Cerrar y reabrir para confirmar persistencia en IndexedDB (Dexie v7)
-    await dialog.getByRole('button', { name: 'Cerrar' }).click()
+    await dialog.getByRole('button', { name: 'Cerrar', exact: true }).click()
     await expect(dialog).toBeHidden()
     await page.getByTestId('header-pharma-btn').click()
 
@@ -366,5 +368,121 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
 
     await reopened.getByTestId('pharma-clear-cache-btn').click()
     await expect(reopened.getByTestId('pharma-cache-badge')).toHaveCount(0)
+  })
+
+  test('evalúa Core Pack v3 offline con Acebron (Acenocumarol) + Celecoxib y embarazo sin llamadas de red', async ({
+    page,
+  }) => {
+    await onboardCleanSession(page)
+    await page.getByTestId('header-pharma-btn').click()
+
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await page.waitForLoadState('networkidle')
+
+    const modalRequests: string[] = []
+    page.on('request', (req) => modalRequests.push(req.url()))
+    await page.context().setOffline(true)
+
+    const medInput = dialog.getByTestId('pharma-medication-input')
+    await medInput.fill('Acebron')
+    await medInput.press('Enter')
+    await medInput.fill('Celecoxib')
+    await medInput.press('Enter')
+
+    const resolvedList = dialog.getByTestId('pharma-resolved-list')
+    await expect(resolvedList).toContainText('Acebron')
+    await expect(resolvedList).toContainText('Celecoxib')
+
+    const highSection = dialog.getByTestId('pharma-alerts-high')
+    await expect(highSection).toBeVisible()
+    await expect(highSection).toContainText('Fármacos: Acenocumarol, Celecoxib')
+
+    await dialog.getByTestId('pharma-pregnant-select').selectOption('yes')
+    const criticalSection = dialog.getByTestId('pharma-alerts-critical')
+    await expect(criticalSection).toBeVisible()
+    await expect(criticalSection).toContainText(
+      'Antagonista de vitamina K (Warfarina/Acenocumarol) durante el embarazo',
+    )
+    await expect(criticalSection).toContainText('Fármacos: Acenocumarol')
+    expect(modalRequests).toEqual([])
+  })
+
+  test('muestra badge ATC sobre fármaco ISP-only (Bicalutamida), enriquece chip vía CIMA, persiste en Dexie v7 y limpia caché', async ({
+    page,
+  }) => {
+    await page.route(/\/api\/pharma\/cima\/medicamentos(\?|$)/, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ resultados: [{ nregistro: '62345' }] }),
+      })
+    })
+    await page.route(/\/api\/pharma\/cima\/medicamento(\?|$)/, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          nregistro: '62345',
+          nombre: 'CASODEX 50 mg COMPRIMIDOS RECUBIERTOS CON PELICULA',
+          vtm: { nombre: 'BICALUTAMIDA' },
+          atcs: [{ codigo: 'L02BB03' }],
+          secciones: [{ titulo: 'Indicaciones terapéuticas' }, { titulo: 'Contraindicaciones' }],
+        }),
+      })
+    })
+    await page.route('https://rxnav.nlm.nih.gov/**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ idGroup: {} }),
+      })
+    })
+    await page.route('https://api.fda.gov/**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ results: [] }),
+      })
+    })
+
+    await onboardCleanSession(page)
+    await page.getByTestId('header-pharma-btn').click()
+    const dialog = page.getByRole('dialog')
+
+    await dialog.getByTestId('pharma-medication-input').fill('Bicalutamida')
+    await dialog.getByTestId('pharma-medication-input').press('Enter')
+
+    await expect(dialog.getByTestId('pharma-resolved-list')).toContainText('Bicalutamida')
+    await expect(dialog.getByTestId('pharma-chip-tier-bicalutamida')).toHaveText('ATC')
+
+    const chipLookupBtn = dialog.getByTestId('pharma-chip-lookup-bicalutamida')
+    await expect(chipLookupBtn).toBeVisible()
+    await chipLookupBtn.click()
+
+    await expect(dialog.getByTestId('pharma-chip-lookup-bicalutamida')).toHaveCount(0)
+    await expect(dialog.getByRole('button', { name: 'Ver ficha de Bicalutamida' })).toBeVisible()
+    await expect(dialog.getByTestId('pharma-cache-badge')).toContainText('1 fármacos')
+
+    await dialog.getByRole('button', { name: 'Ver ficha de Bicalutamida' }).click()
+    const monograph = dialog.getByTestId('pharma-monograph-panel')
+    await expect(monograph).toBeVisible()
+    await expect(monograph).toContainText('CIMA AEMPS')
+    await expect(monograph).toContainText('L02BB03')
+
+    // Cerrar y reabrir para confirmar persistencia en IndexedDB (Dexie v7)
+    await dialog.getByRole('button', { name: 'Cerrar', exact: true }).click()
+    await expect(dialog).toBeHidden()
+    await page.getByTestId('header-pharma-btn').click()
+
+    const reopened = page.getByRole('dialog')
+    await expect(reopened.getByTestId('pharma-cache-badge')).toContainText('1 fármacos')
+    await reopened.getByTestId('pharma-medication-input').fill('Bicalutamida')
+    await reopened.getByTestId('pharma-medication-input').press('Enter')
+    await expect(reopened.getByRole('button', { name: 'Ver ficha de Bicalutamida' })).toBeVisible()
+
+    await reopened.getByTestId('pharma-clear-cache-btn').click()
+    await expect(reopened.getByTestId('pharma-cache-badge')).toHaveCount(0)
+    await expect(reopened.getByTestId('pharma-chip-lookup-bicalutamida')).toBeVisible()
   })
 })
