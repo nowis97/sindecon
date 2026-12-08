@@ -2,6 +2,7 @@ import { db } from './db'
 import { createNode, newId } from './nodes'
 import { saveArticle } from './articles'
 import { setAssetOwner } from './assets'
+import { syncArticleSearchChunks } from './searchIndex'
 
 export interface SavePdfArticleInput {
   file: File | Blob
@@ -42,6 +43,11 @@ export async function savePdfAsArticle(
 
   await setAssetOwner(assetId, node.id)
   await saveArticle(node.id, `[pdf](asset://${assetId})`)
+  try {
+    await syncArticleSearchChunks(node.id)
+  } catch {
+    // No bloquear guardado del PDF si falla extracción textual
+  }
 
   return {
     nodeId: node.id,

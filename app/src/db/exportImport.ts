@@ -2,6 +2,7 @@ import JSZip from 'jszip'
 import { db } from './db'
 import type { NodeRow, ArticleRow, AssetRow } from './db'
 import { deduplicateSystemNodes } from './nodes'
+import { reconcileSearchChunks } from './searchIndex'
 import { mergeDatabase, type DbSnapshot, type MergeReport } from '../domain/merge'
 import { pathTo } from '../domain/tree'
 import {
@@ -352,5 +353,6 @@ export async function importFromZip(
   }
 
   await deduplicateSystemNodes()
+  await reconcileSearchChunks()
   return report
 }

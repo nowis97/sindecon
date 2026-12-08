@@ -1,5 +1,6 @@
 import { db, type NodeRow, type NodeKind, type SystemMarker } from './db'
 import { canMove, collectDescendantIds, sortNodesBy } from '../domain/tree'
+import { deleteSearchChunksForNodes, syncSubtreeSpecialtyForMove } from './searchIndex'
 
 export function newId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -202,6 +203,7 @@ export async function moveNode(id: string, newParentId: string | null): Promise<
     order: siblings.length,
     updated_at: Date.now(),
   })
+  await syncSubtreeSpecialtyForMove(id)
 }
 
 /**
@@ -217,6 +219,7 @@ export async function deleteNodeCascade(id: string): Promise<number> {
       await db.nodes.update(nid, { deleted_at: now, updated_at: now })
     }
   })
+  await deleteSearchChunksForNodes(ids)
   return ids.length
 }
 

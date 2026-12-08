@@ -1,4 +1,5 @@
 import { db, type ArticleRow } from './db'
+import { syncArticleSearchChunks } from './searchIndex'
 
 /**
  * Upsert del cuerpo Markdown (put para tolerar el row vacío que crea
@@ -28,5 +29,6 @@ export async function saveArticle(
       if (a && a.node_id !== nodeId) await db.assets.update(id, { node_id: nodeId })
     }),
   )
+  await syncArticleSearchChunks(nodeId)
   return row
 }
