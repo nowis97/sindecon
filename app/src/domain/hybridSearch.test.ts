@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildChunkIndex, type IndexedChunk } from './search'
+import { buildChunkIndex } from './search'
 import {
   buildHighlightedSnippet,
   fuseAndGroupHybridResults,
