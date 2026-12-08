@@ -31,7 +31,21 @@ describe('CORE_PHARMA_CATALOG', () => {
 
     // Verify duplication groups and exceptions
     const groupIds = CORE_PHARMA_CATALOG.duplicationGroups.map((g) => g.id)
-    expect(groupIds).toEqual(['nsaid-systemic', 'acei', 'arb', 'ppi', 'statins'])
+    expect(groupIds).toEqual(
+      expect.arrayContaining([
+        'nsaid-systemic',
+        'acei',
+        'arb',
+        'ppi',
+        'statins',
+        'ssri',
+        'sulfonylureas',
+        'systemic-corticosteroids',
+      ]),
+    )
+    expect(CORE_PHARMA_CATALOG.version).toBe('2.0.0-core')
+    expect(CORE_PHARMA_CATALOG.drugs.length).toBeGreaterThanOrEqual(65)
+    expect(CORE_PHARMA_CATALOG.combinations.length).toBeGreaterThanOrEqual(10)
     expect(CORE_PHARMA_CATALOG.duplicationExceptions.length).toBeGreaterThanOrEqual(2)
   })
 
@@ -213,5 +227,103 @@ describe('CORE_PHARMA_CATALOG', () => {
       'emtricitabina',
       'tenofovir-disoproxil',
     ])
+  })
+
+  it('keeps Core Pack v2 referentially consistent (unique rule ids, valid drugId targets, matching ATC prefixes)', () => {
+    const drugIds = new Set(CORE_PHARMA_CATALOG.drugs.map((d) => d.id))
+    const allAtc = CORE_PHARMA_CATALOG.drugs.flatMap((d) => d.atcCodes.map((c) => c.toUpperCase()))
+
+    const ruleIds = [
+      ...CORE_PHARMA_CATALOG.pairRules.map((r) => r.id),
+      ...CORE_PHARMA_CATALOG.conditionRules.map((r) => r.id),
+      ...CORE_PHARMA_CATALOG.startRules.map((r) => r.id),
+    ]
+    expect(new Set(ruleIds).size).toBe(ruleIds.length)
+
+    const targets = [
+      ...CORE_PHARMA_CATALOG.pairRules.flatMap((r) => [r.targetA, r.targetB]),
+      ...CORE_PHARMA_CATALOG.conditionRules.map((r) => r.target),
+      ...CORE_PHARMA_CATALOG.startRules.flatMap((r) => r.expectedAnyOf),
+    ]
+    for (const target of targets) {
+      if ('drugId' in target) {
+        expect(drugIds.has(target.drugId)).toBe(true)
+      } else {
+        expect(allAtc.some((code) => code.startsWith(target.atcPrefix.toUpperCase()))).toBe(true)
+      }
+    }
+  })
+
+  it('evaluates Core Pack v2 acute, antimicrobial, and chronic clinical rules accurately', () => {
+    const index = createCoreCatalogIndex()
+    const run = (
+      queries: string[],
+      conditions: string[],
+      clinicalFlags: Parameters<typeof evaluatePatientRegimen>[0]['clinicalFlags'] = {},
+    ) => {
+      const resolution = resolveMedications(queries, index)
+      expect(resolution.unresolved).toEqual([])
+      expect(resolution.ambiguous).toEqual([])
+      return evaluatePatientRegimen(
+        {
+          conditions,
+          clinicalFlags,
+          medications: resolution.resolved.map((r) => r.medication),
+        },
+        index,
+      )
+    }
+
+    // 1. Warfarina + cotrimoxazol: interacción mayor (CYP2C9 / INR)
+    const warfarinCotri = run(['Warfarina', 'Cotrimoxazol'], ['atrial_fibrillation'])
+    const warfarinAlert = warfarinCotri.alerts.find((a) => a.id === 'ddi-warfarin-cotrimoxazole')
+    expect(warfarinAlert?.severity).toBe('high')
+    expect(warfarinAlert?.involvedDrugIds.sort()).toEqual(['trimetoprim-sulfametoxazol', 'warfarina'])
+
+    // 2. Evotaz (atazanavir + cobicistat) es potenciación intencional, pero cobicistat + simvastatina es crítico
+    const evotazSimva = run(['Evotaz', 'Simvastatina'], ['hiv', 'dyslipidemia'])
+    expect(
+      evotazSimva.alerts.some((a) => a.id === 'cyp-inh-CYP3A4-atazanavir::cobicistat'),
+    ).toBe(false)
+    expect(evotazSimva.polypharmacySummary.duplicateAtcGroups).toEqual([])
+    expect(
+      evotazSimva.alerts.find((a) => a.id === 'ddi-simvastatin-cobicistat')?.severity,
+    ).toBe('critical')
+
+    // 3. Nitrofurantoína con eGFR < 30
+    const nitro = run(['Nitrofurantoína'], ['uti'], { eGfr: 25 })
+    expect(nitro.alerts.some((a) => a.id === 'renal-nitrofurantoin-egfr-lt30')).toBe(true)
+
+    // 4. Valproato en embarazo es crítico
+    const valproate = run(['Valproato'], ['epilepsy'], { pregnant: true })
+    expect(
+      valproate.alerts.find((a) => a.id === 'pregnancy-valproate-teratogenic')?.severity,
+    ).toBe('critical')
+
+    // 5. Dolutegravir + cationes polivalentes (hierro oral)
+    const dtgIron = run(['Dolutegravir', 'Fierro oral'], ['hiv'])
+    expect(dtgIron.alerts.some((a) => a.id === 'ddi-dolutegravir-cations')).toBe(true)
+
+    // 6. Tramadol + ISRS (sertralina)
+    const tramadolSsri = run(['Tramadol', 'Sertralina'], ['pain', 'depression'])
+    expect(tramadolSsri.alerts.some((a) => a.id === 'ddi-tramadol-ssri')).toBe(true)
+
+    // 7. Amiodarona + levofloxacino: riesgo aditivo QT
+    const qt = run(['Amiodarona', 'Levofloxacino'], ['atrial_fibrillation', 'respiratory_infection'], {
+      qtcMs: 490,
+    })
+    expect(qt.alerts.some((a) => a.id === 'qt-prolongation-risk')).toBe(true)
+
+    // 8. AAS + clopidogrel en SCA no genera falsa duplicidad ATC (doble antiagregación)
+    const dapt = run(['AAS', 'Clopidogrel'], ['acs'])
+    expect(dapt.polypharmacySummary.duplicateAtcGroups).toEqual([])
+
+    // 9. Fibrilación auricular sin anticoagulación dispara omisión START
+    const afOmission = run(['Digoxina'], ['atrial_fibrillation'])
+    expect(
+      afOmission.indicationAudit.missingStartTherapies.some(
+        (m) => m.ruleId === 'start-af-anticoagulation',
+      ),
+    ).toBe(true)
   })
 })
