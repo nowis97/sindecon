@@ -275,4 +275,44 @@ describe('db/searchIndex incremental', () => {
     expect(warnSpy).toHaveBeenCalled()
     expect(querySpy).toHaveBeenCalledTimes(1)
   })
+
+  it('incluye el título del artículo en el texto enviado a embeddings sin duplicar si coincide con la sección', async () => {
+    const folder = await createNode({ kind: 'folder', title: 'Cardiología' })
+    const art = await createNode({
+      kind: 'article',
+      title: 'Edema Agudo de Pulmón',
+      parent_id: folder.id,
+    })
+    await saveArticle(
+      art.id,
+      '## Manejo\nAdministrar furosemida intravenosa y ventilación no invasiva en urgencias.',
+    )
+
+    const flatArt = await createNode({
+      kind: 'article',
+      title: 'Crisis Hipertensiva',
+      parent_id: folder.id,
+    })
+    await saveArticle(
+      flatArt.id,
+      'Elevación severa de presión arterial con o sin daño de órgano blanco.',
+    )
+
+    const capturedTexts: string[] = []
+    await ensureSearchEmbeddings({
+      backend: {
+        async embed(texts) {
+          capturedTexts.push(...texts)
+          return texts.map(() => [0.1, 0.2, 0.3])
+        },
+        async ner() {
+          return []
+        },
+      },
+    })
+
+    expect(capturedTexts.some((t) => t.startsWith('Edema Agudo de Pulmón · Manejo: '))).toBe(true)
+    expect(capturedTexts.some((t) => t.startsWith('Crisis Hipertensiva: '))).toBe(true)
+    expect(capturedTexts.some((t) => t.startsWith('Crisis Hipertensiva · Crisis Hipertensiva'))).toBe(false)
+  })
 })

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { buildChunkIndex } from './search'
 import {
+  DEFAULT_SEMANTIC_THRESHOLD,
+  DEFAULT_SEMANTIC_TOP_BAND,
   buildHighlightedSnippet,
   fuseAndGroupHybridResults,
   rankSemanticChunks,
@@ -116,5 +118,29 @@ describe('hybridSearch (RRF, agrupación por artículo y snippets)', () => {
     const highlighted = segments.filter((s) => s.highlight).map((s) => s.text.toLowerCase())
     expect(highlighted).toContain('furosemida')
     expect(segments.map((s) => s.text).join('').length).toBeLessThanOrEqual(76)
+  })
+
+  it('calibrates default threshold (0.84) and top-band (0.025) to reject e5-small clinical baseline noise', () => {
+    expect(DEFAULT_SEMANTIC_THRESHOLD).toBe(0.84)
+    expect(DEFAULT_SEMANTIC_TOP_BAND).toBe(0.025)
+
+    // Helper: unit vector at exact cosine similarity `sim` from [1, 0, 0]
+    const atCos = (sim: number) => [sim, Math.sqrt(Math.max(0, 1 - sim * sim)), 0]
+
+    const calibratedChunks: SemanticCandidateChunk[] = [
+      { ...chunks[0]!, id: 'ic::top', nodeId: 'ic-top', embedding: atCos(0.88) },
+      { ...chunks[0]!, id: 'ic::close', nodeId: 'ic-close', embedding: atCos(0.86) },
+      { ...chunks[0]!, id: 'cad::tail', nodeId: 'cad-tail', embedding: atCos(0.845) },
+      { ...chunks[0]!, id: 'men::noise', nodeId: 'men-noise', embedding: atCos(0.835) },
+    ]
+
+    // With top=0.88 and band=0.025, cutoff is max(0.84, 0.855) = 0.855:
+    // ic::top (0.88) and ic::close (0.86) pass; cad::tail (0.845, diff 0.035) and men::noise (0.835) are filtered
+    const hitsWithStrongTop = rankSemanticChunks(calibratedChunks, [1, 0, 0])
+    expect(hitsWithStrongTop.map((h) => h.chunk.id)).toEqual(['ic::top', 'ic::close'])
+
+    // Unrelated query where best note is only 0.835 (< 0.84) returns zero semantic hits
+    const noiseOnly = rankSemanticChunks([calibratedChunks[3]!], [1, 0, 0])
+    expect(noiseOnly).toEqual([])
   })
 })

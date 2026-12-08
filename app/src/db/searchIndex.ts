@@ -344,12 +344,23 @@ async function runEmbeddingBackfillPass(params: {
 
   if (pending.length === 0) return 0
 
+  const pendingNodeIds = Array.from(new Set(pending.map((c) => c.node_id)))
+  const pendingNodes = await db.nodes.where('id').anyOf(pendingNodeIds).toArray()
+  const titleByNodeId = new Map(pendingNodes.map((n) => [n.id, n.title.trim()]))
+
   let processed = 0
 
   for (let i = 0; i < pending.length; i += EMBED_BATCH_SIZE) {
     if (params.signal?.aborted) break
     const batch = pending.slice(i, i + EMBED_BATCH_SIZE)
-    const inputs = batch.map((c) => `${c.section_title}: ${c.text}`.slice(0, 1200))
+    const inputs = batch.map((c) => {
+      const articleTitle = titleByNodeId.get(c.node_id)
+      const label =
+        articleTitle && articleTitle !== c.section_title
+          ? `${articleTitle} · ${c.section_title}`
+          : c.section_title
+      return `${label}: ${c.text}`.slice(0, 1200)
+    })
     const vectors = await params.backend.embed(inputs, 'passage: ')
 
     await db.transaction('rw', db.search_chunks, async () => {
