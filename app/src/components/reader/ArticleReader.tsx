@@ -1563,14 +1563,7 @@ function renderCalloutBody(
   return nodes
 }
 
-function slugifyHeading(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-}
+import { slugifyHeading } from '../../domain/headingSlug'
 
 function renderBlock(
   block: Block,
