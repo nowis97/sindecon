@@ -9,7 +9,6 @@ import {
   describeUncoveredRules,
   evaluatePatientRegimen,
   formatClinicalSummary,
-  parseIspChileCsv,
   resolveMedications,
 } from '../../domain/pharma'
 import type {
@@ -284,27 +283,6 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
     }
   }
 
-  const handleImportIspCsv = async (csvText: string) => {
-    const parsed = parseIspChileCsv(csvText)
-    if (parsed.drugs.length === 0 && parsed.combinations.length === 0) {
-      setLookupNotice(
-        'No se detectaron fármacos ni combinaciones válidas en el archivo CSV del ISP.',
-      )
-      return
-    }
-
-    try {
-      const store = createDexiePharmaCatalogStore()
-      await store.saveIngestedBatch({ drugs: parsed.drugs, combinations: parsed.combinations })
-      await refreshMergedCatalog()
-      setLookupNotice(
-        `CSV ISP importado: ${parsed.drugs.length} fármacos y ${parsed.combinations.length} combinaciones (${parsed.skippedRows} filas omitidas).`,
-      )
-    } catch {
-      setLookupNotice('No se pudo guardar el listado CSV en IndexedDB.')
-    }
-  }
-
   const handleClearCache = async () => {
     try {
       const store = createDexiePharmaCatalogStore()
@@ -413,7 +391,6 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
             onLookupOnline={(query) => void handleLookupOnline(query)}
             lookingUpQuery={lookingUpQuery}
             lookupNotice={lookupNotice}
-            onImportIspCsv={(csvText) => void handleImportIspCsv(csvText)}
             cachedCount={cachedCount}
             onClearCache={() => void handleClearCache()}
           />

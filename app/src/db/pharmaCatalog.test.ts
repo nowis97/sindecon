@@ -53,7 +53,7 @@ describe('pharmaCatalog (Dexie v7)', () => {
   it('creates stub drugs for ISP combination components missing from Core Pack so combos resolve', async () => {
     const store = createDexiePharmaCatalogStore()
     const parsed = parseIspChileCsv(
-      'Producto;Principio Activo\nCardioPlus;Propranolol + Clortalidona\nBetaSolo;Bisoprolol',
+      'Producto;Principio Activo\nTestComboZ;Ivabradina + Clortalidona\nEntrestoSolo;Sacubitrilo',
     )
     expect(parsed.combinations).toHaveLength(1)
     expect(parsed.drugs).toHaveLength(1)
@@ -62,14 +62,14 @@ describe('pharmaCatalog (Dexie v7)', () => {
 
     const counts = await store.countCached()
     expect(counts.combinations).toBe(1)
-    expect(counts.drugs).toBeGreaterThanOrEqual(3) // bisoprolol + stubs propranolol & clortalidona
+    expect(counts.drugs).toBeGreaterThanOrEqual(3) // sacubitrilo + stubs ivabradina & clortalidona
 
     const mergedIndex = await loadMergedCatalogIndex()
-    const comboRes = resolveMedications(['CardioPlus'], mergedIndex)
+    const comboRes = resolveMedications(['TestComboZ'], mergedIndex)
     expect(comboRes.unresolved).toEqual([])
     expect(comboRes.resolved.map((r) => r.medication.drugId).sort()).toEqual([
       'clortalidona',
-      'propranolol',
+      'ivabradina',
     ])
   })
 

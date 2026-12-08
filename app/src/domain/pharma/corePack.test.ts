@@ -326,4 +326,27 @@ describe('CORE_PHARMA_CATALOG', () => {
       ),
     ).toBe(true)
   })
+
+  it('includes built-in ISP Chile registry drugs and brands while keeping Core Pack provenance intact', () => {
+    const index = createCoreCatalogIndex()
+    expect(CORE_PHARMA_CATALOG.drugs.length).toBeGreaterThanOrEqual(275)
+    expect(CORE_PHARMA_CATALOG.combinations.length).toBeGreaterThanOrEqual(40)
+
+    const atorvastatina = index.drugsById.get('atorvastatina')
+    expect(atorvastatina?.provenance.source).toBe('core')
+    expect(atorvastatina?.cypRoles.length).toBeGreaterThan(0)
+
+    const resolved = resolveMedications(['Plenica', 'Bivir', 'Olmepress D'], index)
+    expect(resolved.unresolved).toEqual([])
+    expect(resolved.ambiguous).toEqual([])
+    expect(resolved.resolved.map((r) => r.medication.drugId)).toEqual(
+      expect.arrayContaining([
+        'pregabalina',
+        'lamivudina',
+        'zidovudina',
+        'olmesartan',
+        'hidroclorotiazida',
+      ]),
+    )
+  })
 })

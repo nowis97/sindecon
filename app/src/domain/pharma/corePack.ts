@@ -1,7 +1,8 @@
-import { createCatalogIndex, type CatalogIndex } from './catalog'
+import { createCatalogIndex, mergeCatalogWithIngested, normalizePharmaText, type CatalogIndex } from './catalog'
 import { ACUTE_INTERNAL_COMBINATIONS, ACUTE_INTERNAL_DRUGS } from './packs/acuteInternal'
 import { CHRONIC_MENTAL_COMBINATIONS, CHRONIC_MENTAL_DRUGS } from './packs/chronicMental'
 import { HIV_INFECTIOUS_COMBINATIONS, HIV_INFECTIOUS_DRUGS } from './packs/hivInfectious'
+import { ISP_CHILE_COMBINATIONS, ISP_CHILE_DRUGS } from './packs/ispCatalog'
 import {
   CORE_CONDITION_RULES,
   CORE_DUPLICATION_EXCEPTIONS,
@@ -9,9 +10,42 @@ import {
   CORE_PAIR_RULES,
   CORE_START_RULES,
 } from './packs/rules'
-import type { KnowledgeCatalog } from './types'
+import type { CombinationProduct, KnowledgeCatalog } from './types'
 
-export const CORE_PHARMA_CATALOG: KnowledgeCatalog = {
+function mergeCombinationsWithIsp(
+  coreCombinations: readonly CombinationProduct[],
+  ispCombinations: readonly CombinationProduct[],
+): CombinationProduct[] {
+  const byId = new Map<string, CombinationProduct>(
+    coreCombinations.map((combo) => [combo.id, combo]),
+  )
+
+  for (const incoming of ispCombinations) {
+    const existing = byId.get(incoming.id)
+    if (!existing) {
+      byId.set(incoming.id, incoming)
+      continue
+    }
+
+    const seen = new Set(existing.synonyms.map(normalizePharmaText))
+    const mergedSynonyms = [...existing.synonyms]
+    for (const syn of incoming.synonyms) {
+      const key = normalizePharmaText(syn)
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      mergedSynonyms.push(syn)
+    }
+
+    byId.set(incoming.id, {
+      ...existing,
+      synonyms: mergedSynonyms,
+    })
+  }
+
+  return Array.from(byId.values())
+}
+
+const BASE_CORE_CATALOG: KnowledgeCatalog = {
   version: '2.0.0-core',
   drugs: [
     ...HIV_INFECTIOUS_DRUGS,
@@ -28,6 +62,16 @@ export const CORE_PHARMA_CATALOG: KnowledgeCatalog = {
   startRules: CORE_START_RULES,
   duplicationGroups: CORE_DUPLICATION_GROUPS,
   duplicationExceptions: CORE_DUPLICATION_EXCEPTIONS,
+}
+
+const MERGED_CORE_WITH_ISP = mergeCatalogWithIngested(BASE_CORE_CATALOG, ISP_CHILE_DRUGS)
+
+export const CORE_PHARMA_CATALOG: KnowledgeCatalog = {
+  ...MERGED_CORE_WITH_ISP,
+  combinations: mergeCombinationsWithIsp(
+    MERGED_CORE_WITH_ISP.combinations,
+    ISP_CHILE_COMBINATIONS,
+  ),
 }
 
 export function createCoreCatalogIndex(): CatalogIndex {

@@ -282,14 +282,14 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
     await expect(dialog.getByTestId('pharma-resolved-list')).toContainText('Ibuprofeno')
   })
 
-  test('importa CSV ISP en Dexie, busca online vía proxy CIMA simulado y abre visor de monografía', async ({
+  test('resuelve marcas ISP Chile integradas offline, busca online vía proxy CIMA simulado y abre visor de monografía', async ({
     page,
   }) => {
     await page.route(/\/api\/pharma\/cima\/medicamentos(\?|$)/, async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ resultados: [{ nregistro: '80259' }] }),
+        body: JSON.stringify({ resultados: [{ nregistro: '77123' }] }),
       })
     })
     await page.route(/\/api\/pharma\/cima\/medicamento(\?|$)/, async (route) => {
@@ -297,10 +297,10 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          nregistro: '80259',
-          nombre: 'LYRICA 75 mg CAPSULAS DURAS',
-          vtm: { nombre: 'PREGABALINA' },
-          atcs: [{ codigo: 'N02BF02' }],
+          nregistro: '77123',
+          nombre: 'FORXIGA 10 mg COMPRIMIDOS RECUBIERTOS',
+          vtm: { nombre: 'DAPAGLIFLOZINA' },
+          atcs: [{ codigo: 'A10BK01' }],
           secciones: [{ titulo: 'Indicaciones terapéuticas' }, { titulo: 'Contraindicaciones' }],
         }),
       })
@@ -324,39 +324,45 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
     await page.getByTestId('header-pharma-btn').click()
     const dialog = page.getByRole('dialog')
 
-    // 1. Importación CSV ISP local (persistida en Dexie v7)
-    await dialog.getByTestId('pharma-csv-input').setInputFiles({
-      name: 'isp-muestra.csv',
-      mimeType: 'text/csv',
-      buffer: Buffer.from('Producto;Principio Activo\nCardioX;Propranolol', 'utf8'),
-    })
+    // 1. La opción manual de importar CSV ya no existe y marcas ISP integradas resuelven offline
+    await expect(dialog.getByTestId('pharma-import-csv-btn')).toHaveCount(0)
+    await expect(dialog.getByTestId('pharma-csv-input')).toHaveCount(0)
+
+    await dialog.getByTestId('pharma-medication-input').fill('Plenica')
+    await dialog.getByTestId('pharma-medication-input').press('Enter')
+    await expect(dialog.getByTestId('pharma-resolved-list')).toContainText('Plenica')
+
+    await dialog.getByTestId('pharma-medication-input').fill('Bivir')
+    await dialog.getByTestId('pharma-medication-input').press('Enter')
+    await expect(dialog.getByTestId('pharma-resolved-list')).toContainText('Lamivudina')
+    await expect(dialog.getByTestId('pharma-resolved-list')).toContainText('Zidovudina')
+
+    // 2. Búsqueda online explícita sobre fármaco externo + persistencia Dexie + visor de monografía
+    await dialog.getByTestId('pharma-medication-input').fill('dapagliflozina')
+    await dialog.getByTestId('pharma-medication-input').press('Enter')
+    await expect(dialog.getByLabel('Corregir dapagliflozina')).toHaveValue('dapagliflozina')
+
+    await dialog.getByTestId('pharma-lookup-0').click()
+    await expect(dialog.getByTestId('pharma-unresolved-list')).toHaveCount(0)
+    await expect(dialog.getByTestId('pharma-resolved-list')).toContainText(/Dapagliflozina/i)
     await expect(dialog.getByTestId('pharma-cache-badge')).toContainText('1 fármacos')
 
-    // Cerrar y reabrir para confirmar persistencia del caché ISP en IndexedDB
+    // Cerrar y reabrir para confirmar persistencia en IndexedDB (Dexie v7)
     await dialog.getByRole('button', { name: 'Cerrar' }).click()
     await expect(dialog).toBeHidden()
     await page.getByTestId('header-pharma-btn').click()
 
     const reopened = page.getByRole('dialog')
     await expect(reopened.getByTestId('pharma-cache-badge')).toContainText('1 fármacos')
-    await reopened.getByTestId('pharma-medication-input').fill('CardioX')
+    await reopened.getByTestId('pharma-medication-input').fill('dapagliflozina')
     await reopened.getByTestId('pharma-medication-input').press('Enter')
-    await expect(reopened.getByTestId('pharma-resolved-list')).toContainText('CardioX')
-
-    // 2. Búsqueda online explícita sobre fármaco externo + visor de monografía
-    await reopened.getByTestId('pharma-medication-input').fill('pregabalina')
-    await reopened.getByTestId('pharma-medication-input').press('Enter')
-    await expect(reopened.getByLabel('Corregir pregabalina')).toHaveValue('pregabalina')
-
-    await reopened.getByTestId('pharma-lookup-0').click()
-    await expect(reopened.getByTestId('pharma-unresolved-list')).toHaveCount(0)
-    await expect(reopened.getByTestId('pharma-resolved-list')).toContainText(/Pregabalina/i)
+    await expect(reopened.getByTestId('pharma-resolved-list')).toContainText(/Dapagliflozina/i)
 
     await reopened.getByRole('button', { name: /Ver ficha de/i }).click()
     const monograph = reopened.getByTestId('pharma-monograph-panel')
     await expect(monograph).toBeVisible()
     await expect(monograph).toContainText('CIMA AEMPS')
-    await expect(monograph).toContainText('N02BF02')
+    await expect(monograph).toContainText('A10BK01')
 
     await reopened.getByTestId('pharma-clear-cache-btn').click()
     await expect(reopened.getByTestId('pharma-cache-badge')).toHaveCount(0)

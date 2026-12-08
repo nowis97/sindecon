@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   AlertTriangle,
   BookOpenText,
@@ -6,7 +6,6 @@ import {
   Globe,
   Plus,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react'
 import {
@@ -31,7 +30,6 @@ export interface PharmaMedicationPickerProps {
   onLookupOnline?: (query: string) => void
   lookingUpQuery?: string | null
   lookupNotice?: string | null
-  onImportIspCsv?: (csvText: string) => void
   cachedCount?: { drugs: number; combinations: number }
   onClearCache?: () => void
 }
@@ -53,7 +51,6 @@ export function PharmaMedicationPicker({
   onLookupOnline,
   lookingUpQuery,
   lookupNotice,
-  onImportIspCsv,
   cachedCount,
   onClearCache,
 }: PharmaMedicationPickerProps) {
@@ -62,7 +59,6 @@ export function PharmaMedicationPicker({
   const [isPasteMode, setIsPasteMode] = useState(false)
   const [editing, setEditing] = useState<Record<string, string>>({})
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1)
-  const csvInputRef = useRef<HTMLInputElement | null>(null)
 
   const suggestions = useMemo(
     () => suggestMedications(query, catalogIndex, 8),
@@ -101,35 +97,6 @@ export function PharmaMedicationPicker({
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-[var(--ch-text-primary)]">Esquema de medicación</h3>
         <div className="flex flex-wrap items-center gap-1.5">
-          {onImportIspCsv && (
-            <>
-              <input
-                ref={csvInputRef}
-                type="file"
-                accept=".csv,text/csv"
-                className="hidden"
-                data-testid="pharma-csv-input"
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  if (!file) return
-                  void file.text().then((text) => {
-                    onImportIspCsv(text)
-                  })
-                  event.target.value = ''
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => csvInputRef.current?.click()}
-                className={PILL_BTN_SECONDARY}
-                data-testid="pharma-import-csv-btn"
-                title="Importar listado CSV local del ISP Chile (sin conexión)"
-              >
-                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Importar CSV ISP</span>
-              </button>
-            </>
-          )}
           <button
             type="button"
             onClick={() => setIsPasteMode((prev) => !prev)}
