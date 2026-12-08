@@ -42,11 +42,11 @@ export async function savePdfAsArticle(
   })
 
   await setAssetOwner(assetId, node.id)
-  await saveArticle(node.id, `[pdf](asset://${assetId})`)
+  await saveArticle(node.id, `[pdf](asset://${assetId})`, undefined, { skipSearchSync: true })
   try {
     await syncArticleSearchChunks(node.id)
-  } catch {
-    // No bloquear guardado del PDF si falla extracción textual
+  } catch (err) {
+    console.warn('Error indexando documento PDF para búsqueda:', err)
   }
 
   return {

@@ -12,7 +12,7 @@ import {
   EMBEDDING_MODEL_ID,
   createWorkerClinicalMlBackend,
 } from '../domain/ai/clinicalMlClient'
-import type { ClinicalMlBackend } from '../domain/ai/clinicalMlTypes'
+import type { ClinicalMlBackend, ClinicalMlProgress } from '../domain/ai/clinicalMlTypes'
 import { SYSTEM_TEMPLATES_FOLDER_ID } from './templates'
 
 const SEMANTIC_META_KEY = 'semantic_search_enabled'
@@ -260,6 +260,15 @@ export async function reconcileSearchChunks(
     if (!existing || existing.length === 0 || node.updated_at > maxChunkTs) {
       await syncArticleSearchChunks(node.id, options)
       updated++
+      continue
+    }
+    const expectedRootFolderId = resolveSpecialtyContext(liveNodes, node.id).rootFolderId
+    if (existing.some((c) => c.root_folder_id !== expectedRootFolderId)) {
+      await db.search_chunks
+        .where('node_id')
+        .equals(node.id)
+        .modify({ root_folder_id: expectedRootFolderId, updated_at: Date.now() })
+      updated++
     }
   }
 
@@ -307,8 +316,21 @@ export async function clearSearchEmbeddings(): Promise<void> {
   })
 }
 
-export async function ensureSearchEmbeddings(params?: {
-  backend?: ClinicalMlBackend
+interface BackfillProgressListener {
+  onProgress?: (done: number, total: number) => void
+  onModelProgress?: (progress: ClinicalMlProgress) => void
+}
+
+let activeBackfillPromise: Promise<number> | null = null
+let activeBackfillController: AbortController | null = null
+const activeBackfillListeners = new Set<BackfillProgressListener>()
+
+export function abortActiveSearchEmbeddingBackfill(): void {
+  activeBackfillController?.abort()
+}
+
+async function runEmbeddingBackfillPass(params: {
+  backend: ClinicalMlBackend
   onProgress?: (done: number, total: number) => void
   signal?: AbortSignal
 }): Promise<number> {
@@ -322,14 +344,13 @@ export async function ensureSearchEmbeddings(params?: {
 
   if (pending.length === 0) return 0
 
-  const backend = params?.backend ?? createWorkerClinicalMlBackend()
   let processed = 0
 
   for (let i = 0; i < pending.length; i += EMBED_BATCH_SIZE) {
-    if (params?.signal?.aborted) break
+    if (params.signal?.aborted) break
     const batch = pending.slice(i, i + EMBED_BATCH_SIZE)
     const inputs = batch.map((c) => `${c.section_title}: ${c.text}`.slice(0, 1200))
-    const vectors = await backend.embed(inputs, 'passage: ')
+    const vectors = await params.backend.embed(inputs, 'passage: ')
 
     await db.transaction('rw', db.search_chunks, async () => {
       for (let idx = 0; idx < batch.length; idx++) {
@@ -344,8 +365,77 @@ export async function ensureSearchEmbeddings(params?: {
     })
 
     processed += batch.length
-    params?.onProgress?.(processed, pending.length)
+    params.onProgress?.(processed, pending.length)
   }
 
   return processed
+}
+
+export async function ensureSearchEmbeddings(params?: {
+  backend?: ClinicalMlBackend
+  onProgress?: (done: number, total: number) => void
+  onModelProgress?: (progress: ClinicalMlProgress) => void
+  signal?: AbortSignal
+}): Promise<number> {
+  if (params?.backend || params?.signal) {
+    const backend =
+      params.backend ??
+      createWorkerClinicalMlBackend(
+        params.onModelProgress ? { onProgress: params.onModelProgress } : undefined,
+      )
+    return runEmbeddingBackfillPass({
+      backend,
+      onProgress: params.onProgress,
+      signal: params.signal,
+    })
+  }
+
+  const listener: BackfillProgressListener | null =
+    params?.onProgress || params?.onModelProgress
+      ? {
+          onProgress: params?.onProgress,
+          onModelProgress: params?.onModelProgress,
+        }
+      : null
+
+  if (listener) {
+    activeBackfillListeners.add(listener)
+  }
+
+  if (!activeBackfillPromise) {
+    const controller = new AbortController()
+    activeBackfillController = controller
+    const backend = createWorkerClinicalMlBackend({
+      onProgress: (prog) => {
+        for (const sub of activeBackfillListeners) {
+          sub.onModelProgress?.(prog)
+        }
+      },
+    })
+    const runPromise = runEmbeddingBackfillPass({
+      backend,
+      signal: controller.signal,
+      onProgress: (done, total) => {
+        for (const sub of activeBackfillListeners) {
+          sub.onProgress?.(done, total)
+        }
+      },
+    }).finally(() => {
+      if (activeBackfillPromise === runPromise) {
+        activeBackfillPromise = null
+      }
+      if (activeBackfillController === controller) {
+        activeBackfillController = null
+      }
+    })
+    activeBackfillPromise = runPromise
+  }
+
+  try {
+    return await activeBackfillPromise
+  } finally {
+    if (listener) {
+      activeBackfillListeners.delete(listener)
+    }
+  }
 }

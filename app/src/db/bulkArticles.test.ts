@@ -11,6 +11,8 @@ beforeEach(async () => {
     db.articles.clear(),
     db.assets.clear(),
     db.meta.clear(),
+    db.search_chunks.clear(),
+    db.article_revisions.clear(),
   ])
 })
 
@@ -129,5 +131,56 @@ describe('capa de datos: bulkArticles', () => {
     const updatedArt = await db.articles.get(node.id)
     expect(updatedArt?.body_md).toBe('Contenido nuevo y actualizado con ventana de 4.5h.')
     expect(updatedArt?.tags).toEqual(['trombolisis'])
+  })
+
+  it('indexa en search_chunks los artículos recién importados y los sobrescritos', async () => {
+    const folder = await createNode({ kind: 'folder', title: 'Cardiología' })
+    const existingNode = await createNode({
+      kind: 'article',
+      title: 'Pericarditis',
+      parent_id: folder.id,
+    })
+    await db.articles.put({
+      node_id: existingNode.id,
+      body_md: '## Clínica\nDolor pleurítico antiguo.',
+      tags: [],
+    })
+
+    const result = await importBulkArticles(
+      [
+        {
+          title: 'Pericarditis',
+          tags: ['cardiología'],
+          body: '## Tratamiento\nColchicina 0.5 mg cada 12 horas.',
+          originalFilename: 'pericarditis.md',
+        },
+        {
+          title: 'Miocarditis',
+          tags: ['urgencias'],
+          body: '## Diagnóstico\nResonancia magnética cardíaca.',
+          originalFilename: 'miocarditis.md',
+        },
+      ],
+      {
+        parentId: folder.id,
+        collisionStrategy: 'overwrite',
+      },
+    )
+
+    expect(result.updatedCount).toBe(1)
+    expect(result.importedCount).toBe(1)
+
+    const existingChunks = await db.search_chunks.where('node_id').equals(existingNode.id).toArray()
+    expect(existingChunks.length).toBeGreaterThan(0)
+    expect(existingChunks.some((c) => c.text.includes('Colchicina'))).toBe(true)
+    expect(existingChunks[0]?.root_folder_id).toBe(folder.id)
+
+    const children = await listChildren(folder.id)
+    const miocarditis = children.find((c) => c.title === 'Miocarditis')
+    expect(miocarditis).toBeDefined()
+    const newChunks = await db.search_chunks.where('node_id').equals(miocarditis!.id).toArray()
+    expect(newChunks.length).toBeGreaterThan(0)
+    expect(newChunks.some((c) => c.text.includes('Resonancia magnética'))).toBe(true)
+    expect(newChunks[0]?.root_folder_id).toBe(folder.id)
   })
 })

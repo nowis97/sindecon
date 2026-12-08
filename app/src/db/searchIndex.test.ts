@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { db } from './db'
 import { createNode, deleteNodeCascade, moveNode } from './nodes'
 import { saveArticle } from './articles'
@@ -13,6 +13,7 @@ import {
   setSemanticSearchEnabled,
   syncArticleSearchChunks,
 } from './searchIndex'
+import * as clinicalMlClient from '../domain/ai/clinicalMlClient'
 import { hasEmbeddingModelCached } from '../domain/ai/clinicalMlClient'
 import type { ClinicalMlBackend } from '../domain/ai/clinicalMlTypes'
 
@@ -24,6 +25,10 @@ beforeEach(async () => {
     db.meta.clear(),
     db.search_chunks.clear(),
   ])
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
 })
 
 describe('db/searchIndex incremental', () => {
@@ -185,5 +190,89 @@ describe('db/searchIndex incremental', () => {
     expect(await getSemanticSearchPreference()).toBe(false)
     expect(await getSemanticSearchEnabled()).toBe(false)
     expect(await hasEmbeddingModelCached()).toBe(false)
+  })
+
+  it('actualiza root_folder_id en reconcileSearchChunks tras mover carpeta padre remotamente sin descartar embeddings', async () => {
+    const med = await createNode({ kind: 'folder', title: 'Medicina Interna' })
+    const urg = await createNode({ kind: 'folder', title: 'Urgencias' })
+    const sub = await createNode({ kind: 'folder', title: 'Cardiología', parent_id: med.id })
+    const art = await createNode({ kind: 'article', title: 'Taquicardia', parent_id: sub.id })
+    await saveArticle(
+      art.id,
+      '## Manejo\nAdenosina 6 mg IV en bolo rápido ante taquicardia supraventricular estable.',
+    )
+
+    const mockBackend: ClinicalMlBackend = {
+      async embed(texts) {
+        return texts.map(() => [0.2, 0.8, 0.1])
+      },
+      async ner() {
+        return []
+      },
+    }
+    expect(await ensureSearchEmbeddings({ backend: mockBackend })).toBe(1)
+
+    // Simular merge remoto (ZIP / Drive): cambia parent_id de la carpeta padre sin tocar updated_at del artículo
+    await db.nodes.update(sub.id, { parent_id: urg.id, updated_at: Date.now() + 5000 })
+
+    const updated = await reconcileSearchChunks()
+    expect(updated).toBe(1)
+
+    const chunksAfter = await db.search_chunks.where('node_id').equals(art.id).toArray()
+    expect(chunksAfter).toHaveLength(1)
+    expect(chunksAfter[0]?.root_folder_id).toBe(urg.id)
+    expect(chunksAfter[0]?.embedding).toEqual([0.2, 0.8, 0.1])
+  })
+
+  it('coalesce llamadas concurrentes por defecto a ensureSearchEmbeddings en un único batch del worker', async () => {
+    const folder = await createNode({ kind: 'folder', title: 'UCI' })
+    const art = await createNode({ kind: 'article', title: 'Sepsis', parent_id: folder.id })
+    await saveArticle(
+      art.id,
+      '## Reanimación\nAdministrar cristaloides balanceados 30 mL/kg IV en las primeras 3 horas.',
+    )
+
+    const embedSpy = vi.fn(async (texts: string[]) => {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      return texts.map(() => [0.1, 0.2, 0.3])
+    })
+    const factorySpy = vi
+      .spyOn(clinicalMlClient, 'createWorkerClinicalMlBackend')
+      .mockReturnValue({
+        embed: embedSpy,
+        ner: async () => [],
+      })
+
+    const [c1, c2, c3] = await Promise.all([
+      ensureSearchEmbeddings(),
+      ensureSearchEmbeddings(),
+      ensureSearchEmbeddings(),
+    ])
+
+    expect(factorySpy).toHaveBeenCalledTimes(1)
+    expect(embedSpy).toHaveBeenCalledTimes(1)
+    expect(c1).toBe(1)
+    expect(c2).toBe(1)
+    expect(c3).toBe(1)
+  })
+
+  it('saveArticle no lanza excepción si falla la indexación de búsqueda y respeta skipSearchSync', async () => {
+    const folder = await createNode({ kind: 'folder', title: 'Neurología' })
+    const art = await createNode({ kind: 'article', title: 'Cefalea', parent_id: folder.id })
+
+    await saveArticle(art.id, '## Definición\nCefalea primaria.', undefined, {
+      skipSearchSync: true,
+    })
+    expect(await db.search_chunks.where('node_id').equals(art.id).count()).toBe(0)
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const querySpy = vi.spyOn(db.search_chunks, 'bulkPut').mockRejectedValueOnce(new Error('IDB fail'))
+
+    const saved = await saveArticle(art.id, '## Manejo\nSumatriptán 50 mg VO en crisis aguda.')
+    expect(saved.body_md).toContain('Sumatriptán')
+    const persisted = await db.articles.get(art.id)
+    expect(persisted?.body_md).toContain('Sumatriptán')
+    expect(warnSpy).toHaveBeenCalled()
+    expect(querySpy).toHaveBeenCalledTimes(1)
   })
 })

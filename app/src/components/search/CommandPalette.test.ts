@@ -37,4 +37,24 @@ describe('CommandPalette Concept Search Contract', () => {
     expect(html).toContain('Medicina Interna')
     expect(html).toContain('IA conceptual')
   })
+
+  it('marca data-action-index y data-active-action en comandos coincidentes cuando hay búsqueda activa', () => {
+    const html = renderToStaticMarkup(
+      createElement(CommandPalette, {
+        isOpen: true,
+        onClose: () => {},
+        nodes: [],
+        onSelectArticle: () => {},
+        onOpenCreatePrompt: () => {},
+        onOpenQuickCapture: () => {},
+        onToggleTheme: () => {},
+        onGoHome: () => {},
+        onGoInbox: () => {},
+        initialQuery: 'nuevo',
+      }),
+    )
+
+    expect(html).toContain('data-action-index="0"')
+    expect(html).toContain('data-active-action="true"')
+  })
 })

@@ -62,6 +62,7 @@ export const ConceptSearchResults: React.FC<ConceptSearchResultsProps> = ({
             <button
               type="button"
               onClick={() => onChangeSpecialty('all')}
+              aria-pressed={activeSpecialtyId === 'all'}
               className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
                 activeSpecialtyId === 'all'
                   ? 'border-[var(--cl-accent)] bg-[var(--cl-accent)] text-white'
@@ -75,6 +76,7 @@ export const ConceptSearchResults: React.FC<ConceptSearchResultsProps> = ({
                 key={opt.id}
                 type="button"
                 onClick={() => onChangeSpecialty(opt.id)}
+                aria-pressed={activeSpecialtyId === opt.id}
                 className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
                   activeSpecialtyId === opt.id
                     ? 'border-[var(--cl-accent)] bg-[var(--cl-accent)] text-white'
@@ -125,6 +127,7 @@ export const ConceptSearchResults: React.FC<ConceptSearchResultsProps> = ({
               <li key={item.nodeId}>
                 <button
                   type="button"
+                  data-active-result={isSelected ? 'true' : undefined}
                   onMouseEnter={() => onHoverIndex?.(idx)}
                   onClick={() =>
                     onSelectResult(item.nodeId, {
@@ -138,14 +141,14 @@ export const ConceptSearchResults: React.FC<ConceptSearchResultsProps> = ({
                       : 'border-[var(--cl-border-soft)] bg-[var(--cl-surface)] hover:border-[var(--cl-accent)]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
+                  <span className="flex w-full items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-2">
                       <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--cl-diagnostic)]" />
                       <span className="truncate text-xs font-bold text-[var(--cl-fg)]">
                         {item.title}
                       </span>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5">
                       {item.matchKind === 'semantic' && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-[var(--cl-accent-border)] bg-[var(--cl-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--cl-diagnostic)]">
                           <Sparkles className="h-2.5 w-2.5" />
@@ -159,10 +162,10 @@ export const ConceptSearchResults: React.FC<ConceptSearchResultsProps> = ({
                           {CLINICAL_MARK_META[mark].shortLabel}
                         </span>
                       )}
-                    </div>
-                  </div>
+                    </span>
+                  </span>
 
-                  <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-[var(--cl-muted)]">
+                  <span className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-[var(--cl-muted)]">
                     <span className="inline-flex items-center gap-1">
                       <Folder className="h-2.5 w-2.5" />
                       <span>{item.specialty}</span>
@@ -174,10 +177,10 @@ export const ConceptSearchResults: React.FC<ConceptSearchResultsProps> = ({
                         +{item.extraMatchesCount} {item.extraMatchesCount === 1 ? 'sección' : 'secciones'}
                       </span>
                     )}
-                  </div>
+                  </span>
 
                   {item.primaryHit.snippet.length > 0 && (
-                    <p className="m-0 line-clamp-2 text-[11px] leading-relaxed text-[var(--cl-fg-2)]">
+                    <span className="block m-0 line-clamp-2 text-[11px] leading-relaxed text-[var(--cl-fg-2)]">
                       {item.primaryHit.snippet.map((seg, sIdx) =>
                         seg.highlight ? (
                           <mark
@@ -190,7 +193,7 @@ export const ConceptSearchResults: React.FC<ConceptSearchResultsProps> = ({
                           <React.Fragment key={sIdx}>{seg.text}</React.Fragment>
                         ),
                       )}
-                    </p>
+                    </span>
                   )}
                 </button>
               </li>

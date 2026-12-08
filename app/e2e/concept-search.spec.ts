@@ -120,11 +120,14 @@ test.describe('Búsqueda por concepto y especialidad (offline)', () => {
     const matchesSection = page.getByLabel('Coincidencias en apuntes y PDFs')
     await expect(matchesSection).toContainText('Fibrilación Auricular', { timeout: 10000 })
     await expect(matchesSection).toContainText('Tratamiento')
+    await expect(page.getByText('Sin coincidencias en el repositorio')).not.toBeVisible()
 
-    await matchesSection.getByRole('button', { name: 'Pediatría' }).click()
+    await matchesSection.getByRole('button', { name: 'Pediatría', exact: true }).click()
     await expect(matchesSection).toContainText('Sin coincidencias')
 
-    await matchesSection.getByRole('button', { name: 'Cardiología' }).click()
+    const cardioChip = matchesSection.getByRole('button', { name: 'Cardiología', exact: true })
+    await cardioChip.click()
+    await expect(cardioChip).toHaveAttribute('aria-pressed', 'true')
     await matchesSection.getByRole('button', { name: /Fibrilación Auricular/i }).click()
 
     await expect(page.locator('.article-reader-container #reader-sec-tratamiento')).toBeVisible({

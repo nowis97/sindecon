@@ -1565,7 +1565,7 @@ function renderCalloutBody(
   return nodes
 }
 
-import { slugifyHeading } from '../../domain/headingSlug'
+import { buildSectionAnchorId } from '../../domain/headingSlug'
 
 function renderBlock(
   block: Block,
@@ -1581,7 +1581,7 @@ function renderBlock(
   switch (block.type) {
     case 'header': {
       const Tag = `h${Math.min(block.level, 6)}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
-      const anchorId = `reader-sec-${slugifyHeading(block.text)}`
+      const anchorId = buildSectionAnchorId(block.text)
       return (
         <Tag
           key={key}
@@ -2043,7 +2043,7 @@ export function ArticleReader({
     for (const b of preparedDoc.bodyBlocks) {
       if (b.type === 'header' && (b.level === 2 || b.level === 3)) {
         const cleanText = b.text.replace(/[*_`~]/g, '').trim()
-        const id = `reader-sec-${slugifyHeading(b.text)}`
+        const id = buildSectionAnchorId(b.text)
         if (cleanText && !seen.has(id)) {
           seen.add(id)
           list.push({ text: cleanText, id, level: b.level })

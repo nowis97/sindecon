@@ -2,7 +2,14 @@ import 'fake-indexeddb/auto'
 import { describe, it, expect } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { FolderExplorerView, type FolderExplorerViewProps } from './FolderExplorerView'
+import {
+  FolderExplorerView,
+  type FolderExplorerViewProps,
+} from './FolderExplorerView'
+import { computeFolderSearchAllowedNodeIds } from '../../utils/clinicalMarks'
+import { buildChunkIndex } from '../../domain/search'
+import { fuseAndGroupHybridResults } from '../../domain/hybridSearch'
+import type { NodeRow } from '../../db/db'
 
 describe('FolderExplorerView Component Contract', () => {
   it('exporta FolderExplorerView como componente funcional de React', () => {
@@ -187,5 +194,88 @@ describe('FolderExplorerView Component Contract', () => {
     expect(html).toContain('Solo en Cardiología')
     expect(html).toContain('Todo SINDECON')
     expect(hitCall).toBeNull()
+  })
+
+  it('aplica markFilter antes de limit: 25 mediante computeFolderSearchAllowedNodeIds sin truncar resultados', () => {
+    const now = Date.now()
+    const folder: NodeRow = {
+      id: 'f-urg',
+      parent_id: null,
+      kind: 'folder',
+      title: 'Urgencias',
+      order: 0,
+      system: null,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    }
+    const otherFolder: NodeRow = {
+      id: 'f-ped',
+      parent_id: null,
+      kind: 'folder',
+      title: 'Pediatría',
+      order: 1,
+      system: null,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    }
+
+    const articles: NodeRow[] = Array.from({ length: 28 }, (_, idx) => ({
+      id: `art-${idx}`,
+      parent_id: idx === 27 ? otherFolder.id : folder.id,
+      kind: 'article',
+      title: idx === 26 ? 'Nota Crítica' : `Protocolo ${idx}`,
+      order: idx,
+      system: null,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    }))
+    const allNodes = [folder, otherFolder, ...articles]
+    const clinicalMarks = { 'art-26': 'critical' as const, 'art-27': 'critical' as const }
+
+    const folderCriticalIds = computeFolderSearchAllowedNodeIds({
+      nodes: allNodes,
+      folderId: folder.id,
+      searchScope: 'folder',
+      markFilter: 'critical',
+      clinicalMarks,
+    })
+    expect(folderCriticalIds).toEqual(new Set(['art-26']))
+
+    const globalCriticalIds = computeFolderSearchAllowedNodeIds({
+      nodes: allNodes,
+      folderId: folder.id,
+      searchScope: 'all',
+      markFilter: 'critical',
+      clinicalMarks,
+    })
+    expect(globalCriticalIds).toEqual(new Set(['art-26', 'art-27']))
+
+    const chunks = articles.map((a, idx) => ({
+      id: `${a.id}::0`,
+      nodeId: a.id,
+      title: a.title,
+      sectionTitle: 'Manejo',
+      sectionAnchor: 'reader-sec-manejo',
+      pageNumber: null,
+      sourceKind: 'markdown' as const,
+      rootFolderId: a.parent_id,
+      specialty: a.parent_id === folder.id ? 'Urgencias' : 'Pediatría',
+      tags: '',
+      text: idx < 26 ? 'sepsis sepsis sepsis manejo inicial' : 'sepsis manejo',
+    }))
+
+    const results = fuseAndGroupHybridResults({
+      query: 'sepsis',
+      chunkIndex: buildChunkIndex(chunks),
+      allChunks: chunks,
+      filter: { allowedNodeIds: folderCriticalIds },
+      limit: 25,
+    })
+
+    expect(results).toHaveLength(1)
+    expect(results[0]?.nodeId).toBe('art-26')
   })
 })

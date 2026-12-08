@@ -116,6 +116,10 @@ type DeleteState = {
   isFolder: boolean
 } | null
 
+type PendingSearchTarget = SearchNavigationTarget & {
+  nodeId: string
+}
+
 const GoogleDocsExportModal = lazy(() =>
   import('./components/portability/GoogleDocsExportModal').then((m) => ({
     default: m.GoogleDocsExportModal,
@@ -195,7 +199,7 @@ function App() {
   const [isEditMode, setIsEditMode] = useState(false)
   const [isQuickCaptureOpen, setIsQuickCaptureOpen] = useState(false)
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false)
-  const [pendingSearchTarget, setPendingSearchTarget] = useState<SearchNavigationTarget | null>(null)
+  const [pendingSearchTarget, setPendingSearchTarget] = useState<PendingSearchTarget | null>(null)
   const [commandPaletteInitial, setCommandPaletteInitial] = useState<{
     query?: string
     specialtyId?: string
@@ -364,7 +368,11 @@ function App() {
       await seedTemplatesIfNeeded()
       await ensureInboxFolder()
       await deduplicateSystemNodes()
-      await reconcileSearchChunks()
+      try {
+        await reconcileSearchChunks()
+      } catch (err) {
+        console.warn('Error reconciliando búsqueda al inicio:', err)
+      }
     })()
   }, [])
 
@@ -758,13 +766,27 @@ function App() {
     )
   }, [selectedId])
 
-  const selectArticle = (id: string, target?: SearchNavigationTarget) => {
+  const navigateToNode = (id: string | null, target?: SearchNavigationTarget) => {
     setSelectedId(id)
+    if (id && target) {
+      setPendingSearchTarget({
+        nodeId: id,
+        sectionAnchor: target.sectionAnchor,
+        pageNumber: target.pageNumber,
+      })
+    } else {
+      setPendingSearchTarget((prev) => (prev && id === prev.nodeId ? prev : null))
+    }
+  }
+
+  const selectArticle = (id: string, target?: SearchNavigationTarget) => {
+    navigateToNode(id, target)
     setMoveMode(false)
     setSeedBody(null)
-    setPendingSearchTarget(target ?? null)
     if (target) {
       setIsEditMode(false)
+    } else {
+      setPendingSearchTarget(null)
     }
   }
 
@@ -848,7 +870,7 @@ function App() {
 
   const handleUploadPdfComplete = (results: SavedPdfArticleResult[]) => {
     if (results.length === 1) {
-      setSelectedId(results[0].nodeId)
+      navigateToNode(results[0].nodeId)
       setToastMessage(`PDF "${results[0].title}" subido con éxito`)
     } else if (results.length > 1) {
       setToastMessage(`Se subieron ${results.length} documentos PDF con éxito`)
@@ -866,14 +888,14 @@ function App() {
           parent_id: promptState.parentId,
         })
         if (promptState.kind === 'article') {
-          setSelectedId(node.id)
+          navigateToNode(node.id)
           setSeedBody({ nodeId: node.id, body: '' })
           setIsEditMode(true)
         } else {
           // Al crear carpeta raíz: navegamos a ella.
           // Al crear subcarpeta: nos mantenemos en la carpeta padre para ver la tarjeta en el explorador
           if (!promptState.parentId) {
-            setSelectedId(node.id)
+            navigateToNode(node.id)
           }
           setToastMessage(`Carpeta "${node.title}" creada con éxito`)
         }
@@ -889,7 +911,7 @@ function App() {
         })
         await saveArticle(node.id, body)
         setSeedBody({ nodeId: node.id, body })
-        setSelectedId(node.id)
+        navigateToNode(node.id)
         setIsEditMode(true)
       } else if (promptState.type === 'rename-node') {
         await renameNode(promptState.nodeId, value.trim())
@@ -903,7 +925,7 @@ function App() {
     if (!deleteState) return
     await deleteNodeCascade(deleteState.nodeId)
     if (selectedId === deleteState.nodeId) {
-      setSelectedId(null)
+      navigateToNode(null)
     }
     setDeleteState(null)
   }
@@ -964,7 +986,7 @@ function App() {
       const copiedBody = sourceArt?.body_md ?? (selected?.id === nodeId ? currentBody : '')
       await saveArticle(newNode.id, copiedBody, sourceArt?.tags)
       setSeedBody({ nodeId: newNode.id, body: copiedBody })
-      setSelectedId(newNode.id)
+      navigateToNode(newNode.id)
       setIsEditMode(true)
       setToastMessage(`Protocolo duplicado como "${dupTitle}"`)
     } catch (e) {
@@ -1018,7 +1040,7 @@ function App() {
     })
     await saveArticle(node.id, markdown)
     setSeedBody({ nodeId: node.id, body: markdown })
-    setSelectedId(node.id)
+    navigateToNode(node.id)
     setIsEditMode(false)
   }
 
@@ -1030,7 +1052,7 @@ function App() {
       parent_id: inbox.id,
     })
     await saveArticle(node.id, markdown)
-    setSelectedId(node.id)
+    navigateToNode(node.id)
   }
 
   useEffect(() => {
@@ -1207,7 +1229,7 @@ function App() {
                   folderNode={selected}
                   nodes={nodes}
                   onSelectNode={(id) => {
-                    setSelectedId(id)
+                    navigateToNode(id)
                   }}
                   onSelectSearchHit={selectArticle}
                   onCreateArticle={(folderId) => handleOpenCreatePrompt('article', folderId)}
@@ -1228,15 +1250,15 @@ function App() {
                   onMoveNodeDirect={handleMoveNodeDirect}
                   onDeleteNode={(id) => handleOpenDeleteConfirm(id)}
                   onEditArticle={(id) => {
-                    setSelectedId(id)
+                    navigateToNode(id)
                     setIsEditMode(true)
                   }}
                   onPrintArticle={(id) => {
-                    setSelectedId(id)
+                    navigateToNode(id)
                     setTimeout(() => setIsExportPdfOpen(true), 80)
                   }}
-                  onGoBack={() => setSelectedId(selected.parent_id)}
-                  onGoHome={() => setSelectedId(null)}
+                  onGoBack={() => navigateToNode(selected.parent_id)}
+                  onGoHome={() => navigateToNode(null)}
                   onOpenQuickCapture={() => setIsQuickCaptureOpen(true)}
                   onOpenCommandPalette={openCommandPalette}
                   templates={templates}
@@ -1281,7 +1303,7 @@ function App() {
                   onToggleFavorite={toggleFavorite}
                   onRenameArticle={(id) => handleOpenRenamePrompt(id)}
                   onSelectNode={(id) => {
-                    setSelectedId(id)
+                    navigateToNode(id)
                   }}
                   onSelectArticle={selectArticle}
                   onSetEditMode={setIsEditMode}
@@ -1310,8 +1332,12 @@ function App() {
                   onMoveArticle={(nodeId, folderId) => void handleMoveNodeDirect(nodeId, folderId)}
                   onDuplicateArticle={(nodeId) => void handleDuplicateArticle(nodeId)}
                   onDeleteArticle={(nodeId) => handleOpenDeleteConfirm(nodeId)}
-                  targetSectionAnchor={pendingSearchTarget?.sectionAnchor}
-                  targetPdfPage={pendingSearchTarget?.pageNumber}
+                  targetSectionAnchor={
+                    pendingSearchTarget?.nodeId === selected.id ? pendingSearchTarget.sectionAnchor : null
+                  }
+                  targetPdfPage={
+                    pendingSearchTarget?.nodeId === selected.id ? pendingSearchTarget.pageNumber : null
+                  }
                   onConsumeSearchTarget={() => setPendingSearchTarget(null)}
                 />
               )}
@@ -1411,7 +1437,7 @@ function App() {
         onOpenQuickCapture={() => setIsQuickCaptureOpen(true)}
         onOpenSmartImport={() => handleOpenSmartImport()}
         onToggleTheme={toggleTheme}
-        onGoHome={() => setSelectedId(null)}
+        onGoHome={() => navigateToNode(null)}
         onGoInbox={() => inboxFolder && selectArticle(inboxFolder.id)}
       />
 

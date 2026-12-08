@@ -91,6 +91,7 @@ function CommandPaletteDialog({
   const [selectedIndex, setSelectedIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLUListElement | null>(null)
+  const resultsContainerRef = useRef<HTMLDivElement | null>(null)
 
   const specialtyOptions = useSpecialtyOptions(nodes)
   const conceptSearch = useConceptSearch({ query, specialtyId, limit: 18 })
@@ -283,12 +284,17 @@ function CommandPaletteDialog({
   }
 
   useEffect(() => {
-    if (!listRef.current) return
-    const activeEl = listRef.current.children[safeSelectedIndex] as HTMLElement
-    if (activeEl) {
-      activeEl.scrollIntoView({ block: 'nearest' })
+    if (query.trim()) {
+      const activeEl = resultsContainerRef.current?.querySelector(
+        '[data-active-action="true"], [data-active-result="true"]',
+      ) as HTMLElement | null
+      activeEl?.scrollIntoView({ block: 'nearest' })
+      return
     }
-  }, [safeSelectedIndex])
+    if (!listRef.current) return
+    const activeEl = listRef.current.children[safeSelectedIndex] as HTMLElement | undefined
+    activeEl?.scrollIntoView({ block: 'nearest' })
+  }, [safeSelectedIndex, query])
 
   return (
     <div
@@ -322,7 +328,7 @@ function CommandPaletteDialog({
           </kbd>
         </div>
 
-        <div className="max-h-96 overflow-y-auto">
+        <div ref={resultsContainerRef} className="max-h-96 overflow-y-auto">
           {query.trim() ? (
             <div className="flex flex-col gap-2 p-3">
               {matchedActions.length > 0 && (
@@ -332,6 +338,8 @@ function CommandPaletteDialog({
                     return (
                       <li
                         key={item.id}
+                        data-action-index={idx}
+                        data-active-action={isSelected ? 'true' : undefined}
                         onClick={item.run}
                         onMouseEnter={() => setSelectedIndex(idx)}
                         className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 transition ${

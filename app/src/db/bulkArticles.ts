@@ -1,5 +1,6 @@
 import { db, type NodeRow, type ArticleRow } from './db'
 import { newId } from './nodes'
+import { reconcileSearchChunks } from './searchIndex'
 import type { ParsedMarkdownArticle } from '../domain/bulkMarkdownImport'
 
 export type CollisionStrategy = 'suffix' | 'skip' | 'overwrite'
@@ -182,6 +183,14 @@ export async function importBulkArticles(
     // Ceder brevemente al event loop si hay más chunks
     if (i + chunkSize < total) {
       await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+  }
+
+  if (result.importedCount > 0 || result.updatedCount > 0) {
+    try {
+      await reconcileSearchChunks()
+    } catch (err) {
+      console.warn('Error reconciliando search_chunks tras importación masiva:', err)
     }
   }
 

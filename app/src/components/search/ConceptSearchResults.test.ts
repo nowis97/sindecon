@@ -49,6 +49,66 @@ describe('ConceptSearchResults', () => {
     expect(html).toContain('Tratamiento')
     expect(html).toContain('<mark')
     expect(html).toContain('+2 secciones')
+    expect(html).toContain('aria-pressed="true"')
+    expect(html).toContain('aria-pressed="false"')
+    expect(html).not.toMatch(/<button[^>]*>[\s\S]*?<p[\s>]/i)
+  })
+
+  it('marca data-active-result solo en el resultado activo y usa span en el snippet', () => {
+    const html = renderToStaticMarkup(
+      createElement(ConceptSearchResults, {
+        query: 'amiodarona',
+        activeIndex: 0,
+        results: [
+          {
+            nodeId: 'art-1',
+            title: 'FA',
+            rootFolderId: null,
+            specialty: 'Sin carpeta',
+            matchKind: 'lexical',
+            score: 1,
+            primaryHit: {
+              chunkId: 'art-1::0',
+              sectionTitle: 'Dosis',
+              sectionAnchor: 'reader-sec-dosis',
+              pageNumber: null,
+              sourceKind: 'markdown',
+              snippet: [{ text: 'Amiodarona 150 mg', highlight: false }],
+            },
+            extraMatchesCount: 0,
+            secondaryHits: [],
+          },
+          {
+            nodeId: 'art-2',
+            title: 'TV',
+            rootFolderId: null,
+            specialty: 'Sin carpeta',
+            matchKind: 'lexical',
+            score: 0.8,
+            primaryHit: {
+              chunkId: 'art-2::0',
+              sectionTitle: 'Dosis',
+              sectionAnchor: 'reader-sec-dosis',
+              pageNumber: null,
+              sourceKind: 'markdown',
+              snippet: [{ text: 'Amiodarona 300 mg', highlight: false }],
+            },
+            extraMatchesCount: 0,
+            secondaryHits: [],
+          },
+        ],
+        specialtyOptions: [],
+        activeSpecialtyId: 'all',
+        onChangeSpecialty: () => {},
+        semanticEnabled: false,
+        semanticStatus: 'idle',
+        onToggleSemantic: () => {},
+        onSelectResult: () => {},
+      }),
+    )
+
+    expect(html.match(/data-active-result="true"/g)).toHaveLength(1)
+    expect(html).toContain('<span class="block m-0 line-clamp-2')
   })
 
   it('renderiza badge Concepto para match semantic, página PDF, marca clínica y error semántico', () => {

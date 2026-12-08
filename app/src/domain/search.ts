@@ -160,3 +160,13 @@ export function searchChunkIndex(
     })
     .slice(0, limit) as Array<SearchResult & IndexedChunk>
 }
+
+export function shouldShowDashboardEmptyRepoState(params: {
+  hasRepoMatches: boolean
+  searchQuery: string
+  conceptResultsCount: number
+}): boolean {
+  if (params.hasRepoMatches) return false
+  if (params.searchQuery.trim().length >= 2 && params.conceptResultsCount > 0) return false
+  return true
+}

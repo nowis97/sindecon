@@ -1,10 +1,14 @@
+import 'fake-indexeddb/auto'
 import { describe, it, expect } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import {
   ArticleWorkspaceView,
   type ArticleWorkspaceViewProps,
 } from './ArticleWorkspaceView'
 import type { ArticleReaderProps } from './ArticleReader'
 import type { PdfDocumentViewerProps } from './PdfDocumentViewer'
+import { computeScaledPageHeight } from '../../utils/pdfAnnotationUtils'
 
 describe('ArticleWorkspaceView Component Contract', () => {
   it('exporta ArticleWorkspaceView como componente funcional de React', () => {
@@ -193,5 +197,50 @@ describe('ArticleWorkspaceView Component Contract', () => {
 
     pdfProps.onInitialPageConsumed?.()
     expect(consumedCount).toBe(1)
+  })
+
+  it('renderiza anclas consistentes en el lector y escala proporcionalmente la altura estimada de página PDF', () => {
+    expect(computeScaledPageHeight(792, 1.25)).toBe(990)
+    expect(computeScaledPageHeight(792, 1.5)).toBe(1188)
+    expect(computeScaledPageHeight(0, 1.5)).toBe(0)
+
+    const html = renderToStaticMarkup(
+      createElement(ArticleWorkspaceView, {
+        articleNode: {
+          id: 'art-ic',
+          parent_id: null,
+          kind: 'article',
+          title: 'Protocolo',
+          order: 0,
+          system: null,
+          created_at: 1732147200000,
+          updated_at: 1732147200000,
+          deleted_at: null,
+        },
+        nodes: [],
+        tags: [],
+        currentBody: '# Protocolo\n\n## ⚠️\nAlerta.\n\n## Manejo agudo (Parte 2)\nFurosemida.',
+        isArticleReady: true,
+        isPdfArticle: false,
+        effectiveEditMode: false,
+        editorRevision: 0,
+        editorRef: { current: null },
+        backlinks: [],
+        isFavorite: false,
+        onToggleFavorite: () => {},
+        onRenameArticle: () => {},
+        onSelectNode: () => {},
+        onSelectArticle: () => {},
+        onSetEditMode: () => {},
+        onSaveMarkdown: () => {},
+        onOpenExportPdf: () => {},
+        onOpenExportGoogleDocs: () => {},
+        onOpenFlashcards: () => {},
+        onOpenSmartImport: () => {},
+      }),
+    )
+
+    expect(html).toContain('id="reader-sec-inicio"')
+    expect(html).toContain('id="reader-sec-manejo-agudo"')
   })
 })

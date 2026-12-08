@@ -18,6 +18,7 @@ import {
 import { getAssetBlob } from '../../db/assets'
 import type { AnnotationTool } from '../../db/db'
 import { PdfAnnotationOverlay } from './PdfAnnotationOverlay'
+import { computeScaledPageHeight } from '../../utils/pdfAnnotationUtils'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker
 
@@ -33,6 +34,7 @@ interface PdfPageProps {
   pdfDoc: pdfjsLib.PDFDocumentProxy
   pageNumber: number
   scale: number
+  estimatedPageHeight: number
   documentId: string
   isAnnotationMode: boolean
   activeTool: AnnotationTool
@@ -49,6 +51,7 @@ const PdfPageCanvas: React.FC<PdfPageProps> = React.memo(
     pdfDoc,
     pageNumber,
     scale,
+    estimatedPageHeight,
     documentId,
     isAnnotationMode,
     activeTool,
@@ -150,11 +153,21 @@ const PdfPageCanvas: React.FC<PdfPageProps> = React.memo(
       )
     }
 
+    const reservedHeight =
+      dimensions.height > 0
+        ? dimensions.height
+        : estimatedPageHeight > 0
+          ? estimatedPageHeight
+          : 0
+
     return (
       <div
         className="pdf-page-canvas-wrapper"
         data-page-number={pageNumber}
-        style={{ position: 'relative' }}
+        style={{
+          position: 'relative',
+          ...(reservedHeight > 0 ? { minHeight: `${reservedHeight}px` } : {}),
+        }}
       >
         <canvas ref={canvasRef} className="pdf-page-canvas" />
         {dimensions.width > 0 && dimensions.height > 0 && (
@@ -213,8 +226,10 @@ export const PdfDocumentViewer: React.FC<PdfDocumentViewerProps> = ({
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null)
   const [numPages, setNumPages] = useState<number>(0)
   const [scale, setScale] = useState<number>(1.0)
+  const [basePageHeight, setBasePageHeight] = useState<number>(0)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const estimatedPageHeight = computeScaledPageHeight(basePageHeight, scale)
 
   // Estados de anotaciones
   const [isAnnotationMode, setIsAnnotationMode] = useState(false)
@@ -241,7 +256,15 @@ export const PdfDocumentViewer: React.FC<PdfDocumentViewerProps> = ({
       scrolledPageRef.current = null
       return
     }
-    if (!pdfDoc || numPages === 0 || initialPage < 1 || initialPage > numPages) {
+    if (error) {
+      onInitialPageConsumedRef.current?.()
+      return
+    }
+    if (!pdfDoc || numPages === 0) {
+      return
+    }
+    if (initialPage < 1 || initialPage > numPages) {
+      onInitialPageConsumedRef.current?.()
       return
     }
     const key = `${src}::${initialPage}`
@@ -259,7 +282,7 @@ export const PdfDocumentViewer: React.FC<PdfDocumentViewerProps> = ({
     }, 80)
 
     return () => clearTimeout(timer)
-  }, [pdfDoc, numPages, initialPage, src])
+  }, [pdfDoc, numPages, initialPage, src, error])
 
   const handleSelectTool = (tool: AnnotationTool) => {
     setActiveTool(tool)
@@ -284,22 +307,28 @@ export const PdfDocumentViewer: React.FC<PdfDocumentViewerProps> = ({
     setClearTrigger((c) => c + 1)
   }
 
-  const calculateFitScale = useCallback(async (doc: pdfjsLib.PDFDocumentProxy): Promise<number> => {
-    try {
-      const page1 = await doc.getPage(1)
-      const unscaledViewport = page1.getViewport({ scale: 1.0 })
-      const containerWidth = scrollContainerRef.current
-        ? scrollContainerRef.current.clientWidth - 32
-        : 800
-      if (containerWidth <= 0 || unscaledViewport.width <= 0) return 1.0
-
-      const fit = containerWidth / unscaledViewport.width
-      // Limitar entre 0.4x y 2.5x para mantener legibilidad y rendimiento
-      return Math.min(Math.max(Number(fit.toFixed(2)), 0.4), 2.5)
-    } catch {
-      return 1.0
-    }
+  const computeFitScaleFromWidth = useCallback((unscaledWidth: number): number => {
+    const containerWidth = scrollContainerRef.current
+      ? scrollContainerRef.current.clientWidth - 32
+      : 800
+    if (containerWidth <= 0 || unscaledWidth <= 0) return 1.0
+    const fit = containerWidth / unscaledWidth
+    // Limitar entre 0.4x y 2.5x para mantener legibilidad y rendimiento
+    return Math.min(Math.max(Number(fit.toFixed(2)), 0.4), 2.5)
   }, [])
+
+  const calculateFitScale = useCallback(
+    async (doc: pdfjsLib.PDFDocumentProxy): Promise<number> => {
+      try {
+        const page1 = await doc.getPage(1)
+        const unscaledViewport = page1.getViewport({ scale: 1.0 })
+        return computeFitScaleFromWidth(unscaledViewport.width)
+      } catch {
+        return 1.0
+      }
+    },
+    [computeFitScaleFromWidth],
+  )
 
   useEffect(() => {
     let active = true
@@ -308,6 +337,7 @@ export const PdfDocumentViewer: React.FC<PdfDocumentViewerProps> = ({
     async function loadPdf() {
       setIsLoading(true)
       setError(null)
+      setBasePageHeight(0)
 
       try {
         let pdfData: Uint8Array | null = null
@@ -346,14 +376,22 @@ export const PdfDocumentViewer: React.FC<PdfDocumentViewerProps> = ({
         const doc = await loadingTask.promise
         if (!active) return
 
+        let initialScale = 1.0
+        let firstPageUnscaledHeight = 0
+        try {
+          const firstPage = await doc.getPage(1)
+          const unscaledVp = firstPage.getViewport({ scale: 1.0 })
+          firstPageUnscaledHeight = unscaledVp.height
+          initialScale = computeFitScaleFromWidth(unscaledVp.width)
+        } catch {
+          initialScale = 1.0
+        }
+        if (!active) return
+
         setPdfDoc(doc)
         setNumPages(doc.numPages)
-
-        // Calcular ajuste automático al ancho del contenedor
-        const initialScale = await calculateFitScale(doc)
-        if (active) {
-          setScale(initialScale)
-        }
+        setScale(initialScale)
+        setBasePageHeight(firstPageUnscaledHeight)
       } catch (err) {
         if (active) {
           setError(
@@ -373,7 +411,7 @@ export const PdfDocumentViewer: React.FC<PdfDocumentViewerProps> = ({
         URL.revokeObjectURL(createdUrl)
       }
     }
-  }, [src, calculateFitScale])
+  }, [src, computeFitScaleFromWidth])
 
   const handleZoomIn = () => {
     setScale((prev) => Math.min(3.0, Number((prev + 0.15).toFixed(2))))
@@ -662,6 +700,7 @@ export const PdfDocumentViewer: React.FC<PdfDocumentViewerProps> = ({
               pdfDoc={pdfDoc}
               pageNumber={idx + 1}
               scale={scale}
+              estimatedPageHeight={estimatedPageHeight}
               documentId={documentId}
               isAnnotationMode={isAnnotationMode}
               activeTool={activeTool}

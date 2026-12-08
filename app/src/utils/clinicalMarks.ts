@@ -1,4 +1,5 @@
 import { db, type NodeRow } from '../db/db'
+import { collectDescendantIds } from '../domain/tree'
 
 export type ClinicalMark = 'warning' | 'critical' | 'verified'
 export type ClinicalTriageFilter = 'all' | 'inbox' | ClinicalMark
@@ -143,4 +144,30 @@ export function countArticlesByTriage(
     }
   }
   return counts
+}
+
+export function computeFolderSearchAllowedNodeIds(params: {
+  nodes: NodeRow[]
+  folderId: string
+  searchScope: 'folder' | 'all'
+  markFilter: 'all' | ClinicalMark
+  clinicalMarks: Record<string, ClinicalMark>
+}): Set<string> | undefined {
+  const { nodes, folderId, searchScope, markFilter, clinicalMarks } = params
+  const scopedIds =
+    searchScope === 'folder' ? new Set(collectDescendantIds(nodes, folderId)) : null
+
+  if (markFilter === 'all') {
+    return scopedIds ?? undefined
+  }
+
+  const allowed = new Set<string>()
+  for (const n of nodes) {
+    if (n.deleted_at !== null || n.kind !== 'article') continue
+    if (scopedIds && !scopedIds.has(n.id)) continue
+    if (clinicalMarks[n.id] === markFilter) {
+      allowed.add(n.id)
+    }
+  }
+  return allowed
 }

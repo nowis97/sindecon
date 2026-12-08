@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { CalendarEventRow, CalendarListRow } from '../../db/db'
 import { ClinicalStationHeader } from '../common/ClinicalStationHeader'
 import { Dashboard, type DashboardProps } from './Dashboard'
+import { shouldShowDashboardEmptyRepoState } from '../../domain/search'
 
 describe('Dashboard Component Contract', () => {
   it('exporta Dashboard como componente funcional de React', () => {
@@ -222,5 +223,39 @@ describe('Dashboard Component Contract', () => {
 
     expect(selectedCall).toEqual({ id: 'art-fa', anchor: 'reader-sec-tratamiento' })
     expect(paletteCall).toEqual({ query: 'amiodarona', specialtyId: 'f-med' })
+  })
+
+  it('suprime el estado vacío "Sin coincidencias en el repositorio" cuando existen coincidencias en conceptSearch', () => {
+    expect(
+      shouldShowDashboardEmptyRepoState({
+        hasRepoMatches: false,
+        searchQuery: 'amiodarona',
+        conceptResultsCount: 1,
+      }),
+    ).toBe(false)
+
+    expect(
+      shouldShowDashboardEmptyRepoState({
+        hasRepoMatches: false,
+        searchQuery: 'xyz',
+        conceptResultsCount: 0,
+      }),
+    ).toBe(true)
+
+    expect(
+      shouldShowDashboardEmptyRepoState({
+        hasRepoMatches: false,
+        searchQuery: 'a',
+        conceptResultsCount: 1,
+      }),
+    ).toBe(true)
+
+    expect(
+      shouldShowDashboardEmptyRepoState({
+        hasRepoMatches: true,
+        searchQuery: '',
+        conceptResultsCount: 0,
+      }),
+    ).toBe(false)
   })
 })

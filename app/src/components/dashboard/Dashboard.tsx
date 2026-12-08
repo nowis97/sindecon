@@ -56,6 +56,7 @@ import {
   useSpecialtyOptions,
   type SearchNavigationTarget,
 } from '../../hooks/useSearch'
+import { shouldShowDashboardEmptyRepoState } from '../../domain/search'
 import { ConceptSearchResults } from '../search/ConceptSearchResults'
 import type { Theme } from '../../hooks/useTheme'
 import type { SyncProgress, SyncState } from '../../pwa/syncEngine'
@@ -1130,7 +1131,11 @@ export function Dashboard({
                   </div>
                 )}
               </div>
-            ) : (
+            ) : shouldShowDashboardEmptyRepoState({
+                hasRepoMatches: false,
+                searchQuery,
+                conceptResultsCount: conceptSearch.results.length,
+              }) ? (
               <div className="bg-[var(--cl-surface)] border border-dashed border-[var(--cl-border)] rounded-[14px] p-7 text-center">
                 <h3 className="text-base font-bold text-[var(--cl-fg)] m-0 mb-1.5">
                   {normalizedQuery || showFavoritesOnly
@@ -1155,7 +1160,7 @@ export function Dashboard({
                   </button>
                 )}
               </div>
-            )}
+            ) : null}
           </section>
 
           {/* Columna Derecha (38 %): Panel de Guardia */}

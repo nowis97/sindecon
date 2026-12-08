@@ -39,7 +39,6 @@ import { saveArticle } from '../../db/articles'
 import {
   childrenOf,
   canMove,
-  collectDescendantIds,
   pathTo,
   sortNodesBy,
   type SortCriteria,
@@ -49,6 +48,7 @@ import { ConceptSearchResults } from '../search/ConceptSearchResults'
 import { ClinicalBackTrail } from '../common/ClinicalBackTrail'
 import {
   CLINICAL_MARK_META,
+  computeFolderSearchAllowedNodeIds,
   mergeClinicalMarks,
   readAllClinicalMarks,
   saveAllClinicalMarks,
@@ -331,23 +331,23 @@ export function FolderExplorerView({
     })
   }, [allArticles, filterText, markFilter, effectiveClinicalMarks, articleMap])
 
-  const scopedNodeIds = useMemo(
-    () => new Set(collectDescendantIds(nodes, folderNode.id)),
-    [nodes, folderNode.id],
+  const effectiveAllowedNodeIds = useMemo(
+    () =>
+      computeFolderSearchAllowedNodeIds({
+        nodes,
+        folderId: folderNode.id,
+        searchScope,
+        markFilter,
+        clinicalMarks: effectiveClinicalMarks,
+      }),
+    [nodes, folderNode.id, searchScope, markFilter, effectiveClinicalMarks],
   )
 
   const conceptSearch = useConceptSearch({
     query: filterText,
-    allowedNodeIds: searchScope === 'folder' ? scopedNodeIds : undefined,
+    allowedNodeIds: effectiveAllowedNodeIds,
     limit: 25,
   })
-
-  const scopedConceptResults = useMemo(() => {
-    if (markFilter === 'all') return conceptSearch.results
-    return conceptSearch.results.filter(
-      (r) => effectiveClinicalMarks[r.nodeId] === markFilter,
-    )
-  }, [conceptSearch.results, markFilter, effectiveClinicalMarks])
 
   // Available target folders for "Mover a"
   const availableTargetFolders = useMemo(() => {
@@ -1190,7 +1190,7 @@ export function FolderExplorerView({
 
                 <ConceptSearchResults
                   query={filterText}
-                  results={scopedConceptResults}
+                  results={conceptSearch.results}
                   specialtyOptions={[]}
                   activeSpecialtyId="all"
                   onChangeSpecialty={() => {}}

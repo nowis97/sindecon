@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type NodeRow, type SearchChunkRow } from '../db/db'
+import { db, type ArticleRow, type NodeRow, type SearchChunkRow } from '../db/db'
 import { buildChunkIndex, buildIndex, searchIndex, type IndexedArticle } from '../domain/search'
 import {
   fuseAndGroupHybridResults,
@@ -8,12 +8,15 @@ import {
   type SemanticCandidateChunk,
 } from '../domain/hybridSearch'
 import {
+  abortActiveSearchEmbeddingBackfill,
   ensureSearchEmbeddings,
   getSemanticSearchPreference,
   resolveSpecialtyContext,
   setSemanticSearchEnabled,
+  type SpecialtyContext,
 } from '../db/searchIndex'
 import {
+  EMBEDDING_MODEL_ID,
   createWorkerClinicalMlBackend,
   hasEmbeddingModelCached,
 } from '../domain/ai/clinicalMlClient'
@@ -142,6 +145,87 @@ export function useSpecialtyOptions(nodes: NodeRow[]): SpecialtyFilterOption[] {
   return useMemo(() => computeSpecialtyOptions(nodes), [nodes])
 }
 
+export function buildSemanticCandidateChunks(
+  rawChunks: SearchChunkRow[],
+  nodes: NodeRow[],
+  articles: ArticleRow[],
+): SemanticCandidateChunk[] {
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]))
+  const articleMap = new Map(articles.map((a) => [a.node_id, a]))
+  const ctxCache = new Map<string, SpecialtyContext>()
+  const result: SemanticCandidateChunk[] = []
+
+  for (const c of rawChunks) {
+    const node = nodeMap.get(c.node_id)
+    if (!node || node.system === 'templates') continue
+    let ctx = ctxCache.get(c.node_id)
+    if (!ctx) {
+      ctx = resolveSpecialtyContext(nodes, c.node_id)
+      ctxCache.set(c.node_id, ctx)
+    }
+    if (ctx.isTemplate) continue
+    const art = articleMap.get(c.node_id)
+    result.push({
+      id: c.id,
+      nodeId: c.node_id,
+      title: node.title,
+      sectionTitle: c.section_title,
+      sectionAnchor: c.section_anchor,
+      pageNumber: c.page_number,
+      sourceKind: c.source_kind,
+      rootFolderId: c.root_folder_id,
+      specialty: ctx.folderPath,
+      tags: (art?.tags ?? []).join(' '),
+      text: c.text,
+      embedding: c.embedding,
+    })
+  }
+
+  return result
+}
+
+export function chunkNeedsEmbedding(c: SearchChunkRow): boolean {
+  return (
+    c.text.trim().length >= 20 &&
+    (!c.embedding || c.embedding.length === 0 || c.embedding_model !== EMBEDDING_MODEL_ID)
+  )
+}
+
+export function shouldAutoTriggerBackfill(
+  semanticEnabled: boolean,
+  semanticStatus: SemanticSearchStatus,
+  rawChunks: SearchChunkRow[],
+): boolean {
+  if (!semanticEnabled || semanticStatus === 'error') return false
+  return rawChunks.some(chunkNeedsEmbedding)
+}
+
+export async function handleBackfillError(deps: {
+  checkCached: () => Promise<boolean>
+  persistEnabled: (enabled: boolean) => Promise<void>
+  setEnabled: (enabled: boolean) => void
+  setStatus: (status: SemanticSearchStatus) => void
+  setError: (error: string | null) => void
+  isCancelled?: () => boolean
+  message?: string
+}): Promise<void> {
+  const cached = await deps.checkCached().catch(() => false)
+  if (deps.isCancelled?.()) return
+  if (!cached) {
+    deps.setEnabled(false)
+    try {
+      await deps.persistEnabled(false)
+    } catch {
+      // noop
+    }
+  }
+  if (deps.isCancelled?.()) return
+  deps.setStatus('error')
+  deps.setError(
+    deps.message ?? 'Modelo conceptual no disponible offline; usando búsqueda textual.',
+  )
+}
+
 export function useConceptSearch(options: {
   query: string
   specialtyId?: string
@@ -164,17 +248,20 @@ export function useConceptSearch(options: {
     query: string
     vector: number[]
   } | null>(null)
+  const mountedRef = useRef(true)
   const indexingRef = useRef(false)
-  const backfillAbortRef = useRef<AbortController | null>(null)
+  const runTokenRef = useRef(0)
 
   const rawChunks = useLiveQuery(() => db.search_chunks.toArray(), [], [] as SearchChunkRow[])
   const nodes = useLiveQuery(() => db.nodes.filter((n) => n.deleted_at === null).toArray(), [], [] as NodeRow[])
   const articles = useLiveQuery(() => db.articles.toArray(), [], [])
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
-      backfillAbortRef.current?.abort()
-      backfillAbortRef.current = null
+      mountedRef.current = false
+      runTokenRef.current += 1
+      indexingRef.current = false
     }
   }, [])
 
@@ -195,52 +282,24 @@ export function useConceptSearch(options: {
     }
   }, [])
 
-  const semanticChunks: SemanticCandidateChunk[] = useMemo(() => {
-    const nodeMap = new Map((nodes ?? []).map((n) => [n.id, n]))
-    const articleMap = new Map((articles ?? []).map((a) => [a.node_id, a]))
-    const pathCache = new Map<string, string>()
-
-    return (rawChunks ?? [])
-      .filter((c) => nodeMap.has(c.node_id))
-      .map((c) => {
-        const node = nodeMap.get(c.node_id)!
-        const art = articleMap.get(c.node_id)
-        let specialty = pathCache.get(c.node_id)
-        if (!specialty) {
-          specialty = resolveSpecialtyContext(nodes ?? [], c.node_id).folderPath
-          pathCache.set(c.node_id, specialty)
-        }
-        return {
-          id: c.id,
-          nodeId: c.node_id,
-          title: node.title,
-          sectionTitle: c.section_title,
-          sectionAnchor: c.section_anchor,
-          pageNumber: c.page_number,
-          sourceKind: c.source_kind,
-          rootFolderId: c.root_folder_id,
-          specialty,
-          tags: (art?.tags ?? []).join(' '),
-          text: c.text,
-          embedding: c.embedding,
-        }
-      })
-  }, [rawChunks, nodes, articles])
+  const semanticChunks: SemanticCandidateChunk[] = useMemo(
+    () => buildSemanticCandidateChunks(rawChunks ?? [], nodes ?? [], articles ?? []),
+    [rawChunks, nodes, articles],
+  )
 
   const chunkIndex = useMemo(() => buildChunkIndex(semanticChunks), [semanticChunks])
 
   const runEmbeddingBackfill = useCallback(async () => {
     if (indexingRef.current) return
-    backfillAbortRef.current?.abort()
-    const controller = new AbortController()
-    backfillAbortRef.current = controller
+    const token = ++runTokenRef.current
+    const isCancelled = () => !mountedRef.current || runTokenRef.current !== token
     indexingRef.current = true
     setSemanticError(null)
     setSemanticStatus('downloading')
     try {
-      const backend = createWorkerClinicalMlBackend({
-        onProgress: (prog) => {
-          if (controller.signal.aborted) return
+      await ensureSearchEmbeddings({
+        onModelProgress: (prog) => {
+          if (isCancelled()) return
           if (prog.model !== 'embeddings') return
           if (prog.stage === 'downloading' || prog.stage === 'loading') {
             setSemanticStatus('downloading')
@@ -249,43 +308,46 @@ export function useConceptSearch(options: {
             setSemanticStatus('indexing')
           }
         },
-      })
-      await ensureSearchEmbeddings({
-        backend,
-        signal: controller.signal,
         onProgress: (done, total) => {
-          if (controller.signal.aborted) return
+          if (isCancelled()) return
           setSemanticStatus('indexing')
           setSemanticProgress(total > 0 ? Math.round((done / total) * 100) : 100)
         },
       })
-      if (controller.signal.aborted) return
+      if (isCancelled()) return
+      const pref = await getSemanticSearchPreference()
+      if (isCancelled()) return
+      if (pref === false) {
+        setSemanticEnabledState(false)
+        setSemanticStatus('idle')
+        return
+      }
       setSemanticStatus('ready')
       setSemanticProgress(100)
     } catch {
-      if (controller.signal.aborted) return
-      setSemanticStatus('error')
-      setSemanticError('Modelo conceptual no disponible offline; usando búsqueda textual.')
+      if (isCancelled()) return
+      await handleBackfillError({
+        checkCached: hasEmbeddingModelCached,
+        persistEnabled: setSemanticSearchEnabled,
+        setEnabled: setSemanticEnabledState,
+        setStatus: setSemanticStatus,
+        setError: setSemanticError,
+        isCancelled,
+      })
     } finally {
-      if (backfillAbortRef.current === controller) {
-        backfillAbortRef.current = null
+      if (runTokenRef.current === token) {
         indexingRef.current = false
       }
     }
   }, [])
 
   useEffect(() => {
-    if (!semanticEnabled) return
-    const hasMissing = (rawChunks ?? []).some(
-      (c) => c.text.trim().length >= 20 && (!c.embedding || c.embedding.length === 0),
-    )
-    if (hasMissing) {
-      const timer = setTimeout(() => {
-        void runEmbeddingBackfill()
-      }, 0)
-      return () => clearTimeout(timer)
-    }
-  }, [semanticEnabled, rawChunks, runEmbeddingBackfill])
+    if (!shouldAutoTriggerBackfill(semanticEnabled, semanticStatus, rawChunks ?? [])) return
+    const timer = setTimeout(() => {
+      void runEmbeddingBackfill()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [semanticEnabled, semanticStatus, rawChunks, runEmbeddingBackfill])
 
   useEffect(() => {
     const trimmed = query.trim()
@@ -304,8 +366,15 @@ export function useConceptSearch(options: {
         } catch {
           if (!cancelled) {
             setQueryEmbeddingState(null)
-            setSemanticStatus('error')
-            setSemanticError('Modelo conceptual no disponible; usando búsqueda textual.')
+            await handleBackfillError({
+              checkCached: hasEmbeddingModelCached,
+              persistEnabled: setSemanticSearchEnabled,
+              setEnabled: setSemanticEnabledState,
+              setStatus: setSemanticStatus,
+              setError: setSemanticError,
+              isCancelled: () => cancelled,
+              message: 'Modelo conceptual no disponible; usando búsqueda textual.',
+            })
           }
         }
       })()
@@ -321,9 +390,9 @@ export function useConceptSearch(options: {
     const next = !semanticEnabled
     setSemanticEnabledState(next)
     if (!next) {
-      backfillAbortRef.current?.abort()
-      backfillAbortRef.current = null
+      runTokenRef.current += 1
       indexingRef.current = false
+      abortActiveSearchEmbeddingBackfill()
       setQueryEmbeddingState(null)
       setSemanticStatus('idle')
       setSemanticError(null)

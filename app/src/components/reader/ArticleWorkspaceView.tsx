@@ -65,7 +65,7 @@ import {
 } from '../../utils/clinicalMarks'
 import { downloadMarkdownFile } from '../../utils/exportMarkdown'
 
-import { slugifyHeading } from '../../domain/headingSlug'
+import { buildSectionAnchorId } from '../../domain/headingSlug'
 
 export interface ArticleWorkspaceViewProps {
   articleNode: NodeRow
@@ -151,6 +151,7 @@ export function ArticleWorkspaceView({
   const articleMenuRef = useRef<HTMLDivElement | null>(null)
   const orbDrawerRef = useRef<HTMLDivElement | null>(null)
   const orbButtonRef = useRef<HTMLButtonElement | null>(null)
+  const readerPaneRef = useRef<HTMLElement | null>(null)
   const [localMarks, setLocalMarks] = useState<Record<string, ClinicalMark>>(() =>
     readAllClinicalMarks(),
   )
@@ -172,17 +173,19 @@ export function ArticleWorkspaceView({
   useEffect(() => {
     if (!targetSectionAnchor || !isArticleReady || effectiveEditMode || isPdfArticle) return
     const rafId = requestAnimationFrame(() => {
-      const el = document.getElementById(targetSectionAnchor)
-      if (!el) return
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      el.classList.add('search-anchor-highlight')
-      if (highlightTimerRef.current) {
-        clearTimeout(highlightTimerRef.current)
+      const safeId = targetSectionAnchor.replace(/"/g, '\\"')
+      const el = readerPaneRef.current?.querySelector(`[id="${safeId}"]`) as HTMLElement | null
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        el.classList.add('search-anchor-highlight')
+        if (highlightTimerRef.current) {
+          clearTimeout(highlightTimerRef.current)
+        }
+        highlightTimerRef.current = setTimeout(() => {
+          el.classList.remove('search-anchor-highlight')
+          highlightTimerRef.current = null
+        }, 1500)
       }
-      highlightTimerRef.current = setTimeout(() => {
-        el.classList.remove('search-anchor-highlight')
-        highlightTimerRef.current = null
-      }, 1500)
       onConsumeSearchTargetRef.current?.()
     })
     return () => {
@@ -265,7 +268,7 @@ export function ArticleWorkspaceView({
     for (const b of prepared.bodyBlocks) {
       if (b.type === 'header' && (b.level === 2 || b.level === 3)) {
         const cleanText = b.text.replace(/[*_`~]/g, '').trim()
-        const id = `reader-sec-${slugifyHeading(b.text)}`
+        const id = buildSectionAnchorId(b.text)
         if (cleanText && !seen.has(id)) {
           seen.add(id)
           list.push({ text: cleanText, id, level: b.level })
@@ -1055,7 +1058,11 @@ export function ArticleWorkspaceView({
               )}
 
               {!isSplitMode && showReaderPane && (
-                <section aria-label="Vista de lectura de ficha clínica" className="min-w-0">
+                <section
+                  ref={readerPaneRef}
+                  aria-label="Vista de lectura de ficha clínica"
+                  className="min-w-0"
+                >
                   <ArticleReader
                     articleTitle={articleNode.title}
                     folderPath={folderPathLabel}
@@ -1075,7 +1082,11 @@ export function ArticleWorkspaceView({
 
             {/* Right Column in Split Mode: Live A4 Preview */}
             {isSplitMode && showReaderPane && (
-              <section aria-label="Vista previa A4 en vivo" className="min-w-0">
+              <section
+                ref={readerPaneRef}
+                aria-label="Vista previa A4 en vivo"
+                className="min-w-0"
+              >
                 <ArticleReader
                   articleTitle={articleNode.title}
                   folderPath={folderPathLabel}

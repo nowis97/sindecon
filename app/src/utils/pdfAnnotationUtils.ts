@@ -165,3 +165,7 @@ export function redrawAllStrokes(
 
   ctx.restore()
 }
+
+export function computeScaledPageHeight(basePageHeight: number, scale: number): number {
+  return basePageHeight > 0 ? Math.floor(basePageHeight * scale) : 0
+}
