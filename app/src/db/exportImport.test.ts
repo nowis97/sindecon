@@ -258,10 +258,36 @@ describe('export/import portable', () => {
     expect(meta).toBeUndefined()
   })
 
-  it('excluye search_chunks del zip exportado y reindexa al importar', async () => {
+  it('excluye search_chunks y tablas de caché farmacológica del zip exportado y reindexa al importar', async () => {
     const { fa } = await seedTree()
+    await db.pharma_drugs.put({
+      id: 'pregabalina',
+      inn: 'Pregabalina',
+      atcCodes: ['N02BF02'],
+      synonyms: ['Lyrica'],
+      cypRoles: [],
+      acbScore: 0,
+      indications: [],
+      coverage: { hasStructuredIndications: false, hasCypProfile: false },
+      provenance: { source: 'cima' },
+    })
+    await db.pharma_combinations.put({
+      id: 'isp-combo',
+      displayName: 'Test A / B',
+      synonyms: ['TestAB'],
+      componentDrugIds: ['a', 'b'],
+      provenance: { source: 'isp_cens' },
+    })
+
     const zip = await buildExportZip()
-    expect(Object.keys(zip.files).some((k) => k.includes('search_chunks'))).toBe(false)
+    expect(
+      Object.keys(zip.files).some(
+        (k) =>
+          k.includes('search_chunks') ||
+          k.includes('pharma_drugs') ||
+          k.includes('pharma_combinations'),
+      ),
+    ).toBe(false)
 
     const buf = await zip.generateAsync({ type: 'nodebuffer' })
     await clearDb()

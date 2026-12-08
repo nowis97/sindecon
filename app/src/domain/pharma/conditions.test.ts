@@ -36,4 +36,11 @@ describe('PHARMA_CONDITION_OPTIONS', () => {
     expect(codes).toContain('hiv')
     expect(codes).toContain('t2dm')
   })
+
+  it('exposes the Core Pack v2 clinical conditions', () => {
+    const codes = PHARMA_CONDITION_OPTIONS.map((o) => o.code)
+    for (const code of ['atrial_fibrillation', 'hypothyroidism', 'psychosis', 'uti']) {
+      expect(codes).toContain(code)
+    }
+  })
 })

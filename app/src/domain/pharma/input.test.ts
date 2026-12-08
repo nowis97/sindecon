@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest'
+import { describeUncoveredRules } from './coverage'
 import { createCoreCatalogIndex } from './corePack'
+import { evaluatePatientRegimen } from './engine'
 import {
   buildPatientContext,
+  formatClinicalSummary,
   parseOptionalNumber,
   resolvePastedText,
   splitPastedMedicationText,
+  suggestClosestMedications,
   suggestMedications,
 } from './input'
 
@@ -173,5 +177,89 @@ describe('buildPatientContext', () => {
       eGfr: 0,
       qtcMs: 0,
     })
+  })
+
+  it('coerces PharmaTriState empty, yes, and no values into undefined, true, and false for coverage', () => {
+    const unknownCtx = buildPatientContext({
+      medications: [{ drugId: 'efavirenz' }],
+      conditionCodes: ['hiv'],
+      ageYears: '',
+      eGfr: '',
+      qtcMs: '',
+      pregnant: '',
+      breastfeeding: '',
+      childPugh: '',
+    })
+    expect(unknownCtx.clinicalFlags.pregnant).toBeUndefined()
+    expect(unknownCtx.clinicalFlags.breastfeeding).toBeUndefined()
+    expect(describeUncoveredRules(unknownCtx, index).some((u) => u.missingFlag === 'pregnant')).toBe(
+      true,
+    )
+
+    const explicitCtx = buildPatientContext({
+      medications: [{ drugId: 'efavirenz' }],
+      conditionCodes: ['hiv'],
+      ageYears: '',
+      eGfr: '',
+      qtcMs: '',
+      pregnant: 'no',
+      breastfeeding: 'yes',
+      childPugh: '',
+    })
+    expect(explicitCtx.clinicalFlags.pregnant).toBe(false)
+    expect(explicitCtx.clinicalFlags.breastfeeding).toBe(true)
+    expect(describeUncoveredRules(explicitCtx, index).some((u) => u.missingFlag === 'pregnant')).toBe(
+      false,
+    )
+  })
+})
+
+describe('suggestClosestMedications', () => {
+  it('suggests close catalog matches for typos without auto-resolving and ignores short or unrelated text', () => {
+    const metforminMatches = suggestClosestMedications('metfomina', index, 3)
+    expect(metforminMatches.some((s) => s.drugId === 'metformina')).toBe(true)
+
+    const simvaMatches = suggestClosestMedications('simvasttina', index, 3)
+    expect(simvaMatches[0]?.drugId).toBe('simvastatina')
+
+    const amoxiMatches = suggestClosestMedications('amoxcilina clavulanico', index, 3)
+    expect(amoxiMatches.some((s) => s.drugId === 'amoxicilina-clavulanico')).toBe(true)
+
+    expect(suggestClosestMedications('me', index, 3)).toEqual([])
+    expect(suggestClosestMedications('zzzzxxxxx123', index, 3)).toEqual([])
+    expect(suggestClosestMedications('metfomina', index, 0)).toEqual([])
+  })
+})
+
+describe('formatClinicalSummary', () => {
+  it('formats an anonymous plain-text clinical summary with drugs, alerts, coverage gaps, and unresolved items', () => {
+    const rt = index.drugsById.get('ritonavir')!
+    const simva = index.drugsById.get('simvastatina')!
+    const patient = buildPatientContext({
+      medications: [{ drugId: 'ritonavir' }, { drugId: 'simvastatina' }],
+      conditionCodes: ['hiv'],
+      ageYears: '',
+      eGfr: '',
+      qtcMs: '',
+      pregnant: '',
+      breastfeeding: '',
+      childPugh: '',
+    })
+    const report = evaluatePatientRegimen(patient, index)
+    const uncovered = describeUncoveredRules(patient, index)
+
+    const summary = formatClinicalSummary({
+      resolvedDrugs: [rt, simva],
+      conditionLabels: ['VIH / TARV'],
+      report,
+      uncoveredRules: uncovered,
+      unresolvedQueries: ['farmacoX'],
+    })
+
+    expect(summary).toContain('Ritonavir')
+    expect(summary).toContain('Simvastatina')
+    expect(summary).toContain('VIH / TARV')
+    expect(summary).toContain('Crítica')
+    expect(summary).toContain('farmacoX')
   })
 })

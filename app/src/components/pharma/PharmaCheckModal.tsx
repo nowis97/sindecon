@@ -1,15 +1,26 @@
-import { useMemo, useState } from 'react'
-import { Pill, RotateCcw } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Check, Copy, Pill, RotateCcw } from 'lucide-react'
+import { createDexiePharmaCatalogStore, loadMergedCatalogIndex } from '../../db/pharmaCatalog'
 import {
   PHARMA_CONDITION_OPTIONS,
   buildPatientContext,
   createCoreCatalogIndex,
+  createOnlineIngestor,
   describeUncoveredRules,
   evaluatePatientRegimen,
+  formatClinicalSummary,
+  parseIspChileCsv,
   resolveMedications,
 } from '../../domain/pharma'
-import type { CatalogIndex, PatientMedicationInput, RawMedicationInput } from '../../domain/pharma'
+import type {
+  CatalogIndex,
+  DrugEntry,
+  PatientMedicationInput,
+  PharmaTriState,
+  RawMedicationInput,
+} from '../../domain/pharma'
 import { BaseModal, CLINICAL_FIELD_CLASS, PILL_BTN_SECONDARY } from '../common/DialogModal'
+import { DrugMonographPanel } from './DrugMonographPanel'
 import { PharmaMedicationPicker } from './PharmaMedicationPicker'
 import { PharmaReportPanel } from './PharmaReportPanel'
 
@@ -18,7 +29,9 @@ export interface PharmaCheckModalProps {
   onClose: () => void
 }
 
-const catalogIndex = createCoreCatalogIndex()
+const CORE_CATALOG_INDEX = createCoreCatalogIndex()
+
+const CONDITION_LABEL_BY_CODE = new Map(PHARMA_CONDITION_OPTIONS.map((o) => [o.code, o.label]))
 
 function getRawInputQuery(input: RawMedicationInput): string {
   return typeof input === 'string' ? input : input.query
@@ -58,8 +71,7 @@ export function removeResolvedInput(
 }
 
 /**
- * Resuelve una entrada ambigua reemplazándola por el `drugId` seleccionado, sin duplicar
- * si dicho principio activo ya está presente en el esquema.
+ * Sustituye una entrada ambigua por el principio activo elegido sin duplicar fármacos ya resueltos.
  */
 // oxlint-disable-next-line react/only-export-components -- Pure session helpers exported for unit testing alongside the modal component
 export function chooseAmbiguousInput(
@@ -70,15 +82,15 @@ export function chooseAmbiguousInput(
 ): RawMedicationInput[] {
   const trimmedQuery = query.trim()
   const without = prev.filter((input) => getRawInputQuery(input).trim() !== trimmedQuery)
-  const alreadyInWithout = without.some((input) => getRawInputQuery(input).trim() === drugId)
-  if (alreadyResolvedDrugIds.includes(drugId) || alreadyInWithout) {
-    return without
-  }
-  return [...without, drugId]
+  const alreadyPresent =
+    alreadyResolvedDrugIds.includes(drugId) ||
+    without.some((input) => getRawInputQuery(input).trim() === drugId)
+
+  return alreadyPresent ? without : [...without, drugId]
 }
 
 /**
- * Reemplaza en su posición original la primera entrada no reconocida que coincida con `originalQuery`.
+ * Reemplaza en su posición la primera entrada no reconocida que coincida con `originalQuery`.
  */
 // oxlint-disable-next-line react/only-export-components -- Pure session helpers exported for unit testing alongside the modal component
 export function editUnresolvedInput(
@@ -89,32 +101,104 @@ export function editUnresolvedInput(
   const trimmedNext = nextQuery.trim()
   if (trimmedNext.length === 0) return [...prev]
 
-  const trimmedOriginal = originalQuery.trim()
-  const idx = prev.findIndex((input) => getRawInputQuery(input).trim() === trimmedOriginal)
+  const trimmedOrig = originalQuery.trim()
+  const idx = prev.findIndex((input) => getRawInputQuery(input).trim() === trimmedOrig)
   if (idx === -1) return [...prev]
 
   const next = [...prev]
-  const existing = next[idx]
-  next[idx] = typeof existing === 'string' ? trimmedNext : { ...existing, query: trimmedNext }
+  const current = prev[idx]
+  next[idx] = typeof current === 'string' ? trimmedNext : { ...current, query: trimmedNext }
   return next
+}
+
+function formatLookupResultNotice(
+  query: string,
+  status: 'ok' | 'partial' | 'not_found' | 'offline_or_error',
+  warnings: readonly string[],
+  inn?: string,
+): string {
+  const hasCimaUnauthorized = warnings.some(
+    (w) => w.includes('HTTP 401') && w.includes('/api/pharma/cima'),
+  )
+  if (status === 'ok' || status === 'partial') {
+    const label = inn ?? query
+    if (hasCimaUnauthorized) {
+      return `Ficha de ${label} guardada vía RxNorm/openFDA (CIMA AEMPS requiere iniciar sesión con Google).`
+    }
+    return `Ficha de ${label} guardada en la caché local.`
+  }
+  if (hasCimaUnauthorized) {
+    return 'CIMA AEMPS requiere iniciar sesión con Google y RxNorm/openFDA no devolvieron ficha.'
+  }
+  if (status === 'offline_or_error') {
+    return `No se pudo consultar fuentes externas para «${query}» (revisa tu conexión).`
+  }
+  return `No se encontraron fichas externas para «${query}».`
 }
 
 function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
   const [sessionKey, setSessionKey] = useState(0)
+  const [catalogIndex, setCatalogIndex] = useState<CatalogIndex>(CORE_CATALOG_INDEX)
+  const [cachedCount, setCachedCount] = useState<{ drugs: number; combinations: number }>({
+    drugs: 0,
+    combinations: 0,
+  })
   const [rawInputs, setRawInputs] = useState<RawMedicationInput[]>([])
   const [conditionCodes, setConditionCodes] = useState<string[]>([])
   const [ageYears, setAgeYears] = useState('')
   const [eGfr, setEGfr] = useState('')
   const [qtcMs, setQtcMs] = useState('')
-  const [pregnant, setPregnant] = useState(false)
-  const [breastfeeding, setBreastfeeding] = useState(false)
+  const [pregnant, setPregnant] = useState<PharmaTriState>('')
+  const [breastfeeding, setBreastfeeding] = useState<PharmaTriState>('')
   const [childPugh, setChildPugh] = useState<'' | 'A' | 'B' | 'C'>('')
+  const [selectedMonographDrugId, setSelectedMonographDrugId] = useState<string | null>(null)
+  const [lookingUpQuery, setLookingUpQuery] = useState<string | null>(null)
+  const [lookupNotice, setLookupNotice] = useState<string | null>(null)
+  const [summaryCopied, setSummaryCopied] = useState(false)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const resolution = useMemo(() => resolveMedications(rawInputs, catalogIndex), [rawInputs])
+  useEffect(() => {
+    let cancelled = false
+    const store = createDexiePharmaCatalogStore()
+    Promise.all([loadMergedCatalogIndex(store), store.countCached()])
+      .then(([merged, counts]) => {
+        if (cancelled) return
+        setCatalogIndex(merged)
+        setCachedCount(counts)
+      })
+      .catch(() => {
+        // Entorno sin IndexedDB o modo restringido: opera sin caché externa sobre Core Pack
+      })
+
+    return () => {
+      cancelled = true
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    }
+  }, [])
+
+  const refreshMergedCatalog = async () => {
+    const store = createDexiePharmaCatalogStore()
+    const [merged, counts] = await Promise.all([loadMergedCatalogIndex(store), store.countCached()])
+    setCatalogIndex(merged)
+    setCachedCount(counts)
+  }
+
+  const resolution = useMemo(
+    () => resolveMedications(rawInputs, catalogIndex),
+    [rawInputs, catalogIndex],
+  )
 
   const medications = useMemo<PatientMedicationInput[]>(
     () => resolution.resolved.map((item) => item.medication),
     [resolution],
+  )
+
+  const resolvedDrugs = useMemo<DrugEntry[]>(
+    () =>
+      medications
+        .map((item) => catalogIndex.drugsById.get(item.drugId))
+        .filter((drug): drug is DrugEntry => Boolean(drug)),
+    [medications, catalogIndex],
   )
 
   const resolvedDrugIds = useMemo(() => medications.map((item) => item.drugId), [medications])
@@ -138,12 +222,17 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
 
   const report = useMemo(
     () => (hasMedications ? evaluatePatientRegimen(patient, catalogIndex) : null),
-    [hasMedications, patient],
+    [hasMedications, patient, catalogIndex],
   )
 
   const uncoveredRules = useMemo(
     () => (hasMedications ? describeUncoveredRules(patient, catalogIndex) : []),
-    [hasMedications, patient],
+    [hasMedications, patient, catalogIndex],
+  )
+
+  const selectedMonographDrug = useMemo(
+    () => (selectedMonographDrugId ? catalogIndex.drugsById.get(selectedMonographDrugId) ?? null : null),
+    [selectedMonographDrugId, catalogIndex],
   )
 
   const handleAddQueries = (queries: string[]) => {
@@ -154,6 +243,9 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
 
   const handleRemoveResolved = (rawQuery: string, drugId: string) => {
     setRawInputs((prev) => removeResolvedInput(prev, rawQuery, drugId, catalogIndex))
+    if (selectedMonographDrugId === drugId) {
+      setSelectedMonographDrugId(null)
+    }
   }
 
   const handleChooseAmbiguous = (query: string, drugId: string) => {
@@ -169,6 +261,86 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
     setRawInputs((prev) => editUnresolvedInput(prev, originalQuery, nextQuery))
   }
 
+  const handleLookupOnline = async (query: string) => {
+    if (lookingUpQuery) return
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setLookupNotice('Sin conexión a internet; no es posible consultar fuentes externas.')
+      return
+    }
+
+    setLookingUpQuery(query)
+    try {
+      const store = createDexiePharmaCatalogStore()
+      const ingestor = createOnlineIngestor({ cimaProxyBaseUrl: '/api/pharma/cima' })
+      const result = await ingestor.ingestDrug(query, store)
+      await refreshMergedCatalog()
+      setLookupNotice(
+        formatLookupResultNotice(query, result.status, result.warnings, result.drugEntry?.inn),
+      )
+    } catch {
+      setLookupNotice(`Error al consultar fuentes externas para «${query}».`)
+    } finally {
+      setLookingUpQuery(null)
+    }
+  }
+
+  const handleImportIspCsv = async (csvText: string) => {
+    const parsed = parseIspChileCsv(csvText)
+    if (parsed.drugs.length === 0 && parsed.combinations.length === 0) {
+      setLookupNotice(
+        'No se detectaron fármacos ni combinaciones válidas en el archivo CSV del ISP.',
+      )
+      return
+    }
+
+    try {
+      const store = createDexiePharmaCatalogStore()
+      await store.saveIngestedBatch({ drugs: parsed.drugs, combinations: parsed.combinations })
+      await refreshMergedCatalog()
+      setLookupNotice(
+        `CSV ISP importado: ${parsed.drugs.length} fármacos y ${parsed.combinations.length} combinaciones (${parsed.skippedRows} filas omitidas).`,
+      )
+    } catch {
+      setLookupNotice('No se pudo guardar el listado CSV en IndexedDB.')
+    }
+  }
+
+  const handleClearCache = async () => {
+    try {
+      const store = createDexiePharmaCatalogStore()
+      await store.clearCache()
+      setCatalogIndex(CORE_CATALOG_INDEX)
+      setCachedCount({ drugs: 0, combinations: 0 })
+      setSelectedMonographDrugId(null)
+      setLookupNotice('Caché farmacológica local limpiada.')
+    } catch {
+      setLookupNotice('No se pudo limpiar la caché local.')
+    }
+  }
+
+  const handleCopySummary = async () => {
+    if (!report) return
+    const conditionLabels = conditionCodes.map(
+      (code) => CONDITION_LABEL_BY_CODE.get(code) ?? code,
+    )
+    const text = formatClinicalSummary({
+      resolvedDrugs,
+      conditionLabels,
+      report,
+      uncoveredRules,
+      unresolvedQueries: resolution.unresolved,
+    })
+
+    try {
+      await navigator.clipboard?.writeText(text)
+      setSummaryCopied(true)
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => setSummaryCopied(false), 2000)
+    } catch {
+      setLookupNotice('No se pudo copiar el resumen al portapapeles.')
+    }
+  }
+
   const toggleCondition = (code: string) => {
     setConditionCodes((prev) =>
       prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code],
@@ -182,9 +354,12 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
     setAgeYears('')
     setEGfr('')
     setQtcMs('')
-    setPregnant(false)
-    setBreastfeeding(false)
+    setPregnant('')
+    setBreastfeeding('')
     setChildPugh('')
+    setSelectedMonographDrugId(null)
+    setLookupNotice(null)
+    setSummaryCopied(false)
   }
 
   return (
@@ -192,15 +367,32 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
       isOpen={true}
       onClose={onClose}
       title="Revisión farmacoterapéutica"
+      titleId="pharma-check-modal-title"
       subtitle="Interacciones, polifarmacia e indicaciones — sesión sin guardar"
       icon={<Pill className="h-5 w-5" />}
       maxWidthClass="max-w-4xl"
       bodyClassName="max-h-[72vh] overflow-y-auto px-5 py-4 sm:px-6"
       footer={
-        <button type="button" onClick={handleReset} className={PILL_BTN_SECONDARY}>
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span>Limpiar sesión</span>
-        </button>
+        <>
+          <button
+            type="button"
+            onClick={() => void handleCopySummary()}
+            disabled={!report}
+            className={PILL_BTN_SECONDARY}
+            data-testid="pharma-copy-summary-btn"
+          >
+            {summaryCopied ? (
+              <Check className="h-3.5 w-3.5 text-[var(--ch-accent)]" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+            <span>{summaryCopied ? 'Resumen copiado' : 'Copiar resumen'}</span>
+          </button>
+          <button type="button" onClick={handleReset} className={PILL_BTN_SECONDARY}>
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Limpiar sesión</span>
+          </button>
+        </>
       }
     >
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
@@ -214,7 +406,24 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
             onDiscardAmbiguous={handleDiscardAmbiguous}
             onEditUnresolved={handleEditUnresolved}
             onRemoveResolved={handleRemoveResolved}
+            onSelectMonograph={(drugId) =>
+              setSelectedMonographDrugId((prev) => (prev === drugId ? null : drugId))
+            }
+            selectedMonographDrugId={selectedMonographDrugId}
+            onLookupOnline={(query) => void handleLookupOnline(query)}
+            lookingUpQuery={lookingUpQuery}
+            lookupNotice={lookupNotice}
+            onImportIspCsv={(csvText) => void handleImportIspCsv(csvText)}
+            cachedCount={cachedCount}
+            onClearCache={() => void handleClearCache()}
           />
+
+          {selectedMonographDrug && (
+            <DrugMonographPanel
+              drug={selectedMonographDrug}
+              onClose={() => setSelectedMonographDrugId(null)}
+            />
+          )}
 
           <section className="flex flex-col gap-2">
             <h3 className="text-sm font-bold text-[var(--ch-text-primary)]">Perfil clínico</h3>
@@ -276,25 +485,34 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
               </label>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4">
-              <label className="flex items-center gap-1.5 text-xs text-[var(--ch-text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={pregnant}
-                  onChange={(event) => setPregnant(event.target.checked)}
-                  data-testid="pharma-pregnant-checkbox"
-                />
+            <div className="grid grid-cols-3 gap-2">
+              <label className="flex flex-col gap-1 text-[11px] text-[var(--ch-text-muted)]">
                 <span>Embarazo</span>
+                <select
+                  value={pregnant}
+                  onChange={(event) => setPregnant(event.target.value as PharmaTriState)}
+                  className={CLINICAL_FIELD_CLASS}
+                  data-testid="pharma-pregnant-select"
+                >
+                  <option value="">No evaluado</option>
+                  <option value="yes">Sí</option>
+                  <option value="no">No</option>
+                </select>
               </label>
-              <label className="flex items-center gap-1.5 text-xs text-[var(--ch-text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={breastfeeding}
-                  onChange={(event) => setBreastfeeding(event.target.checked)}
-                />
+              <label className="flex flex-col gap-1 text-[11px] text-[var(--ch-text-muted)]">
                 <span>Lactancia</span>
+                <select
+                  value={breastfeeding}
+                  onChange={(event) => setBreastfeeding(event.target.value as PharmaTriState)}
+                  className={CLINICAL_FIELD_CLASS}
+                  data-testid="pharma-breastfeeding-select"
+                >
+                  <option value="">No evaluado</option>
+                  <option value="yes">Sí</option>
+                  <option value="no">No</option>
+                </select>
               </label>
-              <label className="flex items-center gap-1.5 text-xs text-[var(--ch-text-secondary)]">
+              <label className="flex flex-col gap-1 text-[11px] text-[var(--ch-text-muted)]">
                 <span>Child-Pugh</span>
                 <select
                   value={childPugh}
