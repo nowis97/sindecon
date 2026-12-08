@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createCoreCatalogIndex } from '../../domain/pharma'
-import type { EvaluationReport, RawMedicationInput, ResolutionResult, UncoveredRule } from '../../domain/pharma'
+import type {
+  DrugEntry,
+  EvaluationReport,
+  RawMedicationInput,
+  ResolutionResult,
+  UncoveredRule,
+} from '../../domain/pharma'
+import { DrugMonographPanel } from './DrugMonographPanel'
 import {
   PharmaCheckModal,
   chooseAmbiguousInput,
@@ -35,6 +42,12 @@ describe('PharmaCheckModal Component Contract', () => {
     expect(html).toContain('data-testid="pharma-report-empty"')
     expect(html).toContain('data-testid="pharma-medication-input"')
     expect(html).toContain('VIH / TARV')
+    expect(html).toContain('aria-labelledby="pharma-check-modal-title"')
+    expect(html).toContain('data-testid="pharma-pregnant-select"')
+    expect(html).toContain('data-testid="pharma-breastfeeding-select"')
+    expect(html).not.toContain('pharma-pregnant-checkbox')
+    expect(html).toContain('Importar CSV ISP')
+    expect(html).toContain('Copiar resumen')
   })
 })
 
@@ -238,7 +251,7 @@ describe('PharmaMedicationPicker Contract', () => {
           candidateDrugIds: ['tenofovir-disoproxil', 'tenofovir-alafenamida'],
         },
       ],
-      unresolved: ['farmaco-desconocido'],
+      unresolved: ['metfomina'],
     }
 
     const html = renderToStaticMarkup(
@@ -250,6 +263,7 @@ describe('PharmaMedicationPicker Contract', () => {
         onDiscardAmbiguous: () => {},
         onEditUnresolved: () => {},
         onRemoveResolved: () => {},
+        onLookupOnline: () => {},
       }),
     )
 
@@ -258,6 +272,45 @@ describe('PharmaMedicationPicker Contract', () => {
     expect(html).toContain('data-testid="pharma-ambiguous-list"')
     expect(html).toContain('Tenofovir alafenamida')
     expect(html).toContain('data-testid="pharma-unresolved-list"')
-    expect(html).toContain('farmaco-desconocido')
+    expect(html).toContain('metfomina')
+    expect(html).toContain('Quizás quisiste decir:')
+    expect(html).toContain('Metformina')
+    expect(html).toContain('Buscar online')
+  })
+})
+
+describe('DrugMonographPanel Contract', () => {
+  it('renderiza procedencia, secciones clínicas, enlace oficial seguro y botón de cierre', () => {
+    const drug: DrugEntry = {
+      id: 'pregabalina',
+      inn: 'Pregabalina',
+      atcCodes: ['N02BF02'],
+      synonyms: ['Lyrica'],
+      cypRoles: [],
+      acbScore: 0,
+      indications: [],
+      monographText: {
+        indications: 'Dolor neuropático periférico y central.',
+        contraindications: 'Hipersensibilidad al principio activo.',
+        interactions: 'Efectos aditivos con depresores del SNC.',
+      },
+      coverage: { hasStructuredIndications: false, hasCypProfile: false },
+      provenance: {
+        source: 'cima',
+        referenceUrl: 'https://cima.aemps.es/cima/publico/detalle.html?nregistro=80259',
+      },
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(DrugMonographPanel, { drug, onClose: () => {} }),
+    )
+
+    expect(html).toContain('data-testid="pharma-monograph-panel"')
+    expect(html).toContain('Pregabalina')
+    expect(html).toContain('CIMA AEMPS')
+    expect(html).toContain('Dolor neuropático periférico')
+    expect(html).toContain('Hipersensibilidad al principio activo')
+    expect(html).toContain('https://cima.aemps.es/cima/publico/detalle.html?nregistro=80259')
+    expect(html).toContain('Cerrar ficha')
   })
 })
