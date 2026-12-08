@@ -51,3 +51,14 @@ export {
   type OnlineIngestor,
   type OnlineIngestorOptions,
 } from './ingestor'
+
+export {
+  describeUncoveredRules,
+  type MissingFlag,
+  type UncoveredRule,
+} from './coverage'
+
+export {
+  PHARMA_CONDITION_OPTIONS,
+  type PharmaConditionOption,
+} from './conditions'
