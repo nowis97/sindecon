@@ -62,3 +62,12 @@ export {
   PHARMA_CONDITION_OPTIONS,
   type PharmaConditionOption,
 } from './conditions'
+
+export {
+  suggestMedications,
+  splitPastedMedicationText,
+  resolvePastedText,
+  parseOptionalNumber,
+  buildPatientContext,
+} from './input'
+export type { PharmaSuggestion } from './input'
