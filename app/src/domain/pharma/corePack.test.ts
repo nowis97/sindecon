@@ -47,7 +47,7 @@ describe('CORE_PHARMA_CATALOG', () => {
         'systemic-corticosteroids',
       ]),
     )
-    expect(CORE_PHARMA_CATALOG.version).toBe('2.0.0-core')
+    expect(CORE_PHARMA_CATALOG.version).toBe('3.0.0-core')
     expect(CORE_PHARMA_CATALOG.drugs.length).toBeGreaterThanOrEqual(65)
     expect(CORE_PHARMA_CATALOG.combinations.length).toBeGreaterThanOrEqual(10)
     expect(CORE_PHARMA_CATALOG.duplicationExceptions.length).toBeGreaterThanOrEqual(2)
@@ -435,5 +435,73 @@ describe('CORE_PHARMA_CATALOG', () => {
       ...PSYCHIATRY_GERIATRICS_DRUGS.map((d) => d.id),
     ]
     expect(new Set(allCuratedIds).size).toBe(allCuratedIds.length)
+  })
+
+  it('ensambla Core Pack v3 con PSYCHIATRY_GERIATRICS_DRUGS, limpia variantes ISP y cubre códigos WHO ATC de 5.º nivel', () => {
+    const index = createCoreCatalogIndex()
+
+    expect(CORE_PHARMA_CATALOG.version).toBe('3.0.0-core')
+    expect(CORE_PHARMA_CATALOG.drugs.length).toBeGreaterThanOrEqual(275)
+
+    // Variantes duplicadas ISP eliminadas/fusionadas
+    expect(index.drugsById.has('amitriptina')).toBe(false)
+    expect(index.drugsById.has('trimebutino')).toBe(false)
+
+    // Fármacos ISP-only con códigos WHO ATC de 5.º nivel verificados
+    expect(index.drugsById.get('bicalutamida')?.atcCodes).toContain('L02BB03')
+    expect(index.drugsById.get('imatinib')?.atcCodes).toContain('L01EA01')
+    expect(index.drugsById.get('tamsulosina')?.atcCodes).toContain('G04CA02')
+    expect(index.drugsById.get('amidotrizoato')?.atcCodes).toContain('V08AA01')
+    expect(index.drugsById.get('ioversol')?.atcCodes).toContain('V08AB07')
+    expect(index.drugsById.get('gadoversetamida')?.atcCodes).toContain('V08CA06')
+    expect(index.drugsById.get('aminoacidos')?.atcCodes).toContain('B05BA01')
+    expect(index.drugsById.get('trimebutina')?.atcCodes).toContain('A03AA05')
+
+    // Resolución de variantes hacia entradas canónicas
+    const variantResolution = resolveMedications(['Trimebutino', 'Amitriptina'], index)
+    expect(variantResolution.unresolved).toEqual([])
+    expect(variantResolution.ambiguous).toEqual([])
+    expect(variantResolution.resolved.map((r) => r.medication.drugId)).toEqual([
+      'trimebutina',
+      'amitriptilina',
+    ])
+    expect(index.drugsById.get('amitriptilina')?.provenance.source).toBe('core')
+
+    // PSYCHIATRY_GERIATRICS_DRUGS ensamblado en CORE_PHARMA_CATALOG con condiciones v3
+    for (const drug of PSYCHIATRY_GERIATRICS_DRUGS) {
+      const assembled = index.drugsById.get(drug.id)
+      expect(assembled?.provenance.source).toBe('core')
+      expect(assembled?.coverage.hasCypProfile).toBe(true)
+      expect(assembled?.coverage.hasStructuredIndications).toBe(true)
+    }
+    for (const id of ['donepezilo', 'memantina', 'rivastigmina']) {
+      expect(index.drugsById.get(id)?.indications.some((i) => i.conditionCode === 'dementia')).toBe(
+        true,
+      )
+    }
+    for (const id of ['alprazolam', 'diazepam', 'zolpidem', 'zopiclona']) {
+      expect(index.drugsById.get(id)?.indications.some((i) => i.conditionCode === 'anxiety')).toBe(
+        true,
+      )
+    }
+
+    // Todos los códigos ATC siguen formato WHO ATC de 5.º nivel y solo los coadyuvantes sin ATC estándar quedan vacíos
+    const allowedWithoutAtc = new Set([
+      'benserazida',
+      'cilastatina',
+      'gestodeno',
+      'l-alanina',
+      'l-glutamina',
+      'meglumina',
+    ])
+    for (const drug of CORE_PHARMA_CATALOG.drugs) {
+      if (drug.atcCodes.length === 0) {
+        expect(allowedWithoutAtc.has(drug.id)).toBe(true)
+      } else {
+        for (const code of drug.atcCodes) {
+          expect(code).toMatch(/^[A-Z]\d{2}[A-Z]{2}\d{2}$/)
+        }
+      }
+    }
   })
 })

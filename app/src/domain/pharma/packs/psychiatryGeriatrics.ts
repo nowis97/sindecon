@@ -197,7 +197,7 @@ export const PSYCHIATRY_GERIATRICS_DRUGS: DrugEntry[] = [
     cypRoles: [{ enzyme: 'CYP3A4', role: 'sensitive_substrate' }],
     acbScore: 1,
     indications: [
-      { conditionCode: 'sedation', label: 'Ansiedad aguda / trastorno de pánico (uso corto plazo)' },
+      { conditionCode: 'anxiety', label: 'Ansiedad aguda / trastorno de pánico (uso corto plazo)' },
     ],
     coverage: { hasStructuredIndications: true, hasCypProfile: true },
     provenance: { source: 'core' },
@@ -213,7 +213,8 @@ export const PSYCHIATRY_GERIATRICS_DRUGS: DrugEntry[] = [
     ],
     acbScore: 1,
     indications: [
-      { conditionCode: 'sedation', label: 'Ansiedad / espasmo muscular / sedación' },
+      { conditionCode: 'anxiety', label: 'Ansiedad / espasmo muscular' },
+      { conditionCode: 'sedation', label: 'Sedación / espasmo muscular agudo' },
       { conditionCode: 'epilepsy', label: 'Estatus convulsivo / crisis epilépticas' },
     ],
     coverage: { hasStructuredIndications: true, hasCypProfile: true },
@@ -227,7 +228,7 @@ export const PSYCHIATRY_GERIATRICS_DRUGS: DrugEntry[] = [
     cypRoles: [{ enzyme: 'CYP3A4', role: 'substrate' }],
     acbScore: 0,
     indications: [
-      { conditionCode: 'sedation', label: 'Insomnio de conciliación (uso corto plazo)' },
+      { conditionCode: 'anxiety', label: 'Insomnio de conciliación (uso corto plazo)' },
     ],
     coverage: { hasStructuredIndications: true, hasCypProfile: true },
     provenance: { source: 'core' },
@@ -240,7 +241,7 @@ export const PSYCHIATRY_GERIATRICS_DRUGS: DrugEntry[] = [
     cypRoles: [{ enzyme: 'CYP3A4', role: 'substrate' }],
     acbScore: 0,
     indications: [
-      { conditionCode: 'sedation', label: 'Insomnio transitorio (uso corto plazo)' },
+      { conditionCode: 'anxiety', label: 'Insomnio transitorio (uso corto plazo)' },
     ],
     coverage: { hasStructuredIndications: true, hasCypProfile: true },
     provenance: { source: 'core' },
@@ -258,7 +259,7 @@ export const PSYCHIATRY_GERIATRICS_DRUGS: DrugEntry[] = [
     ],
     acbScore: 0,
     indications: [
-      { conditionCode: 'psychosis', label: 'Enfermedad de Alzheimer / demencia (síntomas cognitivos y conductuales)' },
+      { conditionCode: 'dementia', label: 'Enfermedad de Alzheimer / demencia (síntomas cognitivos y conductuales)' },
     ],
     coverage: { hasStructuredIndications: true, hasCypProfile: true },
     provenance: { source: 'core' },
@@ -271,7 +272,7 @@ export const PSYCHIATRY_GERIATRICS_DRUGS: DrugEntry[] = [
     cypRoles: [],
     acbScore: 0,
     indications: [
-      { conditionCode: 'psychosis', label: 'Demencia moderada a severa (síntomas cognitivos y conductuales)' },
+      { conditionCode: 'dementia', label: 'Demencia moderada a severa (síntomas cognitivos y conductuales)' },
     ],
     coverage: { hasStructuredIndications: true, hasCypProfile: true },
     provenance: { source: 'core' },
@@ -284,7 +285,7 @@ export const PSYCHIATRY_GERIATRICS_DRUGS: DrugEntry[] = [
     cypRoles: [],
     acbScore: 0,
     indications: [
-      { conditionCode: 'psychosis', label: 'Demencia tipo Alzheimer o asociada a Parkinson' },
+      { conditionCode: 'dementia', label: 'Demencia tipo Alzheimer o asociada a Parkinson' },
     ],
     coverage: { hasStructuredIndications: true, hasCypProfile: true },
     provenance: { source: 'core' },
