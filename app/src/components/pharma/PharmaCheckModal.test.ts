@@ -286,7 +286,7 @@ describe('PharmaMedicationPicker Contract', () => {
     expect(html).toContain('Buscar online')
   })
 
-  it('renderiza badge ATC/ISP y botón Buscar ficha en chips resueltos sin monografía, omitiéndolo en fichas completas con monografía', () => {
+  it('renderiza badge ATC/ISP y botón Buscar ficha en chips resueltos sin monografía, omitiéndolo en fichas enriquecidas con monografía o referenceUrl', () => {
     const nameOnlyDrug: DrugEntry = {
       id: 'farmaco-sin-atc',
       inn: 'Fármaco Nominal',
@@ -298,10 +298,43 @@ describe('PharmaMedicationPicker Contract', () => {
       coverage: { hasStructuredIndications: false, hasCypProfile: false },
       provenance: { source: 'isp_cens' },
     }
+    const enrichedWithMonograph: DrugEntry = {
+      id: 'simvastatina',
+      inn: 'Simvastatina',
+      atcCodes: ['C10AA01'],
+      synonyms: [],
+      cypRoles: [{ enzyme: 'CYP3A4', role: 'sensitive_substrate' }],
+      acbScore: 0,
+      indications: [{ conditionCode: 'dyslipidemia', label: 'Dislipidemia', firstLine: true }],
+      monographText: { indications: 'Hipercolesterolemia primaria.' },
+      coverage: { hasStructuredIndications: true, hasCypProfile: true },
+      provenance: { source: 'cima' },
+    }
+    const enrichedWithReferenceUrl: DrugEntry = {
+      id: 'losartan',
+      inn: 'Losartán',
+      atcCodes: ['C09CA01'],
+      synonyms: [],
+      cypRoles: [{ enzyme: 'CYP2C9', role: 'substrate' }],
+      acbScore: 0,
+      indications: [{ conditionCode: 'htn', label: 'Hipertensión arterial', firstLine: true }],
+      coverage: { hasStructuredIndications: true, hasCypProfile: true },
+      provenance: {
+        source: 'cima',
+        referenceUrl: 'https://cima.aemps.es/cima/publico/detalle.html?nregistro=99999',
+      },
+    }
     const index = createCatalogIndex(
-      mergeCatalogWithIngested(CORE_PHARMA_CATALOG, [nameOnlyDrug]),
+      mergeCatalogWithIngested(CORE_PHARMA_CATALOG, [
+        nameOnlyDrug,
+        enrichedWithMonograph,
+        enrichedWithReferenceUrl,
+      ]),
     )
-    const resolution = resolveMedications(['Bicalutamida', 'Atorvastatina', 'Fármaco Nominal'], index)
+    const resolution = resolveMedications(
+      ['Bicalutamida', 'Atorvastatina', 'Fármaco Nominal', 'Simvastatina', 'Losartán'],
+      index,
+    )
 
     const html = renderToStaticMarkup(
       createElement(PharmaMedicationPicker, {
@@ -312,6 +345,7 @@ describe('PharmaMedicationPicker Contract', () => {
         onDiscardAmbiguous: () => {},
         onEditUnresolved: () => {},
         onRemoveResolved: () => {},
+        onSelectMonograph: () => {},
         onLookupOnline: () => {},
       }),
     )
@@ -327,7 +361,13 @@ describe('PharmaMedicationPicker Contract', () => {
     expect(html).toContain('Buscar ficha de Fármaco Nominal')
 
     expect(html).not.toContain('data-testid="pharma-chip-tier-atorvastatina"')
-    expect(html).not.toContain('data-testid="pharma-chip-lookup-atorvastatina"')
+    expect(html).toContain('data-testid="pharma-chip-lookup-atorvastatina"')
+    expect(html).not.toContain('Ver ficha de Atorvastatina')
+
+    expect(html).not.toContain('data-testid="pharma-chip-lookup-simvastatina"')
+    expect(html).toContain('Ver ficha de Simvastatina')
+    expect(html).not.toContain('data-testid="pharma-chip-lookup-losartan"')
+    expect(html).toContain('Ver ficha de Losartán')
   })
 })
 

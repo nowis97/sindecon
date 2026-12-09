@@ -12,6 +12,7 @@ export const PSYCHIATRY_GERIATRICS_DRUGS: DrugEntry[] = [
     qtRisk: 'known',
     indications: [
       { conditionCode: 'depression', label: 'Depresión mayor / trastornos de ansiedad', firstLine: true },
+      { conditionCode: 'anxiety', label: 'Trastornos de ansiedad' },
     ],
     coverage: { hasStructuredIndications: true, hasCypProfile: true },
     provenance: { source: 'core' },
@@ -26,6 +27,7 @@ export const PSYCHIATRY_GERIATRICS_DRUGS: DrugEntry[] = [
     qtRisk: 'known',
     indications: [
       { conditionCode: 'depression', label: 'Depresión mayor / trastornos de ansiedad', firstLine: true },
+      { conditionCode: 'anxiety', label: 'Trastornos de ansiedad' },
     ],
     coverage: { hasStructuredIndications: true, hasCypProfile: true },
     provenance: { source: 'core' },
@@ -39,6 +41,7 @@ export const PSYCHIATRY_GERIATRICS_DRUGS: DrugEntry[] = [
     acbScore: 3,
     indications: [
       { conditionCode: 'depression', label: 'Depresión mayor / trastornos de ansiedad' },
+      { conditionCode: 'anxiety', label: 'Trastornos de ansiedad' },
     ],
     coverage: { hasStructuredIndications: true, hasCypProfile: true },
     provenance: { source: 'core' },
@@ -55,6 +58,7 @@ export const PSYCHIATRY_GERIATRICS_DRUGS: DrugEntry[] = [
     acbScore: 0,
     indications: [
       { conditionCode: 'depression', label: 'Depresión mayor / ansiedad generalizada', firstLine: true },
+      { conditionCode: 'anxiety', label: 'Trastornos de ansiedad' },
       { conditionCode: 'neuropathic_pain', label: 'Dolor neuropático' },
     ],
     coverage: { hasStructuredIndications: true, hasCypProfile: true },
@@ -184,6 +188,7 @@ export const PSYCHIATRY_GERIATRICS_DRUGS: DrugEntry[] = [
     acbScore: 0,
     indications: [
       { conditionCode: 'epilepsy', label: 'Epilepsia / mioclonías / crisis de ausencia' },
+      { conditionCode: 'anxiety', label: 'Trastorno de pánico / ansiedad' },
       { conditionCode: 'sedation', label: 'Trastorno de pánico / agitación / sedación' },
     ],
     coverage: { hasStructuredIndications: true, hasCypProfile: true },

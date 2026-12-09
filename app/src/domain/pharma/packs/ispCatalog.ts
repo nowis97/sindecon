@@ -112,8 +112,10 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
   ],
   [
     "acido-zoledronico",
-    "Ácido Zolendrónico",
+    "Ácido Zoledrónico",
     [
+      "Ácido zolendrónico",
+      "Acido Zolendronico",
       "Acido Zoledronico",
       "Osteoker"
     ],

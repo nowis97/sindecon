@@ -647,4 +647,45 @@ describe('CORE_PHARMA_CATALOG', () => {
     expect(run(['Escitalopram', 'Mirtazapina'], ['depression']).polypharmacySummary.duplicateAtcGroups).toEqual([])
     expect(run(['Carvedilol', 'Amlodipino'], ['htn']).polypharmacySummary.duplicateAtcGroups).toEqual([])
   })
+
+  it('mantiene monographText undefined en Core sin ficha y corrige telmisartán PGP, codeína+N05CD, ácido zoledrónico y ansiedad en ISRS/clonazepam', () => {
+    const index = createCoreCatalogIndex()
+
+    // Ningún fármaco base fusionado con ISP debe arrastrar monographText vacío
+    for (const drug of CORE_PHARMA_CATALOG.drugs) {
+      expect(drug.monographText).toBeUndefined()
+    }
+
+    // Ácido Zoledrónico corrige INN manteniendo sinonimia con typo previo
+    expect(index.drugsById.get('acido-zoledronico')?.inn).toBe('Ácido Zoledrónico')
+    const zol = resolveMedications(['Ácido Zolendrónico'], index)
+    expect(zol.resolved.map((r) => r.medication.drugId)).toEqual(['acido-zoledronico'])
+
+    // Telmisartán sin falsos positivos de PGP con inhibidores PGP
+    const telm = resolveMedications(['Telmisartán', 'Diltiazem'], index)
+    const telmReport = evaluatePatientRegimen(
+      { conditions: ['htn'], clinicalFlags: {}, medications: telm.resolved.map((r) => r.medication) },
+      index,
+    )
+    expect(telmReport.alerts.some((a) => a.id.startsWith('cyp-inh-PGP'))).toBe(false)
+
+    // Codeína + benzodiacepina hipnótica N05CD (Midazolam)
+    const codMid = resolveMedications(['Codeína', 'Midazolam'], index)
+    const codMidReport = evaluatePatientRegimen(
+      { conditions: ['pain', 'sedation'], clinicalFlags: {}, medications: codMid.resolved.map((r) => r.medication) },
+      index,
+    )
+    expect(codMidReport.alerts.some((a) => a.id === 'ddi-codeine-bzd-hypnotic')).toBe(true)
+
+    // Ansiedad cubierta en escitalopram, citalopram, paroxetina, venlafaxina, sertralina y clonazepam
+    const anxietyDrugs = ['Escitalopram', 'Citalopram', 'Paroxetina', 'Venlafaxina', 'Sertralina', 'Clonazepam']
+    for (const name of anxietyDrugs) {
+      const res = resolveMedications([name], index)
+      const rep = evaluatePatientRegimen(
+        { conditions: ['anxiety'], clinicalFlags: {}, medications: res.resolved.map((r) => r.medication) },
+        index,
+      )
+      expect(rep.alerts.some((a) => a.category === 'indication_gap')).toBe(false)
+    }
+  })
 })

@@ -106,7 +106,10 @@ export const CHRONIC_MENTAL_DRUGS: DrugEntry[] = [
     ],
     acbScore: 0,
     qtRisk: 'possible',
-    indications: [{ conditionCode: 'depression', label: 'Depresión mayor / trastornos de ansiedad', firstLine: true }],
+    indications: [
+      { conditionCode: 'depression', label: 'Depresión mayor / trastornos de ansiedad', firstLine: true },
+      { conditionCode: 'anxiety', label: 'Trastornos de ansiedad' },
+    ],
     coverage: { hasStructuredIndications: true, hasCypProfile: true },
     provenance: { source: 'core' },
   },

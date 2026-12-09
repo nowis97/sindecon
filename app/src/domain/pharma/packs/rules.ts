@@ -462,6 +462,18 @@ export const CORE_PAIR_RULES: DrugPairRule[] = [
     source: 'FDA Boxed Warning (Opioids + Benzodiazepines) / AGS Beers 2023',
   },
   {
+    id: 'ddi-codeine-bzd-hypnotic',
+    targetA: { drugId: 'codeina' },
+    targetB: { atcPrefix: 'N05CD' },
+    severity: 'major',
+    kind: 'ddi',
+    suppressGenericCyp: true,
+    mechanism: 'Depresión aditiva del sistema nervioso central entre codeína (opioide) y benzodiacepinas hipnóticas.',
+    clinicalRisk: 'Sedación profunda, depresión respiratoria y deterioro hemodinámico o ventilatorio.',
+    recommendation: 'Evitar uso simultáneo fuera de entorno monitorizado; ajustar dosis y supervisar ventilación.',
+    source: 'FDA Boxed Warning (Opioids + Benzodiazepines)',
+  },
+  {
     id: 'ddi-opioid-gabapentinoid',
     targetA: { atcPrefix: 'N02A' },
     targetB: { atcPrefix: 'N02BF' },

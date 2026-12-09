@@ -491,7 +491,7 @@ export const ACUTE_INTERNAL_DRUGS: DrugEntry[] = [
     inn: 'Telmisartán',
     atcCodes: ['C09CA07'],
     synonyms: ['Micardis', 'Pritor', 'Telmisartan'],
-    cypRoles: [{ enzyme: 'PGP', role: 'substrate' }],
+    cypRoles: [],
     acbScore: 0,
     indications: [
       { conditionCode: 'htn', label: 'Hipertensión arterial', firstLine: true },
