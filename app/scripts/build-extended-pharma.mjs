@@ -50,7 +50,9 @@ const STOP_WORDS = new Set([
   'sanitizing', 'sanitizer', 'lubricating', 'prolong', 'mint', 'bubblegum',
   'strawberry', 'watermelon', 'spearmint', 'peppermint', 'wintergreen', 'cherry',
   'berry', 'grape', 'orange', 'lemon', 'lime', 'vanilla', 'cinnamon', 'autobrush',
-  'brush', 'awake', 'sleep-aid', 'chewables',
+  'brush', 'awake', 'sleep-aid', 'chewables', 'anti', 'diarrheal', 'antidiarrheal',
+  'pinworm', 'treatment', 'antispetic', 'antiseptic', 'parodontax', 'periodontal',
+  'gum', 'unspecified', 'infant', 'infants',
 ])
 
 const STORE_BRAND_WORDS = new Set([
@@ -58,7 +60,8 @@ const STORE_BRAND_WORDS = new Set([
   'sunmark', 'major', 'rugby', 'leader', 'rite', 'target', 'perrigo', 'meijer',
   'publix', 'kroger', 'safeway', 'albertsons', 'walmart', 'costco', 'amazon',
   'basic', 'healthmart', 'quality', 'choice', 'family', 'wellness', 'value',
-  'premier', 'signature', 'rexall', 'foster', 'harris', 'wegmans', 'heb',
+  'premier', 'signature', 'rexall', 'foster', 'harris', 'wegmans', 'heb', 'winco',
+  'foods',
 ])
 
 const INORGANIC_OR_RADICAL_WORDS = new Set([
@@ -85,7 +88,9 @@ const INORGANIC_OR_RADICAL_WORDS = new Set([
   'maleate', 'tartrate', 'fumarate', 'succinate', 'carbonate', 'oxide', 'hydroxide',
   'benzoate', 'salicylate', 'acetonide',
   'lithium', 'litio', 'acetic', 'acetico', 'boric', 'borico', 'citric', 'citrico',
-  'benzoic', 'benzoico', 'salicylic', 'salicilico',
+  'benzoic', 'benzoico', 'salicylic', 'salicilico', 'colina', 'choline',
+  'trisodium', 'dimetil', 'dimethyl', 'monometilo', 'monomethyl', 'monometil',
+  'lanthanum', 'lantano', 'zirconium', 'circonio',
 ])
 
 const SALT_SUFFIXES_EN = [
@@ -132,7 +137,7 @@ const CONSOLIDATION_SALT_OR_ACID_WORDS = new Set([
   'acido', 'hidroxido', 'clorhidrato', 'hidrocloruro', 'sodico', 'sodica',
   'potasico', 'magnesio', 'sodio', 'calcio', 'potasio', 'glicopirronio',
   'fluocinolona', 'cromoglicico', 'etacridina', 'metiltioninio', 'decualinio',
-  'aluminio',
+  'aluminio', 'ferrico', 'ferroso',
 ])
 
 const ES_EN_BRIDGE = {
@@ -142,6 +147,8 @@ const ES_EN_BRIDGE = {
   norepinefrina: ['Norepinephrine', 'Noradrenalina', 'Noradrenaline'],
   'acido acetilsalicilico': ['Aspirin', 'Aspirina'],
   litio: ['Lithium'],
+  'bromuro de glicopirronio': ['Glycopyrronium bromide', 'Glycopyrrolate'],
+  siliconas: ['Simeticona', 'Simethicone'],
 }
 
 const ALIAS_TO_EXISTING = {
@@ -213,8 +220,6 @@ function stripEsSalts(name) {
 }
 
 function enToEsHeuristic(en) {
-  let s = stripEnSalts(en)
-  if (!s) return ''
   const exact = {
     acetaminophen: 'paracetamol',
     epinephrine: 'epinefrina',
@@ -232,7 +237,15 @@ function enToEsHeuristic(en) {
     'isosorbide dinitrate': 'isosorbida dinitrato',
     acetylcysteine: 'acetilcisteina',
     'amphotericin b': 'amfotericina b',
+    'ferric citrate': 'ferrico citrato',
+    glycopyrrolate: 'bromuro de glicopirronio',
+    'glycopyrronium bromide': 'bromuro de glicopirronio',
+    simethicone: 'siliconas',
   }
+  const rawNorm = norm(en)
+  if (exact[rawNorm]) return exact[rawNorm]
+  let s = stripEnSalts(en)
+  if (!s) return ''
   if (exact[s]) return exact[s]
 
   s = s
@@ -577,8 +590,11 @@ function cleanBrandCandidate(raw, drugRoots, labWords, reservedComboNames, isAem
   }
 
   const tokens = k.split(/\s+/)
+  const checkTokens = k.split(/[\s-]+/)
   if (tokens.length > 2) return null
-  if (tokens.some((t) => STOP_WORDS.has(t) || STORE_BRAND_WORDS.has(t) || labWords.has(t))) return null
+  if (checkTokens.some((t) => STOP_WORDS.has(t)) || tokens.some((t) => STORE_BRAND_WORDS.has(t) || labWords.has(t))) {
+    return null
+  }
   if (reservedComboNames.has(k)) return null
 
   for (const root of drugRoots) {
@@ -664,8 +680,6 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
       }))
       .filter((e) => ATC5_RE.test(e.code))
 
-    const allRawAempsCodes = new Set(allAempsParsed.map((e) => e.code))
-
     const aempsRaw = allAempsParsed
       .map((e) => ({
         code: e.code,
@@ -682,6 +696,7 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
         }
         return score(b) - score(a) || a.code.localeCompare(b.code)
       })
+    const aempsCodeSet = new Set(aempsRaw.map((e) => e.code))
 
     const aempsNameToExistingId = new Map()
     for (const entry of aempsRaw) {
@@ -740,6 +755,37 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
       claimPrimary(d.inn, d.id)
     }
 
+    const filterCleanRxNames = (rx, nClean = '', nBaseClean = '', esRoot = '') => {
+      if (!rx) return []
+      const whoEn = (rx.whoEn || []).filter(
+        (w) => w && !/[/,]|\band\b|\bwith\b|\bcombinations?\b|\bother\b|\bvarious\b|\bincl\./i.test(w),
+      )
+      const whoEnNormSet = new Set(
+        whoEn.flatMap((w) => [norm(w), norm(stripParenVit(w)), stripEnSalts(w)]),
+      )
+      const accepted = [...whoEn]
+      const rxInList = rx.rxIn || []
+      const rxMinList = rx.rxMin || []
+      const isSingleCleanIn = rxInList.length === 1 && rxMinList.length === 0
+      for (const rn of rxInList) {
+        if (!rn || /[/,]|\band\b|\bwith\b|\bcombinations?\b/i.test(rn)) continue
+        const nRn = norm(rn)
+        const rnRoot = stripEnSalts(rn)
+        const matchesWho = whoEnNormSet.has(nRn) || (rnRoot && whoEnNormSet.has(rnRoot))
+        const esHeuristic = enToEsHeuristic(rn)
+        const matchesEs =
+          Boolean(nClean) &&
+          (nRn === nClean ||
+            nRn === nBaseClean ||
+            esHeuristic === nBaseClean ||
+            (isSafeSoftStem(esRoot) && esHeuristic === esRoot))
+        if (matchesWho || matchesEs || isSingleCleanIn) {
+          accepted.push(rn)
+        }
+      }
+      return accepted
+    }
+
     for (const e of aempsRaw) {
       const baseCleanName = stripParenVit(e.cleanName)
       const nClean = norm(e.cleanName)
@@ -747,6 +793,7 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
       const esRoot = stripEsSalts(baseCleanName)
       const tokKey = canonicalTokenKey(baseCleanName)
       const rx = rxMap[e.code]
+      const acceptedRxNames = filterCleanRxNames(rx, nClean, nBaseClean, esRoot)
       const saltAnion = extractSaltAnion(baseCleanName)
       const isSpeciesSpecific = /(bovin|porcin|salmon|humana|horse|rabbit|racemic|levogir)/i.test(
         baseCleanName,
@@ -762,8 +809,8 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
 
       if (!targetId && e.code === 'C09DX04') targetId = 'sacubitrilo-valsartan'
 
-      if (!targetId && rx) {
-        for (const rn of [...(rx.whoEn || []), ...(rx.rxIn || [])]) {
+      if (!targetId && acceptedRxNames.length > 0) {
+        for (const rn of acceptedRxNames) {
           const nRn = norm(rn)
           const rnBase = stripEnSalts(rn)
           targetId =
@@ -780,7 +827,7 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
       }
       if (!targetId && !isSpeciesSpecific && rx?.whoEn?.length === 1) {
         const whoNorm = norm(stripParenVit(rx.whoEn[0]))
-        if (whoNorm && !/[/,]|\band\b/i.test(whoNorm)) {
+        if (whoNorm && !/[/,]|\band\b|\bwith\b/i.test(whoNorm)) {
           targetId = whoEnToDrugId.get(`${whoNorm}::${saltAnion}`)
         }
       }
@@ -809,7 +856,7 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
       if (tokKey && !tokenKeyToDrugId.has(tokKey)) tokenKeyToDrugId.set(tokKey, entry.id)
       if (!isSpeciesSpecific && rx?.whoEn?.length === 1) {
         const whoNorm = norm(stripParenVit(rx.whoEn[0]))
-        if (whoNorm && !/[/,]|\band\b/i.test(whoNorm) && !whoEnToDrugId.has(`${whoNorm}::${saltAnion}`)) {
+        if (whoNorm && !/[/,]|\band\b|\bwith\b/i.test(whoNorm) && !whoEnToDrugId.has(`${whoNorm}::${saltAnion}`)) {
           whoEnToDrugId.set(`${whoNorm}::${saltAnion}`, entry.id)
         }
       }
@@ -833,43 +880,18 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
         if (isSafeSoftStem(esRoot)) entry.roots.add(esRoot)
       }
 
-      if (rx) {
-        const whoEnNormSet = new Set(
-          (rx.whoEn || []).flatMap((w) => [norm(w), norm(stripParenVit(w)), stripEnSalts(w)]),
-        )
-        const acceptedRxNames = [...(rx.whoEn || [])]
-        const rxInList = rx.rxIn || []
-        const rxMinList = rx.rxMin || []
-        for (const rn of rxInList) {
-          const nRn = norm(rn)
-          const rnRoot = stripEnSalts(rn)
-          const matchesWho = whoEnNormSet.has(nRn) || (rnRoot && whoEnNormSet.has(rnRoot))
-          const esHeuristic = enToEsHeuristic(rn)
-          const matchesEs =
-            nRn === nClean ||
-            nRn === nBaseClean ||
-            esHeuristic === nBaseClean ||
-            (isSafeSoftStem(esRoot) && esHeuristic === esRoot)
-          const isSingleCleanIn = rxInList.length === 1 && rxMinList.length === 0
-          if (matchesWho || matchesEs || isSingleCleanIn) {
-            acceptedRxNames.push(rn)
-          }
+      for (const rn of acceptedRxNames) {
+        const rnClean = stripParenVit(rn)
+        entry.exactSyns.add(formatDisplay(rnClean))
+        const enRoot = stripEnSalts(rnClean)
+        if (enRoot !== norm(rnClean) && isSafeSoftStem(enRoot)) {
+          entry.softSyns.add(formatDisplay(enRoot))
         }
-
-        for (const rn of acceptedRxNames) {
-          if (!rn || /[/,]|\band\b/i.test(rn)) continue
-          const rnClean = stripParenVit(rn)
-          entry.exactSyns.add(formatDisplay(rnClean))
-          const enRoot = stripEnSalts(rnClean)
-          if (enRoot !== norm(rnClean) && isSafeSoftStem(enRoot)) {
-            entry.softSyns.add(formatDisplay(enRoot))
-          }
-          entry.roots.add(norm(rnClean))
-          if (isSafeSoftStem(enRoot)) entry.roots.add(enRoot)
-          // Authoritative 1-word exact RxNorm IN (e.g. "lithium" on N05AN01) belongs primarily to single-word INN
-          if (norm(entry.inn).split(' ').length === 1 && norm(rnClean) === enRoot) {
-            claimPrimary(rnClean, entry.id)
-          }
+        entry.roots.add(norm(rnClean))
+        if (isSafeSoftStem(enRoot)) entry.roots.add(enRoot)
+        // Authoritative 1-word exact RxNorm IN (e.g. "lithium" on N05AN01) belongs primarily to single-word INN
+        if (norm(entry.inn).split(' ').length === 1 && norm(rnClean) === enRoot) {
+          claimPrimary(rnClean, entry.id)
         }
       }
 
@@ -891,30 +913,32 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
       }
     }
 
+    const RX_FALLBACK_EXCLUDE_RE =
+      /[/,]|\band\b|\bwith\b|\bcombinations?\b|\bother\b|\bvarious\b|\bincl\.|\bantitoxin\b|\bimmune\s+globulin\b|\bimmunoglobulin\b|\bfactor\s+[ivx0-9]+\b|\bcoagulation\b|\bvenom\b|\ballergen\b|\bvaccine\b|\btoxoid\b/i
+
     for (const [code, rx] of Object.entries(rxMap)) {
-      if (allRawAempsCodes.has(code)) continue
+      if (aempsCodeSet.has(code)) continue
       if (/^[A-Z]\d{2}[A-Z]{2}9\d$/.test(code) || /^(?:J06|J07|V09|V10|V07|V01|D09)/.test(code)) {
         continue
       }
-      const enName = rx.rxIn?.[0] || rx.whoEn?.[0]
-      if (
-        !enName ||
-        /[/,]|\band\b|\bcombinations\b|\bother\b|\bvarious\b|\bantitoxin\b|\bimmune\s+globulin\b|\bimmunoglobulin\b|\bfactor\s+[ivx0-9]+\b|\bcoagulation\b|\bvenom\b|\ballergen\b|\bvaccine\b|\btoxoid\b/i.test(
-          enName,
-        )
-      ) {
-        continue
-      }
+      if ((rx.whoEn || []).some((w) => RX_FALLBACK_EXCLUDE_RE.test(w))) continue
+      const cleanRx = filterCleanRxNames(rx)
+      const singleCleanIn = rx.rxIn?.length === 1 && rx.rxMin?.length === 0 ? rx.rxIn[0] : ''
+      const enName = singleCleanIn || rx.whoEn?.[0] || ''
+      if (!enName || RX_FALLBACK_EXCLUDE_RE.test(enName)) continue
       if (rx.rxMin?.length > 0 && rx.rxIn?.length === 0) continue
       if (enName.length > 45) continue
 
       const enRoot = stripEnSalts(enName)
+      const esHeuristic = enToEsHeuristic(enName)
+      const heuristicTokKey = canonicalTokenKey(esHeuristic)
       const targetId =
         existingAtcToId.get(code) ||
         knownToDrugId.get(norm(enName)) ||
         (isSafeSoftStem(enRoot) ? knownToDrugId.get(enRoot) : undefined) ||
-        knownToDrugId.get(enToEsHeuristic(enName)) ||
-        knownToDrugId.get(enToEsHeuristic(enName).replace(/\s+/g, '-'))
+        knownToDrugId.get(esHeuristic) ||
+        knownToDrugId.get(esHeuristic.replace(/\s+/g, '-')) ||
+        (heuristicTokKey ? tokenKeyToDrugId.get(heuristicTokKey) : undefined)
 
       let entry
       if (targetId && drugsMap.has(targetId)) {
@@ -929,11 +953,15 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
 
       if (!entry.isCore) entry.atcCodes.add(code)
       atcToDrugId.set(code, entry.id)
-      entry.exactSyns.add(formatDisplay(enName))
-      entry.roots.add(norm(enName))
-      if (isSafeSoftStem(enRoot)) {
-        entry.softSyns.add(formatDisplay(enRoot))
-        entry.roots.add(enRoot)
+      for (const rn of new Set([enName, ...cleanRx])) {
+        if (!rn || RX_FALLBACK_EXCLUDE_RE.test(rn)) continue
+        entry.exactSyns.add(formatDisplay(rn))
+        entry.roots.add(norm(rn))
+        const rnRoot = stripEnSalts(rn)
+        if (isSafeSoftStem(rnRoot)) {
+          entry.softSyns.add(formatDisplay(rnRoot))
+          entry.roots.add(rnRoot)
+        }
       }
     }
 
@@ -1049,8 +1077,17 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
 
       if (!entry) continue
       const rawBrand = r.brand_name_base || r.brand_name || ''
+      if (entry.id === 'dimeticona') {
+        const isAntiGasOral =
+          /\bORAL\b/i.test(routes) ||
+          /simethicone|anti[\s-]?gas|gas[\s-]?x|phazyme/i.test(`${rawBrand} ${r.generic_name || ''}`)
+        if (isAntiGasOral) {
+          entry = drugsMap.get('siliconas')
+          if (!entry) continue
+        }
+      }
       if (
-        /sunscreen|toothpaste|dentifrice|shampoo|lip\s*balm|deodorant|antiperspirant|hand\s*sanitizer|body\s*wash|handwash|wet\s*wipes|anticavity|toothache|stool\s*softener/i.test(
+        /sunscreen|toothpaste|dentifrice|shampoo|lip\s*balm|deodorant|antiperspirant|hand\s*sanitizer|body\s*wash|handwash|wet\s*wipes|anticavity|toothache|stool\s*softener|anti-?gas|anti-?diarrheal|pinworm|antispetic|parodontax/i.test(
           `${rawBrand} ${dosageForm}`,
         )
       ) {
@@ -1059,7 +1096,13 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
 
       if (Array.isArray(r.active_ingredients) && r.active_ingredients.length === 1) {
         const gClean = stripEnSalts(r.active_ingredients[0]?.name || '')
-        if (isSafeSoftStem(gClean) && !/[/,]/.test(gClean) && gClean.split(/\s+/).length <= 3) {
+        if (
+          isSafeSoftStem(gClean) &&
+          !/\bunspecified\b/.test(gClean) &&
+          !(entry.id === 'siliconas' && gClean === 'dimethicone') &&
+          !/[/,]/.test(gClean) &&
+          gClean.split(/\s+/).length <= 3
+        ) {
           const pOwners = primaryOwned.get(gClean)
           if (!pOwners || pOwners.has(entry.id)) {
             entry.softSyns.add(formatDisplay(gClean))

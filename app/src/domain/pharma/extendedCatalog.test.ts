@@ -101,7 +101,7 @@ describe('EXTENDED_PHARMA_DRUGS', () => {
     // Cero colisiones entre los nombres/sinónimos aportados por EXTENDED_PHARMA_DRUGS y combosByNormalizedName
     const comboCollisions: string[] = []
     for (const drug of EXTENDED_PHARMA_DRUGS) {
-      for (const name of [drug.inn, ...drug.synonyms]) {
+      for (const name of [drug.id, drug.inn, ...drug.synonyms]) {
         const key = normalizePharmaText(name)
         if (index.combosByNormalizedName.has(key)) {
           comboCollisions.push(`${drug.id}:${key}`)
@@ -159,11 +159,50 @@ describe('EXTENDED_PHARMA_DRUGS', () => {
     )
 
     // Important 4: marcas cosméticas/dentales/genéricas OTC y radicales químicos sueltos no indexados ni resueltos
-    const noisyQueries = ['Sensodyne', 'Colgate', 'Degree', 'Laxative', 'Benzyl', 'Ethyl']
+    const noisyQueries = [
+      'Sensodyne',
+      'Colgate',
+      'Degree',
+      'Laxative',
+      'Benzyl',
+      'Ethyl',
+      'Colina',
+      'Dimetil',
+      'Anti-Gas',
+      'Anti-Diarrheal',
+      'Parodontax',
+    ]
     for (const q of noisyQueries) {
       expect(index.drugsByNormalizedName.has(normalizePharmaText(q))).toBe(false)
     }
     const noisyResult = resolveMedications(noisyQueries, index)
     expect(noisyResult.resolved).toEqual([])
+
+    // Round 2: recupera fármacos single-entity RxClass, consolida citrato férrico y enlaza Glycopyrrolate
+    const restored = resolveMedications(
+      ['Glycopyrrolate', 'Lokelma', 'Fosrenol', 'Trisenox'],
+      index,
+    )
+    expect(restored.unresolved).toEqual([])
+    expect(restored.ambiguous).toEqual([])
+    expect(restored.resolved).toHaveLength(4)
+
+    const byQuery = new Map(restored.resolved.map((item) => [item.rawQuery, item.medication.drugId]))
+    expect(byQuery.get('Glycopyrrolate')).toBe('bromuro-de-glicopirronio')
+    expect(index.drugsById.get(byQuery.get('Glycopyrrolate')!)?.atcCodes).toEqual(
+      expect.arrayContaining(['A03AB02', 'R03BB06']),
+    )
+    expect(index.drugsById.get(byQuery.get('Lokelma')!)?.atcCodes).toContain('V03AE10')
+    expect(index.drugsById.get(byQuery.get('Fosrenol')!)?.atcCodes).toContain('V03AE03')
+    expect(index.drugsById.get(byQuery.get('Trisenox')!)?.atcCodes).toContain('L01XX27')
+
+    expect(index.drugsById.has('ferric-citrate')).toBe(false)
+    const ferric = resolveMedications(['Ferric citrate', 'Ferrico citrato'], index)
+    expect(ferric.unresolved).toEqual([])
+    expect(ferric.resolved).toHaveLength(2)
+    expect(ferric.resolved[0].medication.drugId).toBe(ferric.resolved[1].medication.drugId)
+    expect(index.drugsById.get(ferric.resolved[0].medication.drugId)?.atcCodes).toEqual(
+      expect.arrayContaining(['B03AB06', 'V03AE08']),
+    )
   })
 })
