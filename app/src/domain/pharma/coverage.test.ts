@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { createCatalogIndex } from './catalog'
+import { createCatalogIndex, mergeCatalogWithIngested } from './catalog'
 import { describeUncoveredRules, summarizeDeprescribing } from './coverage'
 import { CORE_PHARMA_CATALOG, createCoreCatalogIndex } from './corePack'
-import type { EvaluationReport, PatientContext } from './types'
+import type { DrugEntry, EvaluationReport, PatientContext } from './types'
 
 function buildPatient(overrides: Partial<PatientContext> = {}): PatientContext {
   return {
@@ -220,6 +220,35 @@ describe('describeUncoveredRules', () => {
     const uniqueKeys = new Set(metforminaEntries.map((u) => `${u.ruleId}::${u.affectedDrugIds.join(',')}`))
     expect(uniqueKeys.size).toBe(metforminaEntries.length)
     expect(uncovered.some((u) => u.affectedDrugIds.includes('unknown-drug-xyz'))).toBe(false)
+  })
+
+  it('respects excludeTarget so lithium (N05AN01) without ageYears never triggers uncovered beers-antipsychotics-elderly', () => {
+    const lithiumEntry: DrugEntry = {
+      id: 'litio',
+      inn: 'Litio',
+      atcCodes: ['N05AN01'],
+      synonyms: [],
+      cypRoles: [],
+      acbScore: 0,
+      indications: [],
+      coverage: { hasStructuredIndications: false, hasCypProfile: false },
+      provenance: { source: 'external_pack' },
+    }
+    const index = createCatalogIndex(mergeCatalogWithIngested(CORE_PHARMA_CATALOG, [lithiumEntry]))
+
+    const uncovered = describeUncoveredRules(
+      buildPatient({
+        medications: [{ drugId: 'litio' }, { drugId: 'olanzapina' }],
+        conditions: ['psychosis'],
+      }),
+      index,
+    )
+
+    const antipsychoticUncovered = uncovered.filter(
+      (u) => u.ruleId === 'beers-antipsychotics-elderly',
+    )
+    expect(antipsychoticUncovered).toHaveLength(1)
+    expect(antipsychoticUncovered[0]?.affectedDrugIds).toEqual(['olanzapina'])
   })
 })
 

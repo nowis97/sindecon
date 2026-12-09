@@ -91,6 +91,7 @@ export interface ConditionRiskRule {
   id: string
   framework: 'hiv_arv' | 'stopp_v3' | 'beers_2023' | 'renal_hepatic' | 'pregnancy_qt'
   target: RuleTarget
+  excludeTarget?: RuleTarget
   when: ConditionTrigger
   severity: AlertSeverity
   title: string

@@ -38,6 +38,17 @@ export interface UncoveredRule {
   severity: AlertSeverity
 }
 
+/**
+ * Evalúa si un fármaco cumple `rule.target` sin coincidir con `rule.excludeTarget`.
+ */
+export function matchesConditionRuleTarget(
+  drug: DrugEntry,
+  rule: Pick<ConditionRiskRule, 'target' | 'excludeTarget'>,
+): boolean {
+  if (!matchesRuleTarget(drug, rule.target)) return false
+  return !rule.excludeTarget || !matchesRuleTarget(drug, rule.excludeTarget)
+}
+
 function firstMissingFlag(rule: ConditionRiskRule, patient: PatientContext): MissingFlag | null {
   const { when } = rule
   const flags = patient.clinicalFlags
@@ -103,7 +114,7 @@ export function describeUncoveredRules(
   const seenKeys = new Set<string>()
 
   for (const rule of catalogIndex.catalog.conditionRules) {
-    const matchingDrugs = activeDrugs.filter((drug) => matchesRuleTarget(drug, rule.target))
+    const matchingDrugs = activeDrugs.filter((drug) => matchesConditionRuleTarget(drug, rule))
     if (matchingDrugs.length === 0) continue
 
     for (const drug of matchingDrugs) {

@@ -4,6 +4,7 @@ import { CORE_PHARMA_CATALOG, createCoreCatalogIndex } from './corePack'
 import { evaluatePatientRegimen } from './engine'
 import { ACUTE_INTERNAL_DRUGS } from './packs/acuteInternal'
 import { CHRONIC_MENTAL_DRUGS } from './packs/chronicMental'
+import { EXTENDED_PHARMA_DRUGS } from './packs/extendedCatalog'
 import { HIV_INFECTIOUS_DRUGS } from './packs/hivInfectious'
 import { PSYCHIATRY_GERIATRICS_DRUGS } from './packs/psychiatryGeriatrics'
 import { resolveMedications } from './resolver'
@@ -51,6 +52,13 @@ describe('CORE_PHARMA_CATALOG', () => {
         'benzodiazepines',
         'antipsychotics',
         'gabapentinoids',
+        'anticoagulants',
+        'opioids',
+        'incretins',
+        'dhp-ccb',
+        'muscle-relaxants',
+        'laba-inhaled',
+        'lama-inhaled',
       ]),
     )
     expect(CORE_PHARMA_CATALOG.version).toBe('3.0.0-core')
@@ -239,9 +247,10 @@ describe('CORE_PHARMA_CATALOG', () => {
     ])
   })
 
-  it('keeps Core Pack v2 referentially consistent (unique rule ids, valid drugId targets, matching ATC prefixes)', () => {
+  it('keeps Core Pack v2/v4 referentially consistent (unique rule ids, valid drugId targets, matching ATC prefixes)', () => {
     const drugIds = new Set(CORE_PHARMA_CATALOG.drugs.map((d) => d.id))
-    const allAtc = CORE_PHARMA_CATALOG.drugs.flatMap((d) => d.atcCodes.map((c) => c.toUpperCase()))
+    const mergedWithExtended = mergeCatalogWithIngested(CORE_PHARMA_CATALOG, EXTENDED_PHARMA_DRUGS)
+    const allAtc = mergedWithExtended.drugs.flatMap((d) => d.atcCodes.map((c) => c.toUpperCase()))
 
     const ruleIds = [
       ...CORE_PHARMA_CATALOG.pairRules.map((r) => r.id),
@@ -252,7 +261,9 @@ describe('CORE_PHARMA_CATALOG', () => {
 
     const targets = [
       ...CORE_PHARMA_CATALOG.pairRules.flatMap((r) => [r.targetA, r.targetB]),
-      ...CORE_PHARMA_CATALOG.conditionRules.map((r) => r.target),
+      ...CORE_PHARMA_CATALOG.conditionRules.flatMap((r) =>
+        r.excludeTarget ? [r.target, r.excludeTarget] : [r.target],
+      ),
       ...CORE_PHARMA_CATALOG.startRules.flatMap((r) => r.expectedAnyOf),
     ]
     for (const target of targets) {
@@ -687,5 +698,58 @@ describe('CORE_PHARMA_CATALOG', () => {
       )
       expect(rep.alerts.some((a) => a.category === 'indication_gap')).toBe(false)
     }
+
+    // Reglas v4 aplicables directo en Core + ISP: metotrexato, ciclobenzaprina, BCC DHP, y exclusión N05AN para Litio
+    const mtxCotri = resolveMedications(['Metotrexato', 'Cotrimoxazol'], index)
+    const mtxReport = evaluatePatientRegimen(
+      { conditions: ['uti'], clinicalFlags: {}, medications: mtxCotri.resolved.map((r) => r.medication) },
+      index,
+    )
+    expect(mtxReport.alerts.some((a) => a.id === 'ddi-methotrexate-cotrimoxazole')).toBe(true)
+
+    const cicloElderly = resolveMedications(['Ciclobenzaprina'], index)
+    const cicloReport = evaluatePatientRegimen(
+      { conditions: ['pain'], clinicalFlags: { ageYears: 72 }, medications: cicloElderly.resolved.map((r) => r.medication) },
+      index,
+    )
+    expect(cicloReport.alerts.some((a) => a.id === 'beers-muscle-relaxants-elderly')).toBe(true)
+
+    const dhpDup = resolveMedications(['Amlodipino', 'Nifedipino'], index)
+    const dhpReport = evaluatePatientRegimen(
+      { conditions: ['htn'], clinicalFlags: {}, medications: dhpDup.resolved.map((r) => r.medication) },
+      index,
+    )
+    expect(dhpReport.polypharmacySummary.duplicateAtcGroups).toContain(
+      'Bloqueadores de canales de calcio DHP',
+    )
+
+    const lithiumIngested: DrugEntry = {
+      id: 'litio',
+      inn: 'Litio',
+      atcCodes: ['N05AN01'],
+      synonyms: ['Lithium'],
+      cypRoles: [],
+      acbScore: 0,
+      indications: [],
+      coverage: { hasStructuredIndications: false, hasCypProfile: false },
+      provenance: { source: 'rxclass' },
+    }
+    const withLithiumIndex = createCatalogIndex(
+      mergeCatalogWithIngested(CORE_PHARMA_CATALOG, [lithiumIngested]),
+    )
+    const lithiumOlanzReport = evaluatePatientRegimen(
+      {
+        conditions: ['psychosis'],
+        clinicalFlags: { ageYears: 70 },
+        medications: [{ drugId: 'litio' }, { drugId: 'olanzapina' }],
+      },
+      withLithiumIndex,
+    )
+    expect(lithiumOlanzReport.polypharmacySummary.duplicateAtcGroups).not.toContain('Antipsicóticos')
+    const antipsychoticAlerts = lithiumOlanzReport.alerts.filter((a) =>
+      a.id.startsWith('beers-antipsychotics-elderly'),
+    )
+    expect(antipsychoticAlerts).toHaveLength(1)
+    expect(antipsychoticAlerts[0]?.involvedDrugIds).toEqual(['olanzapina'])
   })
 })

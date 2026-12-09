@@ -1,5 +1,5 @@
 import { matchesRuleTarget, type CatalogIndex } from './catalog'
-import { classifyDrugCoverage } from './coverage'
+import { classifyDrugCoverage, matchesConditionRuleTarget } from './coverage'
 import type {
   AlertSeverity,
   AtcDuplicationException,
@@ -430,7 +430,7 @@ export function evaluatePatientRegimen(
 
   // Reglas por condición (VIH/TARV, STOPP v3, Beers 2023, renal/hepático, embarazo)
   for (const rule of catalogIndex.catalog.conditionRules) {
-    const matchingDrugs = activeDrugs.filter((d) => matchesRuleTarget(d, rule.target))
+    const matchingDrugs = activeDrugs.filter((d) => matchesConditionRuleTarget(d, rule))
     if (matchingDrugs.length === 0) continue
 
     for (const drug of matchingDrugs) {

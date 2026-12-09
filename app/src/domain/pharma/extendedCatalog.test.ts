@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { createCatalogIndex, mergeCatalogWithIngested, normalizePharmaText } from './catalog'
 import { CORE_PHARMA_CATALOG } from './corePack'
+import { describeUncoveredRules } from './coverage'
+import { evaluatePatientRegimen } from './engine'
 import { EXTENDED_PHARMA_DRUGS } from './packs/extendedCatalog'
 import { resolveMedications } from './resolver'
+import type { PatientContext } from './types'
 
 describe('EXTENDED_PHARMA_DRUGS', () => {
   it('aporta al menos 2000 fármacos únicos con formato ATC válido sin romper el Core Pack', () => {
@@ -204,5 +207,151 @@ describe('EXTENDED_PHARMA_DRUGS', () => {
     expect(index.drugsById.get(ferric.resolved[0].medication.drugId)?.atcCodes).toEqual(
       expect.arrayContaining(['B03AB06', 'V03AE08']),
     )
+  })
+
+  it('evalúa reglas v4 de polifarmacia, DOACs, ARNI/aliskireno, litio (excluido N05AN), metotrexato, Beers y DAPT', () => {
+    const merged = mergeCatalogWithIngested(CORE_PHARMA_CATALOG, EXTENDED_PHARMA_DRUGS)
+    const index = createCatalogIndex(merged)
+
+    const run = (
+      queries: string[],
+      conditions: string[],
+      clinicalFlags: PatientContext['clinicalFlags'] = {},
+    ) => {
+      const resolved = resolveMedications(queries, index)
+      expect(resolved.unresolved).toEqual([])
+      expect(resolved.ambiguous).toEqual([])
+      return evaluatePatientRegimen(
+        {
+          conditions,
+          clinicalFlags,
+          medications: resolved.resolved.map((item) => item.medication),
+        },
+        index,
+      )
+    }
+
+    // 1. Rivaroxabán + Dabigatrán -> alerta crítica ddi-doac-dual-mechanism y duplicidad Anticoagulantes
+    const dualDoac = run(['Rivaroxaban', 'Dabigatran'], ['atrial_fibrillation'])
+    const dualDoacAlert = dualDoac.alerts.find((a) => a.id === 'ddi-doac-dual-mechanism')
+    expect(dualDoacAlert?.severity).toBe('critical')
+    expect(dualDoac.polypharmacySummary.duplicateAtcGroups).toContain('Anticoagulantes')
+
+    // Warfarina + Rivaroxabán / Dabigatrán -> VKA + DOAC críticos
+    expect(
+      run(['Warfarina', 'Rivaroxaban'], ['atrial_fibrillation']).alerts.find(
+        (a) => a.id === 'ddi-vka-doac-xa',
+      )?.severity,
+    ).toBe('critical')
+    expect(
+      run(['Warfarina', 'Dabigatran'], ['atrial_fibrillation']).alerts.find(
+        (a) => a.id === 'ddi-vka-doac-thrombin',
+      )?.severity,
+    ).toBe('critical')
+
+    // 2. Semaglutida + Sitagliptina -> duplicidad Incretinas (GLP-1 / iDPP-4)
+    const incretins = run(['Semaglutida', 'Sitagliptina'], ['t2dm'])
+    expect(incretins.polypharmacySummary.duplicateAtcGroups).toContain(
+      'Incretinas (GLP-1 / iDPP-4)',
+    )
+
+    // 3. Litio + Olanzapina en >= 65 años -> NO dispara antipsychotics ni beers-antipsychotics-elderly sobre Litio
+    const lithiumOlanzapine = run(['Litio', 'Olanzapina'], ['psychosis'], { ageYears: 70 })
+    expect(lithiumOlanzapine.polypharmacySummary.duplicateAtcGroups).not.toContain('Antipsicóticos')
+    const beersAntipsychoticAlerts = lithiumOlanzapine.alerts.filter((a) =>
+      a.id.startsWith('beers-antipsychotics-elderly'),
+    )
+    expect(beersAntipsychoticAlerts).toHaveLength(1)
+    expect(beersAntipsychoticAlerts[0]?.involvedDrugIds).toEqual(['olanzapina'])
+
+    // Litio solo en >= 65 años -> cero alertas Beers de antipsicóticos
+    const lithiumAloneElderly = run(['Litio'], ['psychosis'], { ageYears: 72 })
+    expect(
+      lithiumAloneElderly.alerts.some((a) => a.id.startsWith('beers-antipsychotics-elderly')),
+    ).toBe(false)
+
+    // Litio sin ageYears -> describeUncoveredRules NO emite beers-antipsychotics-elderly
+    const lithiumUncovered = describeUncoveredRules(
+      { conditions: ['psychosis'], clinicalFlags: {}, medications: [{ drugId: 'litio' }] },
+      index,
+    )
+    expect(lithiumUncovered.some((u) => u.ruleId === 'beers-antipsychotics-elderly')).toBe(false)
+
+    // Litio + Ibuprofeno / Enalapril / Hidroclorotiazida / Indapamida
+    expect(
+      run(['Litio', 'Ibuprofeno'], ['pain']).alerts.find((a) => a.id === 'ddi-lithium-nsaid')
+        ?.severity,
+    ).toBe('high')
+    expect(
+      run(['Litio', 'Enalapril'], ['htn']).alerts.find((a) => a.id === 'ddi-lithium-raas')
+        ?.severity,
+    ).toBe('high')
+    expect(
+      run(['Litio', 'Hidroclorotiazida'], ['htn']).alerts.some((a) =>
+        a.id.startsWith('ddi-lithium-thiazide'),
+      ),
+    ).toBe(true)
+    expect(
+      run(['Litio', 'Indapamida'], ['htn']).alerts.some((a) =>
+        a.id.startsWith('ddi-lithium-thiazide'),
+      ),
+    ).toBe(true)
+
+    // 4. Sacubitrilo/Valsartán (C09DX04) + Enalapril -> crítica ddi-arni-acei; Aliskireno + Enalapril/Losartán -> ddi-aliskiren-raas
+    const arniAcei = run(['Entresto', 'Enalapril'], ['hf'])
+    expect(arniAcei.alerts.find((a) => a.id === 'ddi-arni-acei')?.severity).toBe('critical')
+    expect(
+      run(['Aliskireno', 'Losartán'], ['htn']).alerts.find((a) => a.id === 'ddi-aliskiren-raas')
+        ?.severity,
+    ).toBe('high')
+
+    // 5. Metotrexato + Cotrimoxazol y Metotrexato + Ibuprofeno
+    expect(
+      run(['Metotrexato', 'Cotrimoxazol'], ['uti']).alerts.find(
+        (a) => a.id === 'ddi-methotrexate-cotrimoxazole',
+      )?.severity,
+    ).toBe('high')
+    expect(
+      run(['Metotrexato', 'Ibuprofeno'], ['pain']).alerts.find(
+        (a) => a.id === 'ddi-methotrexate-nsaid',
+      )?.severity,
+    ).toBe('high')
+
+    // 6. Ciclobenzaprina y Oxibutinina en >= 65 años; Dabigatrán con eGFR < 30
+    const elderlyBeers = run(['Ciclobenzaprina', 'Oxibutinina'], ['pain'], { ageYears: 72 })
+    expect(elderlyBeers.alerts.some((a) => a.id === 'beers-muscle-relaxants-elderly')).toBe(true)
+    expect(
+      elderlyBeers.alerts.some((a) => a.id === 'beers-urologic-anticholinergics-elderly'),
+    ).toBe(true)
+
+    const dabigatranRenal = run(['Dabigatran'], ['atrial_fibrillation'], { eGfr: 25 })
+    expect(
+      dabigatranRenal.alerts.find((a) => a.id === 'renal-dabigatran-egfr-lt30')?.severity,
+    ).toBe('critical')
+
+    // 7. AAS + Ticagrelor (y AAS + Prasugrel) en acs -> NO dispara falsa duplicidad B01AC
+    expect(
+      run(['AAS', 'Ticagrelor'], ['acs']).polypharmacySummary.duplicateAtcGroups,
+    ).toEqual([])
+    expect(
+      run(['AAS', 'Prasugrel'], ['acs']).polypharmacySummary.duplicateAtcGroups,
+    ).toEqual([])
+
+    // Resto de grupos de duplicidad v4: Opioides, DHP CCB, Relajantes musculares, LABA inhalados, LAMA inhalados
+    expect(
+      run(['Tramadol', 'Morfina'], ['pain']).polypharmacySummary.duplicateAtcGroups,
+    ).toContain('Opioides')
+    expect(
+      run(['Amlodipino', 'Nifedipino'], ['htn']).polypharmacySummary.duplicateAtcGroups,
+    ).toContain('Bloqueadores de canales de calcio DHP')
+    expect(
+      run(['Ciclobenzaprina', 'Tizanidina'], ['pain']).polypharmacySummary.duplicateAtcGroups,
+    ).toContain('Relajantes musculares')
+    expect(
+      run(['Salmeterol', 'Formoterol'], ['asthma']).polypharmacySummary.duplicateAtcGroups,
+    ).toContain('LABA inhalados')
+    expect(
+      run(['Tiotropio', 'Aclidinio'], ['asthma']).polypharmacySummary.duplicateAtcGroups,
+    ).toContain('LAMA inhalados')
   })
 })
