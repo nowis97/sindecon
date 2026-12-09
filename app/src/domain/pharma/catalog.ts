@@ -137,6 +137,38 @@ function mergeIndications(existingInds: readonly DrugIndication[], incomingInds:
   return Array.from(map.values())
 }
 
+function pickNonEmptyText(primary?: string, fallback?: string): string | undefined {
+  const p = primary?.trim()
+  if (p) return p
+  const f = fallback?.trim()
+  if (f) return f
+  return undefined
+}
+
+function mergeMonographText(
+  primary?: DrugEntry['monographText'],
+  fallback?: DrugEntry['monographText'],
+): DrugEntry['monographText'] | undefined {
+  const indications = pickNonEmptyText(primary?.indications, fallback?.indications)
+  const posology = pickNonEmptyText(primary?.posology, fallback?.posology)
+  const contraindications = pickNonEmptyText(
+    primary?.contraindications,
+    fallback?.contraindications,
+  )
+  const interactions = pickNonEmptyText(primary?.interactions, fallback?.interactions)
+
+  if (!indications && !posology && !contraindications && !interactions) {
+    return undefined
+  }
+
+  return {
+    ...(indications ? { indications } : {}),
+    ...(posology ? { posology } : {}),
+    ...(contraindications ? { contraindications } : {}),
+    ...(interactions ? { interactions } : {}),
+  }
+}
+
 function mergeIntoExistingDrug(existing: DrugEntry, incoming: DrugEntry): DrugEntry {
   const mergedAtc = dedupeStrings([...existing.atcCodes, ...incoming.atcCodes]).map((c) =>
     c.toUpperCase(),
@@ -145,17 +177,15 @@ function mergeIntoExistingDrug(existing: DrugEntry, incoming: DrugEntry): DrugEn
 
   // El Core Pack siempre manda sobre perfiles clínicos curados (CYP, ACB, indicaciones).
   if (existing.provenance.source === 'core') {
+    const referenceUrl = existing.provenance.referenceUrl ?? incoming.provenance.referenceUrl
     return {
       ...existing,
       atcCodes: mergedAtc,
       synonyms: mergedSynonyms,
-      monographText: {
-        indications: existing.monographText?.indications ?? incoming.monographText?.indications,
-        posology: existing.monographText?.posology ?? incoming.monographText?.posology,
-        contraindications:
-          existing.monographText?.contraindications ?? incoming.monographText?.contraindications,
-        interactions: existing.monographText?.interactions ?? incoming.monographText?.interactions,
-      },
+      monographText: mergeMonographText(existing.monographText, incoming.monographText),
+      provenance: referenceUrl
+        ? { ...existing.provenance, referenceUrl }
+        : existing.provenance,
     }
   }
 
@@ -195,13 +225,7 @@ function mergeIntoExistingDrug(existing: DrugEntry, incoming: DrugEntry): DrugEn
     indications: mergedIndications,
     acbScore,
     qtRisk,
-    monographText: {
-      indications: incoming.monographText?.indications ?? existing.monographText?.indications,
-      posology: incoming.monographText?.posology ?? existing.monographText?.posology,
-      contraindications:
-        incoming.monographText?.contraindications ?? existing.monographText?.contraindications,
-      interactions: incoming.monographText?.interactions ?? existing.monographText?.interactions,
-    },
+    monographText: mergeMonographText(incoming.monographText, existing.monographText),
     coverage: {
       hasStructuredIndications,
       hasCypProfile,

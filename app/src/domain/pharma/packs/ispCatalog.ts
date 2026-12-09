@@ -4,7 +4,12 @@ import type { CombinationProduct, DrugEntry } from '../types'
 // - Listado de productos equivalentes terapéuticos (bioequivalentes vigentes)
 // - Listado de principios activos en exigencia de equivalencia terapéutica (Decreto MINSAL N° 500)
 
-type IspDrugRow = readonly [id: string, inn: string, synonyms: readonly string[]]
+type IspDrugRow = readonly [
+  id: string,
+  inn: string,
+  synonyms: readonly string[],
+  atcCodes: readonly string[],
+]
 type IspComboRow = readonly [
   id: string,
   displayName: string,
@@ -18,6 +23,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Abacavir",
     [
       "Mesabex"
+    ],
+    [
+      "J05AF06"
     ]
   ],
   [
@@ -27,6 +35,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Acebron",
       "Coarol",
       "Isquelium"
+    ],
+    [
+      "B01AA07"
     ]
   ],
   [
@@ -35,6 +46,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Eurovir",
       "Lisovyr"
+    ],
+    [
+      "J05AB01"
     ]
   ],
   [
@@ -44,17 +58,26 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Acido Acetil Salicilico",
       "Hassapirin Infantil",
       "Hassapirin Mg"
+    ],
+    [
+      "B01AC06"
     ]
   ],
   [
     "acido-ascorbico",
     "Acido Ascorbico",
-    []
+    [],
+    [
+      "A11GA01"
+    ]
   ],
   [
     "acido-folico",
     "Acido Folico",
-    []
+    [],
+    [
+      "B03BB01"
+    ]
   ],
   [
     "acido-ibandronico",
@@ -64,6 +87,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Ibanvitae",
       "Idena",
       "Recaxin"
+    ],
+    [
+      "M05BA06"
     ]
   ],
   [
@@ -71,19 +97,30 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Ácido Mefenámico",
     [
       "Sicadol"
+    ],
+    [
+      "M01AG01"
     ]
   ],
   [
     "acido-pantotonico",
     "Acido Pantotonico",
-    []
+    [],
+    [
+      "A11HA31"
+    ]
   ],
   [
     "acido-zoledronico",
-    "Ácido Zolendrónico",
+    "Ácido Zoledrónico",
     [
+      "Ácido zolendrónico",
+      "Acido Zolendronico",
       "Acido Zoledronico",
       "Osteoker"
+    ],
+    [
+      "M05BA08"
     ]
   ],
   [
@@ -92,12 +129,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Aldrox",
       "Leodrin"
+    ],
+    [
+      "M05BA04"
     ]
   ],
   [
     "alopurinol",
     "Alopurinol",
-    []
+    [],
+    [
+      "M04AA01"
+    ]
   ],
   [
     "alprazolam",
@@ -105,6 +148,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Adax",
       "Tranquinal"
+    ],
+    [
+      "N05BA12"
     ]
   ],
   [
@@ -113,6 +159,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Md Gastroview",
       "Md- R"
+    ],
+    [
+      "V08AA01"
     ]
   ],
   [
@@ -121,17 +170,28 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Aminoven",
       "Nephrotect"
+    ],
+    [
+      "B05BA01"
     ]
   ],
   [
     "amiodarona",
     "Amiodarona",
-    []
+    [],
+    [
+      "C01BD01"
+    ]
   ],
   [
-    "amitriptina",
-    "Amitriptina",
-    []
+    "amitriptilina",
+    "Amitriptilina",
+    [
+      "Amitriptina"
+    ],
+    [
+      "N06AA09"
+    ]
   ],
   [
     "amlodipino",
@@ -139,12 +199,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Ampino",
       "Lomakare"
+    ],
+    [
+      "C08CA01"
     ]
   ],
   [
     "amoxicilina",
     "Amoxicilina",
-    []
+    [],
+    [
+      "J01CA04"
+    ]
   ],
   [
     "amoxicilina-clavulanico",
@@ -156,6 +222,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Clavoxilina Bid",
       "Maximox",
       "Zolimax Duo"
+    ],
+    [
+      "J01CR02"
     ]
   ],
   [
@@ -164,6 +233,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Anasvitae",
       "Madelen"
+    ],
+    [
+      "L02BG03"
     ]
   ],
   [
@@ -171,6 +243,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Anfotericina B",
     [
       "Ambisome Solvente"
+    ],
+    [
+      "J02AA01"
     ]
   ],
   [
@@ -182,23 +257,35 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Azdir ODT Bucodispersables",
       "Azymol",
       "Ilimit"
+    ],
+    [
+      "N05AX12"
     ]
   ],
   [
     "atazanavir",
     "Atazanavir",
-    []
+    [],
+    [
+      "J05AE08"
+    ]
   ],
   [
     "atenolol",
     "Atenolol",
-    []
+    [],
+    [
+      "C07AB03"
+    ]
   ],
   [
     "atomoxetina",
     "Atomoxetina",
     [
       "Deaten"
+    ],
+    [
+      "N06BA09"
     ]
   ],
   [
@@ -215,12 +302,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Orvakare",
       "Volunta",
       "Zarator"
+    ],
+    [
+      "C10AA05"
     ]
   ],
   [
     "azatioprina",
     "Azatioprina",
-    []
+    [],
+    [
+      "L04AX01"
+    ]
   ],
   [
     "azitromicina",
@@ -233,6 +326,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Escoverance",
       "Ricilina",
       "Trex"
+    ],
+    [
+      "J01FA10"
     ]
   ],
   [
@@ -240,11 +336,15 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Bendamustina",
     [
       "Avectar"
+    ],
+    [
+      "L01AA09"
     ]
   ],
   [
     "benserazida",
     "Benserazida",
+    [],
     []
   ],
   [
@@ -253,6 +353,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Betina",
       "Microser"
+    ],
+    [
+      "N07CA01"
     ]
   ],
   [
@@ -260,6 +363,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Betaxolol",
     [
       "Betaxolol Al"
+    ],
+    [
+      "S01ED02"
     ]
   ],
   [
@@ -268,18 +374,27 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Bicalutamida Recubeirtos",
       "Biolev"
+    ],
+    [
+      "L02BB03"
     ]
   ],
   [
     "biotina",
     "Biotina",
-    []
+    [],
+    [
+      "A11HA05"
+    ]
   ],
   [
     "biperideno",
     "Biperiden",
     [
       "Biperiden Clorhidrato"
+    ],
+    [
+      "N04AA02"
     ]
   ],
   [
@@ -287,6 +402,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Bisoprolol",
     [
       "Tenbilol"
+    ],
+    [
+      "C07AB07"
     ]
   ],
   [
@@ -294,22 +412,35 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Bortezomib",
     [
       "Bicavan"
+    ],
+    [
+      "L01XG01"
     ]
   ],
   [
     "bromazepam",
     "Bromazepam",
-    []
+    [],
+    [
+      "N05BA08"
+    ]
   ],
   [
     "bromocriptina",
     "Bromocriptina",
-    []
+    [],
+    [
+      "G02CB01",
+      "N04BC01"
+    ]
   ],
   [
     "candesartan",
     "Candersartan",
-    []
+    [],
+    [
+      "C09CA06"
+    ]
   ],
   [
     "capecitabina",
@@ -318,12 +449,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Categor",
       "Citabax",
       "Timig"
+    ],
+    [
+      "L01BC06"
     ]
   ],
   [
     "carbamazepina",
     "Carbamazepina",
-    []
+    [],
+    [
+      "N03AF01"
+    ]
   ],
   [
     "carvedilol",
@@ -335,6 +472,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Cilokare",
       "Dualten",
       "Lodipres"
+    ],
+    [
+      "C07AG02"
     ]
   ],
   [
@@ -342,6 +482,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Caspofungina",
     [
       "Caspodyan"
+    ],
+    [
+      "J02AX04"
     ]
   ],
   [
@@ -349,24 +492,36 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Cefadroxilo",
     [
       "Adroxef"
+    ],
+    [
+      "J01DB05"
     ]
   ],
   [
     "cefalexina",
     "Cefalexina",
-    []
+    [],
+    [
+      "J01DB01"
+    ]
   ],
   [
     "ceftizoxima",
     "Ceftizoxima",
     [
       "Cetroxpira"
+    ],
+    [
+      "J01DD07"
     ]
   ],
   [
     "ceftriaxona",
     "Ceftriaxona",
-    []
+    [],
+    [
+      "J01DD04"
+    ]
   ],
   [
     "cefuroxima",
@@ -374,6 +529,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Cerevax",
       "Favanex"
+    ],
+    [
+      "J01DC02"
     ]
   ],
   [
@@ -390,6 +548,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Gesix",
       "Nodocib",
       "Valcox"
+    ],
+    [
+      "M01AH01"
     ]
   ],
   [
@@ -402,12 +563,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Findaler",
       "Remitex",
       "Sixacina"
+    ],
+    [
+      "R06AE07"
     ]
   ],
   [
     "cianocobalamina",
     "Cianocobalamina",
-    []
+    [],
+    [
+      "B03BA01"
+    ]
   ],
   [
     "ciclobenzaprina",
@@ -421,6 +588,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Reflexan",
       "Tensiomax",
       "Tensodox"
+    ],
+    [
+      "M03BX08"
     ]
   ],
   [
@@ -429,11 +599,15 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Equoral",
       "Sigmasporin Microral"
+    ],
+    [
+      "L04AD01"
     ]
   ],
   [
     "cilastatina",
     "Cilastatina",
+    [],
     []
   ],
   [
@@ -441,6 +615,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Cilostazol",
     [
       "Cilosvitae"
+    ],
+    [
+      "B01AC23"
     ]
   ],
   [
@@ -448,12 +625,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Cinacalcet",
     [
       "Driada"
+    ],
+    [
+      "H05BX01"
     ]
   ],
   [
     "cinarizina",
     "Cinarizina",
-    []
+    [],
+    [
+      "N07CA02"
+    ]
   ],
   [
     "ciprofloxacino",
@@ -466,6 +649,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Floxamop",
       "Grifociprox",
       "Tigina"
+    ],
+    [
+      "J01MA02"
     ]
   ],
   [
@@ -475,6 +661,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Cimal",
       "Citta",
       "Zentius"
+    ],
+    [
+      "N06AB04"
     ]
   ],
   [
@@ -487,12 +676,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Mus",
       "Mus Tc",
       "Preclar"
+    ],
+    [
+      "J01FA09"
     ]
   ],
   [
     "clomifeno",
     "Clomifeno",
-    []
+    [],
+    [
+      "G03GB02"
+    ]
   ],
   [
     "clomipramina",
@@ -500,6 +695,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Ausentron",
       "Clomipramina Clorhidrato"
+    ],
+    [
+      "N06AA04"
     ]
   ],
   [
@@ -514,6 +712,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Neuryl",
       "Ropsil",
       "Valpax"
+    ],
+    [
+      "N03AE01"
     ]
   ],
   [
@@ -528,12 +729,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Iskimil",
       "Lyvelsa",
       "Piclokare"
+    ],
+    [
+      "B01AC04"
     ]
   ],
   [
     "cloranfenicol",
     "Cloranfenicol",
-    []
+    [],
+    [
+      "J01BA01"
+    ]
   ],
   [
     "clorfenamina",
@@ -544,29 +751,44 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Nipolen",
       "Prodel",
       "Scadan"
+    ],
+    [
+      "R06AB04"
     ]
   ],
   [
     "clormadinona",
     "Clormadinona",
-    []
+    [],
+    [
+      "G03DB06"
+    ]
   ],
   [
     "clorobutanol-alcohol-polivinilico",
     "Clorobutanol Alcohol Polivinílico",
     [
       "Lagrimas Artificiales"
+    ],
+    [
+      "S01XA20"
     ]
   ],
   [
     "clorpromazina",
     "Clorpromazina",
-    []
+    [],
+    [
+      "N05AA01"
+    ]
   ],
   [
     "cloxacilina",
     "Cloxacilina Sódica",
-    []
+    [],
+    [
+      "J01CF02"
+    ]
   ],
   [
     "clozapina",
@@ -574,23 +796,35 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Dicomex",
       "Lodux"
+    ],
+    [
+      "N05AH02"
     ]
   ],
   [
     "codeina",
     "Codeina",
-    []
+    [],
+    [
+      "R05DA04"
+    ]
   ],
   [
     "dacarbazina",
     "Dacarbazina",
-    []
+    [],
+    [
+      "L01AX04"
+    ]
   ],
   [
     "dantroleno",
     "Dantroleno",
     [
       "Dantroleno Sodico Solvente"
+    ],
+    [
+      "M03CA01"
     ]
   ],
   [
@@ -598,6 +832,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Darunavir",
     [
       "Darunavir Etanolato"
+    ],
+    [
+      "J05AE10"
     ]
   ],
   [
@@ -607,6 +844,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Arrumal",
       "Dezartal",
       "Disflax"
+    ],
+    [
+      "H02AB13"
     ]
   ],
   [
@@ -622,6 +862,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Neohysticlar",
       "Neolarmax",
       "Petylyl"
+    ],
+    [
+      "R06AX27"
     ]
   ],
   [
@@ -631,47 +874,71 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Miranda Comprimdios",
       "Soluna",
       "Tejania"
+    ],
+    [
+      "G03AC09"
     ]
   ],
   [
     "diazepam",
     "Diazepam",
-    []
+    [],
+    [
+      "N05BA01"
+    ]
   ],
   [
     "diclofenaco",
     "Diclofenaco",
     [
       "Diclofenaco Sodico"
+    ],
+    [
+      "M01AB05"
     ]
   ],
   [
     "didanosina",
     "Didanosina",
-    []
+    [],
+    [
+      "J05AF02"
+    ]
   ],
   [
     "dienogest",
     "Dienogest",
     [
       "Dalgiet"
+    ],
+    [
+      "G03DB08"
     ]
   ],
   [
     "digoxina",
     "Digoxina",
-    []
+    [],
+    [
+      "C01AA05"
+    ]
   ],
   [
     "diltiazem",
     "Diltiazem",
-    []
+    [],
+    [
+      "C08DB01"
+    ]
   ],
   [
     "docetaxel",
     "Docetaxel Trihidrato",
     [
       "Docetaxel"
+    ],
+    [
+      "L01CD02"
     ]
   ],
   [
@@ -683,6 +950,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Gasdol",
       "Idon",
       "Restol"
+    ],
+    [
+      "A03FA03"
     ]
   ],
   [
@@ -695,6 +965,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Evimal",
       "Ideclar",
       "Nepokare"
+    ],
+    [
+      "N06DA02"
     ]
   ],
   [
@@ -702,6 +975,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Doxazosina",
     [
       "Alfadoxin"
+    ],
+    [
+      "C02CA04"
     ]
   ],
   [
@@ -709,6 +985,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Doxiciclina",
     [
       "Tolexine Ge"
+    ],
+    [
+      "J01AA02"
     ]
   ],
   [
@@ -716,12 +995,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Doxorrubicina",
     [
       "Doxorrubicina Clorhidrato"
+    ],
+    [
+      "L01DB01"
     ]
   ],
   [
     "drospirenona",
     "Drospirenona",
-    []
+    [],
+    [
+      "G03AC10"
+    ]
   ],
   [
     "duloxetina",
@@ -730,6 +1015,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Binax Recubrimiento Enterico",
       "Diprotan Recubrimiento Enterico",
       "Duloxetina Recubrimiento Enterico"
+    ],
+    [
+      "N06AX21"
     ]
   ],
   [
@@ -737,6 +1025,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Dutasterida",
     [
       "Dutasvitae"
+    ],
+    [
+      "G04CB02"
     ]
   ],
   [
@@ -745,12 +1036,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Ribotex",
       "Vovirens"
+    ],
+    [
+      "J05AG03"
     ]
   ],
   [
     "emtricitabina",
     "Emtricitabina",
-    []
+    [],
+    [
+      "J05AF09"
+    ]
   ],
   [
     "enalapril",
@@ -759,6 +1056,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Diotensil",
       "Enalapril Maleato",
       "Enalten"
+    ],
+    [
+      "C09AA02"
     ]
   ],
   [
@@ -766,12 +1066,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Enflurano",
     [
       "Enflurano Inhalacion"
+    ],
+    [
+      "N01AB04"
     ]
   ],
   [
     "entecavir",
     "Entecavir",
-    []
+    [],
+    [
+      "J05AF10"
+    ]
   ],
   [
     "escitalopram",
@@ -792,6 +1098,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Reposil",
       "Restaural",
       "Tresus"
+    ],
+    [
+      "N06AB10"
     ]
   ],
   [
@@ -799,43 +1108,67 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Esomeprazol",
     [
       "Esomeprazol Recubrimiento Enterico"
+    ],
+    [
+      "A02BC05"
     ]
   ],
   [
     "espironolactona",
     "Espironolactona",
-    []
+    [],
+    [
+      "C03DA01"
+    ]
   ],
   [
     "estavudina",
     "Estavudina",
-    []
+    [],
+    [
+      "J05AF04"
+    ]
   ],
   [
     "estradiol",
     "Estradiol",
-    []
+    [],
+    [
+      "G03CA03"
+    ]
   ],
   [
     "eszopiclona",
     "Eszopiclona",
-    []
+    [],
+    [
+      "N05CF04"
+    ]
   ],
   [
     "etinilestradiol",
     "Etinilestradiol",
-    []
+    [],
+    [
+      "G03CA01"
+    ]
   ],
   [
     "etomidato",
     "Etomidato",
-    []
+    [],
+    [
+      "N01AX07"
+    ]
   ],
   [
     "etoricoxib",
     "Etoricoxib",
     [
       "Trexxia"
+    ],
+    [
+      "M01AH05"
     ]
   ],
   [
@@ -846,23 +1179,35 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Maseren",
       "Nodutax",
       "Paxetin"
+    ],
+    [
+      "L02BG06"
     ]
   ],
   [
     "ezetimiba",
     "Ezetimiba",
-    []
+    [],
+    [
+      "C10AX09"
+    ]
   ],
   [
     "famotidina",
     "Famotidina",
-    []
+    [],
+    [
+      "A02BA03"
+    ]
   ],
   [
     "fampridina",
     "Fampridina",
     [
       "Adyuva"
+    ],
+    [
+      "N07XX07"
     ]
   ],
   [
@@ -870,6 +1215,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Fenilefrina",
     [
       "Fenilefrina Clorhidrato"
+    ],
+    [
+      "C01CA06"
     ]
   ],
   [
@@ -877,6 +1225,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Fenitoína",
     [
       "Fenitoina Sodica"
+    ],
+    [
+      "N03AB02"
     ]
   ],
   [
@@ -884,6 +1235,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Fenobarbital",
     [
       "Fenobarbital Sodico"
+    ],
+    [
+      "N03AA02"
     ]
   ],
   [
@@ -893,6 +1247,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Alexia",
       "Fenax",
       "Fexofenadina Clorhidrato"
+    ],
+    [
+      "R06AX26"
     ]
   ],
   [
@@ -907,12 +1264,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Lambdaxel",
       "Saniprostol",
       "Vastus"
+    ],
+    [
+      "G04CB01"
     ]
   ],
   [
     "fingolimod",
     "Fingolimod",
-    []
+    [],
+    [
+      "L04AE01"
+    ]
   ],
   [
     "fluconazol",
@@ -922,6 +1285,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Fluctin",
       "Plusgin",
       "Tavor"
+    ],
+    [
+      "J02AC01"
     ]
   ],
   [
@@ -929,23 +1295,35 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Flumazenil",
     [
       "Fluoxem"
+    ],
+    [
+      "V03AB25"
     ]
   ],
   [
     "flunarizina",
     "Flunarizina",
-    []
+    [],
+    [
+      "N07CA03"
+    ]
   ],
   [
     "fluorouracilo",
     "Fluorouracilo",
-    []
+    [],
+    [
+      "L01BC02"
+    ]
   ],
   [
     "fluoruro-de-sodio",
     "Fluoruro de Sodio",
     [
       "Fluor Aid Colutorio Bucal"
+    ],
+    [
+      "A01AA01"
     ]
   ],
   [
@@ -959,24 +1337,36 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Fluoxetina Clorhidrato",
       "Livertox",
       "Sostac"
+    ],
+    [
+      "N06AB03"
     ]
   ],
   [
     "fosamprenavir",
     "Fosamprenavir",
-    []
+    [],
+    [
+      "J05AE07"
+    ]
   ],
   [
     "fosfato-de-sodio",
     "Fosfato de Sodio Anhidro",
     [
       "Phosfoenema"
+    ],
+    [
+      "A06AG01"
     ]
   ],
   [
     "furosemida",
     "Furosemida",
-    []
+    [],
+    [
+      "C03CA01"
+    ]
   ],
   [
     "gabapentina",
@@ -984,6 +1374,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Gabex",
       "Ritmenal"
+    ],
+    [
+      "N02BF01"
     ]
   ],
   [
@@ -991,6 +1384,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Gadoversetamida",
     [
       "Optimark Mmol"
+    ],
+    [
+      "V08CA06"
     ]
   ],
   [
@@ -998,55 +1394,83 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Galantamina",
     [
       "Galanvitae"
+    ],
+    [
+      "N06DA04"
     ]
   ],
   [
     "gemfibrozilo",
     "Gemfibrozilo",
-    []
+    [],
+    [
+      "C10AB04"
+    ]
   ],
   [
     "gentamicina",
     "Gentamicina",
-    []
+    [],
+    [
+      "J01GB03"
+    ]
   ],
   [
     "gestodeno",
     "Gestodeno",
+    [],
     []
   ],
   [
     "glibenclamida",
     "Glibenclamida",
-    []
+    [],
+    [
+      "A10BB01"
+    ]
   ],
   [
     "gluconato-de-calcio",
     "Gluconato de Calcio",
     [
       "Gluconato Calcio"
+    ],
+    [
+      "B05XA19"
     ]
   ],
   [
     "haloperidol",
     "Haloperidol",
-    []
+    [],
+    [
+      "N05AD01"
+    ]
   ],
   [
     "heparina",
     "Heparina Sódica",
-    []
+    [],
+    [
+      "B01AB01"
+    ]
   ],
   [
     "hidroclorotiazida",
     "Hidroclorotiazida",
-    []
+    [],
+    [
+      "C03AA03"
+    ]
   ],
   [
     "hidrocortisona",
     "Hidrocortisona",
     [
       "Hialub"
+    ],
+    [
+      "H02AB09"
     ]
   ],
   [
@@ -1057,6 +1481,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Hidroxicloroquina Sulfato",
       "Reumazine",
       "Tessax"
+    ],
+    [
+      "P01BA02"
     ]
   ],
   [
@@ -1065,6 +1492,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Hidroxicarbamida",
       "Hidroxiurea"
+    ],
+    [
+      "L01XX05"
     ]
   ],
   [
@@ -1080,12 +1510,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Nurofen",
       "Nurofen Express",
       "Pyriped"
+    ],
+    [
+      "M01AE01"
     ]
   ],
   [
     "ifosfamida",
     "Ifosfamida",
-    []
+    [],
+    [
+      "L01AA06"
+    ]
   ],
   [
     "imatinib",
@@ -1097,6 +1533,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Matinac",
       "Medigen",
       "Zeite"
+    ],
+    [
+      "L01EA01"
     ]
   ],
   [
@@ -1104,22 +1543,34 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Imipenem",
     [
       "Impicira"
+    ],
+    [
+      "J01DH51"
     ]
   ],
   [
     "indapamida",
     "Indapamida",
-    []
+    [],
+    [
+      "C03BA11"
+    ]
   ],
   [
     "indinavir",
     "Indinavir",
-    []
+    [],
+    [
+      "J05AE02"
+    ]
   ],
   [
     "indometacina",
     "Indometacina",
-    []
+    [],
+    [
+      "M01AB01"
+    ]
   ],
   [
     "ioversol",
@@ -1127,6 +1578,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Optiray",
       "Optiray Al"
+    ],
+    [
+      "V08AB07"
     ]
   ],
   [
@@ -1135,6 +1589,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Irbevitae",
       "Irtana"
+    ],
+    [
+      "C09CA04"
     ]
   ],
   [
@@ -1142,6 +1599,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Irinotecán",
     [
       "Irinotecan Clorhidrato Trihidrato Concentrado"
+    ],
+    [
+      "L01CE02"
     ]
   ],
   [
@@ -1149,12 +1609,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Isoflurano",
     [
       "Isoflurano Inhalacion"
+    ],
+    [
+      "N01AB06"
     ]
   ],
   [
     "isosorbida-dinitrato",
     "Isosorbida Dinitrato",
-    []
+    [],
+    [
+      "C01DA08"
+    ]
   ],
   [
     "isotretinoina",
@@ -1167,12 +1633,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Isocip",
       "Oralne",
       "Piplex"
+    ],
+    [
+      "D10BA01"
     ]
   ],
   [
     "ketoconazol",
     "Ketoconazol",
-    []
+    [],
+    [
+      "J02AB02"
+    ]
   ],
   [
     "ketoprofeno",
@@ -1182,6 +1654,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Flogofin",
       "Keprodol",
       "Relatene"
+    ],
+    [
+      "M01AE03"
     ]
   ],
   [
@@ -1189,16 +1664,21 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Ketorolaco",
     [
       "Syndol"
+    ],
+    [
+      "M01AB15"
     ]
   ],
   [
     "l-alanina",
     "L Alanina",
+    [],
     []
   ],
   [
     "l-glutamina",
     "L Glutamina",
+    [],
     []
   ],
   [
@@ -1207,6 +1687,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Mixovir",
       "Ximavir"
+    ],
+    [
+      "J05AF05"
     ]
   ],
   [
@@ -1220,6 +1703,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Letico",
       "Tradox",
       "Trigilab"
+    ],
+    [
+      "N03AX09"
     ]
   ],
   [
@@ -1229,6 +1715,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Gastride Microgranulos Recubrimiento Enterico",
       "Lansoprazol Microgranulos Recubrimiento Enterico",
       "Lansoprazol Recubrimiento Enterico"
+    ],
+    [
+      "A02BC03"
     ]
   ],
   [
@@ -1236,6 +1725,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Leflunomida",
     [
       "Artrotin"
+    ],
+    [
+      "L04AK01"
     ]
   ],
   [
@@ -1245,6 +1737,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Letrovitae",
       "Micinol",
       "Tiadis"
+    ],
+    [
+      "L02BG04"
     ]
   ],
   [
@@ -1258,6 +1753,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Levepsy",
       "Levevitae",
       "Prebb"
+    ],
+    [
+      "N03AX14"
     ]
   ],
   [
@@ -1269,12 +1767,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Levorigotax",
       "Neo-alertop",
       "Zival"
+    ],
+    [
+      "R06AE09"
     ]
   ],
   [
     "levodopa",
     "Levodopa",
-    []
+    [],
+    [
+      "N04BA01"
+    ]
   ],
   [
     "levofloxacino",
@@ -1286,6 +1790,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Levoxin",
       "Quinobiot",
       "Recamicina"
+    ],
+    [
+      "J01MA12"
     ]
   ],
   [
@@ -1295,6 +1802,10 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Anulit",
       "Cerciora T",
       "Evitta"
+    ],
+    [
+      "G03AC03",
+      "G03AD01"
     ]
   ],
   [
@@ -1302,6 +1813,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Levotiroxina",
     [
       "Thyrofix"
+    ],
+    [
+      "H03AA01"
     ]
   ],
   [
@@ -1309,6 +1823,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Lidocaína",
     [
       "Lidocaina Topica Spray Al"
+    ],
+    [
+      "N01BB02"
     ]
   ],
   [
@@ -1317,12 +1834,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Linezet",
       "Linezolid"
+    ],
+    [
+      "J01XX08"
     ]
   ],
   [
     "lopinavir",
     "Lopinavir",
-    []
+    [],
+    [
+      "J05AR10"
+    ]
   ],
   [
     "loratadina",
@@ -1330,6 +1853,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Frenaler",
       "Loptame"
+    ],
+    [
+      "R06AX13"
     ]
   ],
   [
@@ -1337,6 +1863,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Lorazepam",
     [
       "Anxipose"
+    ],
+    [
+      "N05BA06"
     ]
   ],
   [
@@ -1353,24 +1882,34 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Novsar",
       "Sanipresin",
       "Simperten"
+    ],
+    [
+      "C09CA01"
     ]
   ],
   [
     "lovastatina",
     "Lovastatina",
-    []
+    [],
+    [
+      "C10AA02"
+    ]
   ],
   [
     "medroxiprogesterona",
     "Medroxiprogesterona",
-    []
+    [],
+    [
+      "G03AC06"
+    ]
   ],
   [
     "meglumina",
     "Meglumina",
     [
       "Conray"
-    ]
+    ],
+    []
   ],
   [
     "meloxicam",
@@ -1380,6 +1919,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Melodol",
       "Mexan",
       "Tenaron"
+    ],
+    [
+      "M01AC06"
     ]
   ],
   [
@@ -1390,12 +1932,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Memanvitae",
       "Memikare",
       "Mentium"
+    ],
+    [
+      "N06DX01"
     ]
   ],
   [
     "meropenem",
     "Meropenem",
-    []
+    [],
+    [
+      "J01DH02"
+    ]
   ],
   [
     "metamizol",
@@ -1403,6 +1951,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Dipirona",
       "Metamizol Sodico"
+    ],
+    [
+      "N02BB02"
     ]
   ],
   [
@@ -1422,12 +1973,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Oxemet",
       "Tavist",
       "Tavist Mg"
+    ],
+    [
+      "A10BA02"
     ]
   ],
   [
     "metildopa",
     "Metildopa",
-    []
+    [],
+    [
+      "C02AB01"
+    ]
   ],
   [
     "metilfenidato",
@@ -1437,6 +1994,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Elem",
       "Nebapul",
       "Rubifen"
+    ],
+    [
+      "N06BA04"
     ]
   ],
   [
@@ -1444,6 +2004,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Metilprednisona",
     [
       "Metilprednisolona"
+    ],
+    [
+      "H02AB04"
     ]
   ],
   [
@@ -1452,18 +2015,28 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Itan",
       "Metoclopramida Clorhidrato"
+    ],
+    [
+      "A03FA01"
     ]
   ],
   [
     "metotrexato",
     "Metotrexato",
-    []
+    [],
+    [
+      "L01BA01",
+      "L04AX03"
+    ]
   ],
   [
     "metronidazol",
     "Metronidazol",
     [
       "Metropast"
+    ],
+    [
+      "J01XD01"
     ]
   ],
   [
@@ -1477,12 +2050,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Micofenolato Mofetilo",
       "Profiren",
       "Suprimun"
+    ],
+    [
+      "L04AA06"
     ]
   ],
   [
     "midazolam",
     "Midazolam",
-    []
+    [],
+    [
+      "N05CD08"
+    ]
   ],
   [
     "mirtazapina",
@@ -1491,6 +2070,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Ciblex",
       "Divaril",
       "Mirtavitae"
+    ],
+    [
+      "N06AX11"
     ]
   ],
   [
@@ -1502,6 +2084,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Lucaste",
       "Lukanex",
       "Monkast"
+    ],
+    [
+      "R03DC03"
     ]
   ],
   [
@@ -1511,6 +2096,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Almaxol",
       "Moxaval",
       "Moxicino"
+    ],
+    [
+      "J01MA14"
     ]
   ],
   [
@@ -1518,6 +2106,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "N-acetil-cisteina",
     [
       "Mucolitico Nebulizaciones"
+    ],
+    [
+      "R05CB01"
     ]
   ],
   [
@@ -1525,6 +2116,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Nafazolina",
     [
       "Red-off"
+    ],
+    [
+      "S01GA01"
     ]
   ],
   [
@@ -1532,6 +2126,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Naloxona",
     [
       "Naloxona Clorhidrato"
+    ],
+    [
+      "V03AB15"
     ]
   ],
   [
@@ -1543,6 +2140,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Naproxeno Sodico",
       "Naproxeno Sodio",
       "Triox N.f"
+    ],
+    [
+      "M01AE02"
     ]
   ],
   [
@@ -1553,6 +2153,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Migtal",
       "Naratriptam",
       "Nartan"
+    ],
+    [
+      "N02CC02"
     ]
   ],
   [
@@ -1561,6 +2164,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Anfibol",
       "Doox"
+    ],
+    [
+      "C07AB12"
     ]
   ],
   [
@@ -1568,33 +2174,51 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Nevirapina",
     [
       "Nevavir"
+    ],
+    [
+      "J05AG01"
     ]
   ],
   [
     "nicotinamida",
     "Nicotinamida",
-    []
+    [],
+    [
+      "A11HA01"
+    ]
   ],
   [
     "nifedipino",
     "Nifedipino",
-    []
+    [],
+    [
+      "C08CA05"
+    ]
   ],
   [
     "nimodipino",
     "Nimodipino",
-    []
+    [],
+    [
+      "C08CA06"
+    ]
   ],
   [
     "nitrendipino",
     "Nitrendipino",
-    []
+    [],
+    [
+      "C08CA08"
+    ]
   ],
   [
     "nitrofurantoina",
     "Nitrofurantoína",
     [
       "Macrosan"
+    ],
+    [
+      "J01XE01"
     ]
   ],
   [
@@ -1602,6 +2226,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Nitroprusiato",
     [
       "Nitroprusiato Sodio Dihidrato Solvente"
+    ],
+    [
+      "C02DD01"
     ]
   ],
   [
@@ -1618,6 +2245,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Psitab",
       "Sincris",
       "Zap"
+    ],
+    [
+      "N05AH03"
     ]
   ],
   [
@@ -1626,6 +2256,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Cardioplus",
       "Iltux"
+    ],
+    [
+      "C09CA08"
     ]
   ],
   [
@@ -1635,6 +2268,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Imaroz Recubrimiento Enterico",
       "Omeprazol Recubrimiento Enterico",
       "Zomepral Recubrimiento Enterico"
+    ],
+    [
+      "A02BC01"
     ]
   ],
   [
@@ -1644,6 +2280,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Levrox",
       "Odatron Bucodispersables",
       "Ondanvitae"
+    ],
+    [
+      "A04AA01"
     ]
   ],
   [
@@ -1651,18 +2290,27 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Oxaliplatino",
     [
       "Oxaliplatino/Nl"
+    ],
+    [
+      "L01XA03"
     ]
   ],
   [
     "paclitaxel",
     "Paclitaxel",
-    []
+    [],
+    [
+      "L01CD01"
+    ]
   ],
   [
     "pantoprazol",
     "Pantoprazol",
     [
       "Pantocal Recubrimiento Enterico"
+    ],
+    [
+      "A02BC02"
     ]
   ],
   [
@@ -1681,6 +2329,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Supracalm",
       "Tapsin Puro sin Cafeina",
       "Xumadol"
+    ],
+    [
+      "N02BE01"
     ]
   ],
   [
@@ -1696,6 +2347,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Suptran",
       "Traviata",
       "Zequivec"
+    ],
+    [
+      "N06AB05"
     ]
   ],
   [
@@ -1703,37 +2357,58 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Pemetrexed",
     [
       "Bemetad"
+    ],
+    [
+      "L01BA04"
     ]
   ],
   [
     "pioglitazona",
     "Pioglitazona",
-    []
+    [],
+    [
+      "A10BG03"
+    ]
   ],
   [
     "piperacilina",
     "Piperacilina",
-    []
+    [],
+    [
+      "J01CA12"
+    ]
   ],
   [
     "piridoxina",
     "Piridoxina",
-    []
+    [],
+    [
+      "A11HA02"
+    ]
   ],
   [
     "piroxicam",
     "Piroxicam",
-    []
+    [],
+    [
+      "M01AC01"
+    ]
   ],
   [
     "pitavastatina",
     "Pitavastatina",
-    []
+    [],
+    [
+      "C10AA08"
+    ]
   ],
   [
     "plerixafor",
     "Plerixafor",
-    []
+    [],
+    [
+      "L03AX16"
+    ]
   ],
   [
     "pramipexol",
@@ -1746,6 +2421,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Parmital",
       "Pramipexol Diclorhidrato",
       "Pramipexol Diclorhidrato Monohidrato"
+    ],
+    [
+      "N04BC05"
     ]
   ],
   [
@@ -1755,6 +2433,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Bersen",
       "Cortiprex",
       "Procion"
+    ],
+    [
+      "H02AB07"
     ]
   ],
   [
@@ -1777,6 +2458,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Pregobin",
       "Pregobin ODT",
       "Prestat"
+    ],
+    [
+      "N02BF02"
     ]
   ],
   [
@@ -1784,6 +2468,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Propafenona",
     [
       "Propafenona Clorhidrato"
+    ],
+    [
+      "C01BC03"
     ]
   ],
   [
@@ -1791,6 +2478,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Propranolol",
     [
       "Propranolol Clorhidrato"
+    ],
+    [
+      "C07AA05"
     ]
   ],
   [
@@ -1808,18 +2498,27 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Quetkare",
       "Quetkare Mg",
       "Qurax"
+    ],
+    [
+      "N05AH04"
     ]
   ],
   [
     "ranitidina",
     "Ranitidina",
-    []
+    [],
+    [
+      "A02BA02"
+    ]
   ],
   [
     "rasagilina",
     "Rasagilina",
     [
       "Parzet"
+    ],
+    [
+      "N04BD02"
     ]
   ],
   [
@@ -1827,12 +2526,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Ribavirina",
     [
       "Moderiba"
+    ],
+    [
+      "J05AP01"
     ]
   ],
   [
     "riboflavina",
     "Riboflavina",
-    []
+    [],
+    [
+      "A11HA04"
+    ]
   ],
   [
     "risperidona",
@@ -1848,23 +2553,35 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Rispyl",
       "Rsp",
       "Spiron"
+    ],
+    [
+      "N05AX08"
     ]
   ],
   [
     "ritonavir",
     "Ritonavir",
-    []
+    [],
+    [
+      "J05AE03"
+    ]
   ],
   [
     "rivastigmina",
     "Rivastigmina",
-    []
+    [],
+    [
+      "N06DA03"
+    ]
   ],
   [
     "rocuronio",
     "Rocuronio",
     [
       "Bromuro Rocuronio"
+    ],
+    [
+      "M03AC09"
     ]
   ],
   [
@@ -1872,6 +2589,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Ropivacaina",
     [
       "Ropivacaina Clorhidrato"
+    ],
+    [
+      "N01BB09"
     ]
   ],
   [
@@ -1884,17 +2604,26 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Rosimol",
       "Rosugras",
       "Rosuvitae"
+    ],
+    [
+      "C10AA07"
     ]
   ],
   [
     "salbutamol",
     "Salbutamol",
-    []
+    [],
+    [
+      "R03AC02"
+    ]
   ],
   [
     "saquinavir",
     "Saquinavir",
-    []
+    [],
+    [
+      "J05AE01"
+    ]
   ],
   [
     "sertralina",
@@ -1909,6 +2638,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Sedoran",
       "Seronex",
       "Sertac"
+    ],
+    [
+      "N06AB06"
     ]
   ],
   [
@@ -1916,6 +2648,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Sevelamer",
     [
       "Bratesse"
+    ],
+    [
+      "V03AE02"
     ]
   ],
   [
@@ -1924,6 +2659,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Sevoflurano Inhalacion",
       "Sojourn Liquido Inhalacion"
+    ],
+    [
+      "N01AB08"
     ]
   ],
   [
@@ -1947,23 +2685,35 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Vigorex",
       "Vitalfil",
       "Zilfic"
+    ],
+    [
+      "G04BE03"
     ]
   ],
   [
     "simvastatina",
     "Simvastatina",
-    []
+    [],
+    [
+      "C10AA01"
+    ]
   ],
   [
     "sulpirida",
     "Sulpirida",
-    []
+    [],
+    [
+      "N05AL01"
+    ]
   ],
   [
     "suxametonio",
     "Suxametonio Cloruro (succinil Colina)",
     [
       "Suxametonio Cloruro"
+    ],
+    [
+      "M03AB01"
     ]
   ],
   [
@@ -1976,6 +2726,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "T- Inmun",
       "Tacni",
       "Vicmus"
+    ],
+    [
+      "L04AD02"
     ]
   ],
   [
@@ -1983,6 +2736,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Tadalafilo",
     [
       "Tada"
+    ],
+    [
+      "G04BE08"
     ]
   ],
   [
@@ -1991,6 +2747,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Tamoxifeno Citrato",
       "Taxus"
+    ],
+    [
+      "L02BA01"
     ]
   ],
   [
@@ -1999,12 +2758,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Sulix",
       "Sulix L.c"
+    ],
+    [
+      "G04CA02"
     ]
   ],
   [
     "tazobactam",
     "Tazobactam",
-    []
+    [],
+    [
+      "J01CG02"
+    ]
   ],
   [
     "telmisartan",
@@ -2013,6 +2778,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Cordiax",
       "Telmeren",
       "Texinal"
+    ],
+    [
+      "C09CA07"
     ]
   ],
   [
@@ -2020,6 +2788,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Tenofovir",
     [
       "Tenofovir Disoproxil Fumarato"
+    ],
+    [
+      "J05AF07"
     ]
   ],
   [
@@ -2030,28 +2801,43 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Donter",
       "Finex",
       "Micoset Mg"
+    ],
+    [
+      "D01BA02"
     ]
   ],
   [
     "tiamina",
     "Tiamina",
-    []
+    [],
+    [
+      "A11DA01"
+    ]
   ],
   [
     "tibolona",
     "Tibolona",
-    []
+    [],
+    [
+      "G03CX01"
+    ]
   ],
   [
     "timolol",
     "Timolol",
-    []
+    [],
+    [
+      "S01ED01"
+    ]
   ],
   [
     "tiopental",
     "Tiopental",
     [
       "Tiopental Sodico"
+    ],
+    [
+      "N01AF03"
     ]
   ],
   [
@@ -2059,6 +2845,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Tobramicina",
     [
       "Tobramicina Inhalar Por Nebulizador"
+    ],
+    [
+      "J01GB01"
     ]
   ],
   [
@@ -2070,6 +2859,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Topictal",
       "Topivitae",
       "Toprel"
+    ],
+    [
+      "N03AX11"
     ]
   ],
   [
@@ -2077,34 +2869,42 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Tramadol",
     [
       "Tramadol Clorhidrato"
+    ],
+    [
+      "N02AX02"
     ]
   ],
   [
     "trimebutina",
     "Trimebutina",
     [
+      "Trimebutino",
       "Dolpic",
       "Trebutel",
       "Trimebutina Maleato",
       "Trimebutino Maleato Mg"
+    ],
+    [
+      "A03AA05"
     ]
-  ],
-  [
-    "trimebutino",
-    "Trimebutino",
-    []
   ],
   [
     "valaciclovir",
     "Valaciclovir",
     [
       "Pervioral"
+    ],
+    [
+      "J05AB11"
     ]
   ],
   [
     "valganciclovir",
     "Valganciclovir",
-    []
+    [],
+    [
+      "J05AB14"
+    ]
   ],
   [
     "valproato",
@@ -2112,6 +2912,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Acido Valproico Recubrimiento Enterico",
       "Divalprex Recubrimiento Enterico"
+    ],
+    [
+      "N03AG01"
     ]
   ],
   [
@@ -2128,12 +2931,18 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Vartalan",
       "Vartalan Mg",
       "Veralpres"
+    ],
+    [
+      "C09CA03"
     ]
   ],
   [
     "vancomicina",
     "Vancomicina",
-    []
+    [],
+    [
+      "J01XA01"
+    ]
   ],
   [
     "venlafaxina",
@@ -2149,6 +2958,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Venlafaxina Ir",
       "Venlafaxina Microgranulos",
       "Venlavitae"
+    ],
+    [
+      "N06AX16"
     ]
   ],
   [
@@ -2156,6 +2968,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Verapamilo",
     [
       "Cardiolen"
+    ],
+    [
+      "C08DA01"
     ]
   ],
   [
@@ -2163,6 +2978,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Vinblastina",
     [
       "Vinblastina Sulfato"
+    ],
+    [
+      "L01CA01"
     ]
   ],
   [
@@ -2171,6 +2989,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     [
       "Voriquali",
       "Zivenad"
+    ],
+    [
+      "J02AC03"
     ]
   ],
   [
@@ -2178,6 +2999,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
     "Zidovudina",
     [
       "Azaviral"
+    ],
+    [
+      "J05AF01"
     ]
   ],
   [
@@ -2191,6 +3015,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Somno",
       "Sucedal",
       "Uptoyou"
+    ],
+    [
+      "N05CF02"
     ]
   ],
   [
@@ -2200,6 +3027,9 @@ const ISP_DRUG_ROWS: readonly IspDrugRow[] = [
       "Losopil",
       "Noctidem",
       "Zometic"
+    ],
+    [
+      "N05CF01"
     ]
   ]
 ]
@@ -2645,22 +3475,24 @@ const ISP_COMBO_ROWS: readonly IspComboRow[] = [
   ]
 ]
 
-export const ISP_CHILE_DRUGS: readonly DrugEntry[] = ISP_DRUG_ROWS.map(([id, inn, synonyms]) => ({
-  id,
-  inn,
-  atcCodes: [],
-  synonyms: [...synonyms],
-  cypRoles: [],
-  acbScore: 0,
-  indications: [],
-  coverage: {
-    hasStructuredIndications: false,
-    hasCypProfile: false,
-  },
-  provenance: {
-    source: 'isp_cens',
-  },
-}))
+export const ISP_CHILE_DRUGS: readonly DrugEntry[] = ISP_DRUG_ROWS.map(
+  ([id, inn, synonyms, atcCodes]) => ({
+    id,
+    inn,
+    atcCodes: [...atcCodes],
+    synonyms: [...synonyms],
+    cypRoles: [],
+    acbScore: 0,
+    indications: [],
+    coverage: {
+      hasStructuredIndications: false,
+      hasCypProfile: false,
+    },
+    provenance: {
+      source: 'isp_cens',
+    },
+  }),
+)
 
 export const ISP_CHILE_COMBINATIONS: readonly CombinationProduct[] = ISP_COMBO_ROWS.map(
   ([id, displayName, componentDrugIds, synonyms]) => ({

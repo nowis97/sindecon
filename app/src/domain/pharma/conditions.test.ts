@@ -43,4 +43,10 @@ describe('PHARMA_CONDITION_OPTIONS', () => {
       expect(codes).toContain(code)
     }
   })
+
+  it('exposes the Core Pack v3 anxiety and dementia clinical conditions', () => {
+    const codes = PHARMA_CONDITION_OPTIONS.map((o) => o.code)
+    expect(codes).toContain('anxiety')
+    expect(codes).toContain('dementia')
+  })
 })

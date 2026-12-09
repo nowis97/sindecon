@@ -3,6 +3,7 @@ import { ACUTE_INTERNAL_COMBINATIONS, ACUTE_INTERNAL_DRUGS } from './packs/acute
 import { CHRONIC_MENTAL_COMBINATIONS, CHRONIC_MENTAL_DRUGS } from './packs/chronicMental'
 import { HIV_INFECTIOUS_COMBINATIONS, HIV_INFECTIOUS_DRUGS } from './packs/hivInfectious'
 import { ISP_CHILE_COMBINATIONS, ISP_CHILE_DRUGS } from './packs/ispCatalog'
+import { PSYCHIATRY_GERIATRICS_DRUGS } from './packs/psychiatryGeriatrics'
 import {
   CORE_CONDITION_RULES,
   CORE_DUPLICATION_EXCEPTIONS,
@@ -46,11 +47,12 @@ function mergeCombinationsWithIsp(
 }
 
 const BASE_CORE_CATALOG: KnowledgeCatalog = {
-  version: '2.0.0-core',
+  version: '3.0.0-core',
   drugs: [
     ...HIV_INFECTIOUS_DRUGS,
     ...ACUTE_INTERNAL_DRUGS,
     ...CHRONIC_MENTAL_DRUGS,
+    ...PSYCHIATRY_GERIATRICS_DRUGS,
   ],
   combinations: [
     ...HIV_INFECTIOUS_COMBINATIONS,

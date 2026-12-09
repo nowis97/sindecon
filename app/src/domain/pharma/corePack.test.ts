@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { mergeCatalogWithIngested, createCatalogIndex } from './catalog'
 import { CORE_PHARMA_CATALOG, createCoreCatalogIndex } from './corePack'
 import { evaluatePatientRegimen } from './engine'
+import { ACUTE_INTERNAL_DRUGS } from './packs/acuteInternal'
+import { CHRONIC_MENTAL_DRUGS } from './packs/chronicMental'
+import { HIV_INFECTIOUS_DRUGS } from './packs/hivInfectious'
+import { PSYCHIATRY_GERIATRICS_DRUGS } from './packs/psychiatryGeriatrics'
 import { resolveMedications } from './resolver'
 import type { DrugEntry } from './types'
 
@@ -41,9 +45,15 @@ describe('CORE_PHARMA_CATALOG', () => {
         'ssri',
         'sulfonylureas',
         'systemic-corticosteroids',
+        'vkas',
+        'beta-blockers',
+        'non-dhp-ccb',
+        'benzodiazepines',
+        'antipsychotics',
+        'gabapentinoids',
       ]),
     )
-    expect(CORE_PHARMA_CATALOG.version).toBe('2.0.0-core')
+    expect(CORE_PHARMA_CATALOG.version).toBe('3.0.0-core')
     expect(CORE_PHARMA_CATALOG.drugs.length).toBeGreaterThanOrEqual(65)
     expect(CORE_PHARMA_CATALOG.combinations.length).toBeGreaterThanOrEqual(10)
     expect(CORE_PHARMA_CATALOG.duplicationExceptions.length).toBeGreaterThanOrEqual(2)
@@ -348,5 +358,334 @@ describe('CORE_PHARMA_CATALOG', () => {
         'hidroclorotiazida',
       ]),
     )
+  })
+
+  it('expone los 24 fármacos curados de psiquiatría, geriatría y neurología con ATC y perfiles clínicos', () => {
+    expect(PSYCHIATRY_GERIATRICS_DRUGS.length).toBe(24)
+    expect(new Set(PSYCHIATRY_GERIATRICS_DRUGS.map((d) => d.id)).size).toBe(24)
+    for (const drug of PSYCHIATRY_GERIATRICS_DRUGS) {
+      expect(drug.atcCodes.length).toBeGreaterThan(0)
+      expect(drug.indications.length).toBeGreaterThan(0)
+      expect(drug.provenance.source).toBe('core')
+      expect(drug.coverage.hasCypProfile).toBe(true)
+      expect(drug.coverage.hasStructuredIndications).toBe(true)
+    }
+  })
+
+  it('amplía acuteInternal (25) y hivInfectious (8) con anticoagulantes, ARA-II, BB, BCC, AINEs y antimicrobianos clave en Chile', () => {
+    const expectedAcuteIds = [
+      'acenocumarol',
+      'valsartan',
+      'candesartan',
+      'irbesartan',
+      'olmesartan',
+      'telmisartan',
+      'carvedilol',
+      'bisoprolol',
+      'propranolol',
+      'diltiazem',
+      'verapamilo',
+      'nifedipino',
+      'ezetimiba',
+      'indapamida',
+      'celecoxib',
+      'etoricoxib',
+      'meloxicam',
+      'ketoprofeno',
+      'metamizol',
+      'codeina',
+      'esomeprazol',
+      'lansoprazol',
+      'domperidona',
+      'ondansetron',
+      'metoclopramida',
+    ] as const
+    const expectedHivIds = [
+      'voriconazol',
+      'ketoconazol',
+      'moxifloxacino',
+      'doxiciclina',
+      'cloxacilina',
+      'ceftriaxona',
+      'meropenem',
+      'vancomicina',
+    ] as const
+
+    const acuteById = new Map(ACUTE_INTERNAL_DRUGS.map((d) => [d.id, d]))
+    const hivById = new Map(HIV_INFECTIOUS_DRUGS.map((d) => [d.id, d]))
+
+    for (const id of expectedAcuteIds) {
+      const drug = acuteById.get(id)
+      expect(drug).toBeDefined()
+      expect(drug?.atcCodes.length).toBeGreaterThan(0)
+      expect(drug?.indications.length).toBeGreaterThan(0)
+      expect(drug?.provenance.source).toBe('core')
+      expect(drug?.coverage.hasCypProfile).toBe(true)
+      expect(drug?.coverage.hasStructuredIndications).toBe(true)
+    }
+
+    for (const id of expectedHivIds) {
+      const drug = hivById.get(id)
+      expect(drug).toBeDefined()
+      expect(drug?.atcCodes.length).toBeGreaterThan(0)
+      expect(drug?.indications.length).toBeGreaterThan(0)
+      expect(drug?.provenance.source).toBe('core')
+      expect(drug?.coverage.hasCypProfile).toBe(true)
+      expect(drug?.coverage.hasStructuredIndications).toBe(true)
+    }
+
+    const allCuratedIds = [
+      ...ACUTE_INTERNAL_DRUGS.map((d) => d.id),
+      ...HIV_INFECTIOUS_DRUGS.map((d) => d.id),
+      ...CHRONIC_MENTAL_DRUGS.map((d) => d.id),
+      ...PSYCHIATRY_GERIATRICS_DRUGS.map((d) => d.id),
+    ]
+    expect(new Set(allCuratedIds).size).toBe(allCuratedIds.length)
+  })
+
+  it('ensambla Core Pack v3 con PSYCHIATRY_GERIATRICS_DRUGS, limpia variantes ISP y cubre códigos WHO ATC de 5.º nivel', () => {
+    const index = createCoreCatalogIndex()
+
+    expect(CORE_PHARMA_CATALOG.version).toBe('3.0.0-core')
+    expect(CORE_PHARMA_CATALOG.drugs.length).toBeGreaterThanOrEqual(275)
+
+    // Variantes duplicadas ISP eliminadas/fusionadas
+    expect(index.drugsById.has('amitriptina')).toBe(false)
+    expect(index.drugsById.has('trimebutino')).toBe(false)
+
+    // Fármacos ISP-only con códigos WHO ATC de 5.º nivel verificados
+    expect(index.drugsById.get('bicalutamida')?.atcCodes).toContain('L02BB03')
+    expect(index.drugsById.get('imatinib')?.atcCodes).toContain('L01EA01')
+    expect(index.drugsById.get('tamsulosina')?.atcCodes).toContain('G04CA02')
+    expect(index.drugsById.get('amidotrizoato')?.atcCodes).toContain('V08AA01')
+    expect(index.drugsById.get('ioversol')?.atcCodes).toContain('V08AB07')
+    expect(index.drugsById.get('gadoversetamida')?.atcCodes).toContain('V08CA06')
+    expect(index.drugsById.get('aminoacidos')?.atcCodes).toContain('B05BA01')
+    expect(index.drugsById.get('trimebutina')?.atcCodes).toContain('A03AA05')
+
+    // Resolución de variantes hacia entradas canónicas
+    const variantResolution = resolveMedications(['Trimebutino', 'Amitriptina'], index)
+    expect(variantResolution.unresolved).toEqual([])
+    expect(variantResolution.ambiguous).toEqual([])
+    expect(variantResolution.resolved.map((r) => r.medication.drugId)).toEqual([
+      'trimebutina',
+      'amitriptilina',
+    ])
+    expect(index.drugsById.get('amitriptilina')?.provenance.source).toBe('core')
+
+    // PSYCHIATRY_GERIATRICS_DRUGS ensamblado en CORE_PHARMA_CATALOG con condiciones v3
+    for (const drug of PSYCHIATRY_GERIATRICS_DRUGS) {
+      const assembled = index.drugsById.get(drug.id)
+      expect(assembled?.provenance.source).toBe('core')
+      expect(assembled?.coverage.hasCypProfile).toBe(true)
+      expect(assembled?.coverage.hasStructuredIndications).toBe(true)
+    }
+    for (const id of ['donepezilo', 'memantina', 'rivastigmina']) {
+      expect(index.drugsById.get(id)?.indications.some((i) => i.conditionCode === 'dementia')).toBe(
+        true,
+      )
+    }
+    for (const id of ['alprazolam', 'diazepam', 'zolpidem', 'zopiclona']) {
+      expect(index.drugsById.get(id)?.indications.some((i) => i.conditionCode === 'anxiety')).toBe(
+        true,
+      )
+    }
+
+    // Todos los códigos ATC siguen formato WHO ATC de 5.º nivel y solo los coadyuvantes sin ATC estándar quedan vacíos
+    const allowedWithoutAtc = new Set([
+      'benserazida',
+      'cilastatina',
+      'gestodeno',
+      'l-alanina',
+      'l-glutamina',
+      'meglumina',
+    ])
+    for (const drug of CORE_PHARMA_CATALOG.drugs) {
+      if (drug.atcCodes.length === 0) {
+        expect(allowedWithoutAtc.has(drug.id)).toBe(true)
+      } else {
+        for (const code of drug.atcCodes) {
+          expect(code).toMatch(/^[A-Z]\d{2}[A-Z]{2}\d{2}$/)
+        }
+      }
+    }
+  })
+
+  it('evalúa escenarios chilenos Core Pack v3: acenocumarol, clozapina, QT, carvedilol+diltiazem y gabapentinoides', () => {
+    const index = createCoreCatalogIndex()
+
+    // 1. Acebron (Acenocumarol) + Celecoxib + embarazo -> B01AA cubre Acenocumarol en DDI y teratogenicidad
+    const vka = resolveMedications(['Acebron', 'Celecoxib'], index)
+    expect(vka.unresolved).toEqual([])
+    const vkaReport = evaluatePatientRegimen(
+      {
+        conditions: ['atrial_fibrillation', 'pain'],
+        clinicalFlags: { pregnant: true, eGfr: 45 },
+        medications: vka.resolved.map((r) => r.medication),
+      },
+      index,
+    )
+    expect(vkaReport.alerts.some((a) => a.id === 'ddi-warfarin-nsaid')).toBe(true)
+    expect(vkaReport.alerts.some((a) => a.id === 'pregnancy-warfarin-teratogenic')).toBe(true)
+    expect(vkaReport.alerts.some((a) => a.id === 'stopp-nsaid-ckd')).toBe(true)
+
+    // 2. Clozapina + Ciprofloxacino (inhibición CYP1A2 crítica)
+    const clz = resolveMedications(['Clozapina', 'Ciprofloxacino'], index)
+    const clzReport = evaluatePatientRegimen(
+      { conditions: ['psychosis', 'uti'], clinicalFlags: {}, medications: clz.resolved.map((r) => r.medication) },
+      index,
+    )
+    expect(clzReport.alerts.some((a) => a.id === 'ddi-clozapine-ciprofloxacin')).toBe(true)
+
+    // 3. Carvedilol + Diltiazem (C07A + C08D)
+    const bb = resolveMedications(['Carvedilol', 'Diltiazem'], index)
+    const bbReport = evaluatePatientRegimen(
+      { conditions: ['htn'], clinicalFlags: {}, medications: bb.resolved.map((r) => r.medication) },
+      index,
+    )
+    expect(bbReport.alerts.some((a) => a.id === 'ddi-bb-non-dhp-ccb')).toBe(true)
+
+    // 4. Escitalopram + Ondansetrón + QTc elevado -> riesgo aditivo QT
+    const qt = resolveMedications(['Escitalopram', 'Ondansetrón'], index)
+    const qtReport = evaluatePatientRegimen(
+      { conditions: ['depression'], clinicalFlags: { qtcMs: 495 }, medications: qt.resolved.map((r) => r.medication) },
+      index,
+    )
+    expect(qtReport.alerts.some((a) => a.id === 'qt-prolongation-risk')).toBe(true)
+
+    // 5. Pregabalina (Plenica) + Gabapentina -> duplicidad N02BF; Valproato + Levetiracetam -> sin falsa duplicidad
+    const gaba = resolveMedications(['Plenica', 'Gabapentina'], index)
+    const gabaReport = evaluatePatientRegimen(
+      { conditions: ['neuropathic_pain'], clinicalFlags: {}, medications: gaba.resolved.map((r) => r.medication) },
+      index,
+    )
+    expect(gabaReport.polypharmacySummary.duplicateAtcGroups).toContain('Gabapentinoides')
+
+    const aed = resolveMedications(['Valproato', 'Levetiracetam'], index)
+    const aedReport = evaluatePatientRegimen(
+      { conditions: ['epilepsy'], clinicalFlags: {}, medications: aed.resolved.map((r) => r.medication) },
+      index,
+    )
+    expect(aedReport.polypharmacySummary.duplicateAtcGroups).toEqual([])
+  })
+
+  it('evalúa reglas clínicas v3 adicionales (IBP/clopidogrel, opioides, SNRI, voriconazol, domperidona, Beers y duplicidades v3)', () => {
+    const index = createCoreCatalogIndex()
+    const run = (
+      queries: string[],
+      conditions: string[],
+      clinicalFlags: Parameters<typeof evaluatePatientRegimen>[0]['clinicalFlags'] = {},
+    ) => {
+      const res = resolveMedications(queries, index)
+      expect(res.unresolved).toEqual([])
+      expect(res.ambiguous).toEqual([])
+      return evaluatePatientRegimen(
+        { conditions, clinicalFlags, medications: res.resolved.map((r) => r.medication) },
+        index,
+      )
+    }
+
+    // B01AA cubre Acenocumarol en todas las reglas VKA
+    const acenoMulti = run(['Acebron', 'Cotrimoxazol', 'Amiodarona', 'AAS', 'Fluconazol', 'Metronidazol'], ['atrial_fibrillation'])
+    for (const ruleId of [
+      'ddi-warfarin-cotrimoxazole',
+      'ddi-warfarin-amiodarone',
+      'ddi-warfarin-aspirin',
+      'ddi-warfarin-azoles',
+      'ddi-warfarin-metronidazole',
+    ]) {
+      expect(acenoMulti.alerts.some((a) => a.id === ruleId)).toBe(true)
+    }
+
+    // Clopidogrel + Esomeprazol
+    expect(run(['Clopidogrel', 'Esomeprazol'], ['acs', 'gerd']).alerts.some((a) => a.id === 'ddi-clopidogrel-esomeprazole')).toBe(true)
+
+    // Opioide + Benzodiacepina y Opioide + Gabapentinoide
+    expect(run(['Tramadol', 'Alprazolam'], ['pain', 'anxiety']).alerts.some((a) => a.id === 'ddi-opioid-benzo')).toBe(true)
+    expect(run(['Tramadol', 'Clonazepam'], ['pain', 'epilepsy']).alerts.some((a) => a.id === 'ddi-opioid-clonazepam')).toBe(true)
+    expect(run(['Tramadol', 'Pregabalina'], ['pain', 'neuropathic_pain']).alerts.some((a) => a.id === 'ddi-opioid-gabapentinoid')).toBe(true)
+
+    // Tramadol + Venlafaxina (SNRI) sin duplicar sobre ISRS
+    expect(run(['Tramadol', 'Venlafaxina'], ['pain', 'depression']).alerts.some((a) => a.id === 'ddi-tramadol-snri')).toBe(true)
+    const tramadolSsriAlerts = run(['Tramadol', 'Escitalopram'], ['pain', 'depression']).alerts.filter((a) =>
+      a.id.startsWith('ddi-tramadol-'),
+    )
+    expect(tramadolSsriAlerts.map((a) => a.id)).toEqual(['ddi-tramadol-ssri'])
+
+    // Voriconazol + sustratos CYP3A4 críticos (Tacrolimus L04AD y Simvastatina)
+    const voriTac = run(['Voriconazol', 'Tacrolimús'], ['mycosis'])
+    expect(voriTac.alerts.some((a) => a.id === 'ddi-voriconazole-cyp3a4-substrates')).toBe(true)
+    expect(run(['Voriconazol', 'Simvastatina'], ['mycosis', 'dyslipidemia']).alerts.some((a) => a.id === 'ddi-voriconazole-simvastatin')).toBe(true)
+
+    // Domperidona + Claritromicina (CYP3A4 + QT), Domperidona con QTc >= 470, Metoclopramida/Clonazepam/Z-drugs en >= 65
+    const dompClari = run(['Domperidona', 'Claritromicina'], ['gerd', 'respiratory_infection'])
+    expect(dompClari.alerts.find((a) => a.id === 'ddi-domperidone-cyp3a4-qt')?.severity).toBe('critical')
+    expect(dompClari.alerts.some((a) => a.id.startsWith('cyp-inh-CYP3A4-'))).toBe(false)
+
+    const elderlyGeri = run(['Domperidona', 'Metoclopramida', 'Clonazepam', 'Zolpidem'], ['gerd', 'anxiety'], {
+      ageYears: 72,
+      qtcMs: 475,
+    })
+    expect(elderlyGeri.alerts.some((a) => a.id === 'qt-domperidone-prolonged-qtc')).toBe(true)
+    expect(elderlyGeri.alerts.some((a) => a.id === 'elderly-domperidone-cardiac-risk')).toBe(true)
+    expect(elderlyGeri.alerts.some((a) => a.id === 'beers-metoclopramide-elderly')).toBe(true)
+    expect(elderlyGeri.alerts.some((a) => a.id === 'beers-clonazepam-elderly')).toBe(true)
+    expect(elderlyGeri.alerts.some((a) => a.id === 'beers-z-drugs-elderly')).toBe(true)
+
+    // Duplicidades v3 (clonazepam+alprazolam, carvedilol+bisoprolol, diltiazem+verapamilo, acenocumarol+warfarina, risperidona+olanzapina)
+    expect(run(['Clonazepam', 'Alprazolam'], ['anxiety']).polypharmacySummary.duplicateAtcGroups).toContain('Benzodiacepinas')
+    expect(run(['Carvedilol', 'Bisoprolol'], ['hf']).polypharmacySummary.duplicateAtcGroups).toContain('Betabloqueadores')
+    expect(run(['Diltiazem', 'Verapamilo'], ['htn']).polypharmacySummary.duplicateAtcGroups).toContain(
+      'Bloqueadores de canales de calcio no dihidropiridínicos',
+    )
+    expect(run(['Acenocumarol', 'Warfarina'], ['atrial_fibrillation']).polypharmacySummary.duplicateAtcGroups).toContain(
+      'Antagonistas de la Vitamina K (AVK)',
+    )
+    expect(run(['Risperidona', 'Olanzapina'], ['psychosis']).polypharmacySummary.duplicateAtcGroups).toContain('Antipsicóticos')
+
+    // Combinaciones válidas sin falsa duplicidad: Escitalopram + Mirtazapina; Carvedilol + Amlodipino
+    expect(run(['Escitalopram', 'Mirtazapina'], ['depression']).polypharmacySummary.duplicateAtcGroups).toEqual([])
+    expect(run(['Carvedilol', 'Amlodipino'], ['htn']).polypharmacySummary.duplicateAtcGroups).toEqual([])
+  })
+
+  it('mantiene monographText undefined en Core sin ficha y corrige telmisartán PGP, codeína+N05CD, ácido zoledrónico y ansiedad en ISRS/clonazepam', () => {
+    const index = createCoreCatalogIndex()
+
+    // Ningún fármaco base fusionado con ISP debe arrastrar monographText vacío
+    for (const drug of CORE_PHARMA_CATALOG.drugs) {
+      expect(drug.monographText).toBeUndefined()
+    }
+
+    // Ácido Zoledrónico corrige INN manteniendo sinonimia con typo previo
+    expect(index.drugsById.get('acido-zoledronico')?.inn).toBe('Ácido Zoledrónico')
+    const zol = resolveMedications(['Ácido Zolendrónico'], index)
+    expect(zol.resolved.map((r) => r.medication.drugId)).toEqual(['acido-zoledronico'])
+
+    // Telmisartán sin falsos positivos de PGP con inhibidores PGP
+    const telm = resolveMedications(['Telmisartán', 'Diltiazem'], index)
+    const telmReport = evaluatePatientRegimen(
+      { conditions: ['htn'], clinicalFlags: {}, medications: telm.resolved.map((r) => r.medication) },
+      index,
+    )
+    expect(telmReport.alerts.some((a) => a.id.startsWith('cyp-inh-PGP'))).toBe(false)
+
+    // Codeína + benzodiacepina hipnótica N05CD (Midazolam)
+    const codMid = resolveMedications(['Codeína', 'Midazolam'], index)
+    const codMidReport = evaluatePatientRegimen(
+      { conditions: ['pain', 'sedation'], clinicalFlags: {}, medications: codMid.resolved.map((r) => r.medication) },
+      index,
+    )
+    expect(codMidReport.alerts.some((a) => a.id === 'ddi-codeine-bzd-hypnotic')).toBe(true)
+
+    // Ansiedad cubierta en escitalopram, citalopram, paroxetina, venlafaxina, sertralina y clonazepam
+    const anxietyDrugs = ['Escitalopram', 'Citalopram', 'Paroxetina', 'Venlafaxina', 'Sertralina', 'Clonazepam']
+    for (const name of anxietyDrugs) {
+      const res = resolveMedications([name], index)
+      const rep = evaluatePatientRegimen(
+        { conditions: ['anxiety'], clinicalFlags: {}, medications: res.resolved.map((r) => r.medication) },
+        index,
+      )
+      expect(rep.alerts.some((a) => a.category === 'indication_gap')).toBe(false)
+    }
   })
 })

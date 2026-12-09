@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react'
 import {
+  classifyDrugCoverage,
   resolveMedications,
   splitPastedMedicationText,
   suggestClosestMedications,
@@ -255,8 +256,17 @@ export function PharmaMedicationPicker({
                   : item.matchedBy === 'id'
                     ? (drug?.inn ?? item.medication.sourceLabel ?? item.medication.drugId)
                     : (item.medication.sourceLabel ?? drug?.inn ?? item.medication.drugId)
-              const hasMonograph = Boolean(drug?.monographText || drug?.provenance.referenceUrl)
+              const hasMonograph = Boolean(
+                drug?.monographText?.indications ||
+                  drug?.monographText?.posology ||
+                  drug?.monographText?.contraindications ||
+                  drug?.monographText?.interactions ||
+                  drug?.provenance.referenceUrl,
+              )
               const isSelectedMonograph = selectedMonographDrugId === item.medication.drugId
+              const coverageTier = drug ? classifyDrugCoverage(drug) : 'name_only'
+              const lookupTarget = drug?.inn ?? chipLabel
+              const isChipLookingUp = lookingUpQuery === lookupTarget
 
               return (
                 <li
@@ -264,6 +274,21 @@ export function PharmaMedicationPicker({
                   className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ch-accent-soft)] px-2.5 py-1 text-xs text-[var(--ch-accent)]"
                 >
                   <span>{chipLabel}</span>
+                  {coverageTier !== 'full' && (
+                    <span
+                      data-testid={`pharma-chip-tier-${item.medication.drugId}`}
+                      title={
+                        coverageTier === 'atc_only'
+                          ? 'Cobertura parcial por clase WHO ATC'
+                          : onLookupOnline && !hasMonograph
+                            ? 'Solo catálogo nominal ISP; usa Buscar ficha para enriquecer'
+                            : 'Solo catálogo nominal ISP'
+                      }
+                      className="rounded bg-[var(--ch-bg-primary)] px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--ch-text-muted)]"
+                    >
+                      {coverageTier === 'atc_only' ? 'ATC' : 'ISP'}
+                    </span>
+                  )}
                   {onSelectMonograph && hasMonograph && (
                     <button
                       type="button"
@@ -273,7 +298,21 @@ export function PharmaMedicationPicker({
                       title="Ver ficha / monografía"
                       className="cursor-pointer hover:opacity-75"
                     >
-                      <BookOpenText className="h-3 w-3" />
+                      <BookOpenText className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  )}
+                  {onLookupOnline && !hasMonograph && (
+                    <button
+                      type="button"
+                      disabled={Boolean(lookingUpQuery)}
+                      aria-busy={isChipLookingUp || undefined}
+                      onClick={() => onLookupOnline(lookupTarget)}
+                      aria-label={`Buscar ficha de ${chipLabel}`}
+                      data-testid={`pharma-chip-lookup-${item.medication.drugId}`}
+                      title="Buscar ficha clínica online (CIMA / RxNorm / FDA)"
+                      className="cursor-pointer hover:opacity-75 disabled:opacity-50"
+                    >
+                      <Globe className={`h-3 w-3 ${isChipLookingUp ? 'animate-pulse' : ''}`} aria-hidden="true" />
                     </button>
                   )}
                   <button
@@ -282,7 +321,7 @@ export function PharmaMedicationPicker({
                     aria-label={`Quitar ${chipLabel}`}
                     className="cursor-pointer hover:opacity-70"
                   >
-                    <X className="h-3 w-3" />
+                    <X className="h-3 w-3" aria-hidden="true" />
                   </button>
                 </li>
               )

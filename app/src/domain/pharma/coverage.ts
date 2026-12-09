@@ -6,6 +6,21 @@ import type {
   PatientContext,
 } from './types'
 
+export type DrugCoverageTier = 'full' | 'atc_only' | 'name_only'
+
+/**
+ * Clasifica el nivel de cobertura clínica de un fármaco del catálogo.
+ */
+export function classifyDrugCoverage(drug: DrugEntry): DrugCoverageTier {
+  if (drug.coverage.hasCypProfile && drug.coverage.hasStructuredIndications) {
+    return 'full'
+  }
+  if (drug.atcCodes.length > 0) {
+    return 'atc_only'
+  }
+  return 'name_only'
+}
+
 export type MissingFlag =
   | 'ageYears'
   | 'eGfr'

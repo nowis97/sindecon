@@ -166,4 +166,126 @@ describe('pharma catalog', () => {
     expect(warfarin2.monographText?.posology).toBe('Dosis ajustada por INR')
     expect(warfarin2.provenance.source).toBe('rxclass')
   })
+
+  it('preserva referenceUrl entrante al enriquecer un fármaco core sin referenceUrl previo', () => {
+    const coreEntry: DrugEntry = {
+      id: 'atorvastatina',
+      inn: 'Atorvastatina',
+      atcCodes: ['C10AA05'],
+      synonyms: ['Lipitor'],
+      cypRoles: [{ enzyme: 'CYP3A4', role: 'sensitive_substrate' }],
+      acbScore: 0,
+      indications: [{ conditionCode: 'dyslipidemia', label: 'Dislipidemia', firstLine: true }],
+      coverage: { hasStructuredIndications: true, hasCypProfile: true },
+      provenance: { source: 'core' },
+    }
+    const cimaEntry: DrugEntry = {
+      ...coreEntry,
+      synonyms: ['Zarator'],
+      monographText: { indications: 'Hipercolesterolemia' },
+      provenance: {
+        source: 'cima',
+        fetchedAt: '2026-12-08T12:00:00.000Z',
+        referenceUrl: 'https://cima.aemps.es/cima/publico/detalle.html?nregistro=12345',
+      },
+    }
+
+    const merged = mergeCatalogWithIngested(
+      {
+        version: 'test',
+        drugs: [coreEntry],
+        combinations: [],
+        pairRules: [],
+        conditionRules: [],
+        startRules: [],
+        duplicationGroups: [],
+        duplicationExceptions: [],
+      },
+      [cimaEntry],
+    )
+
+    const updated = merged.drugs[0]
+    expect(updated.provenance.source).toBe('core')
+    expect(updated.provenance.referenceUrl).toBe(
+      'https://cima.aemps.es/cima/publico/detalle.html?nregistro=12345',
+    )
+    expect(updated.monographText?.indications).toBe('Hipercolesterolemia')
+  })
+
+  it('deja monographText como undefined cuando ninguna entrada tiene texto y respeta referenceUrl existente', () => {
+    const coreWithoutMonograph: DrugEntry = {
+      id: 'atorvastatina',
+      inn: 'Atorvastatina',
+      atcCodes: ['C10AA05'],
+      synonyms: ['Lipitor'],
+      cypRoles: [{ enzyme: 'CYP3A4', role: 'sensitive_substrate' }],
+      acbScore: 0,
+      indications: [{ conditionCode: 'dyslipidemia', label: 'Dislipidemia', firstLine: true }],
+      coverage: { hasStructuredIndications: true, hasCypProfile: true },
+      provenance: {
+        source: 'core',
+        referenceUrl: 'https://existing.example.org/atorvastatina',
+      },
+    }
+    const ispWithoutMonograph: DrugEntry = {
+      id: 'atorvastatina',
+      inn: 'Atorvastatina',
+      atcCodes: ['C10AA05'],
+      synonyms: ['Atorvastatina 20 mg'],
+      cypRoles: [],
+      acbScore: 0,
+      indications: [],
+      monographText: { indications: '   ', posology: '' },
+      coverage: { hasStructuredIndications: false, hasCypProfile: false },
+      provenance: {
+        source: 'isp_cens',
+        referenceUrl: 'https://incoming.example.org/atorvastatina',
+      },
+    }
+
+    const merged = mergeCatalogWithIngested(
+      {
+        version: 'test',
+        drugs: [coreWithoutMonograph],
+        combinations: [],
+        pairRules: [],
+        conditionRules: [],
+        startRules: [],
+        duplicationGroups: [],
+        duplicationExceptions: [],
+      },
+      [ispWithoutMonograph],
+    )
+
+    expect(merged.drugs[0].monographText).toBeUndefined()
+    expect(merged.drugs[0].provenance.referenceUrl).toBe(
+      'https://existing.example.org/atorvastatina',
+    )
+
+    const nonCoreBase: DrugEntry = {
+      ...ispWithoutMonograph,
+      id: 'bicalutamida',
+      inn: 'Bicalutamida',
+      monographText: undefined,
+    }
+    const nonCoreIncoming: DrugEntry = {
+      ...nonCoreBase,
+      synonyms: ['Casodex'],
+      monographText: { indications: '  ' },
+    }
+    const nonCoreMerged = mergeCatalogWithIngested(
+      {
+        version: 'test',
+        drugs: [nonCoreBase],
+        combinations: [],
+        pairRules: [],
+        conditionRules: [],
+        startRules: [],
+        duplicationGroups: [],
+        duplicationExceptions: [],
+      },
+      [nonCoreIncoming],
+    )
+    expect(nonCoreMerged.drugs[0].monographText).toBeUndefined()
+  })
 })

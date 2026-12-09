@@ -53,7 +53,9 @@ export {
 } from './ingestor'
 
 export {
+  classifyDrugCoverage,
   describeUncoveredRules,
+  type DrugCoverageTier,
   type MissingFlag,
   type UncoveredRule,
 } from './coverage'
