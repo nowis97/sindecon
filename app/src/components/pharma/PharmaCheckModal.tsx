@@ -153,6 +153,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
   const [selectedMonographDrugId, setSelectedMonographDrugId] = useState<string | null>(null)
   const [lookingUpQuery, setLookingUpQuery] = useState<string | null>(null)
   const [lookupNotice, setLookupNotice] = useState<string | null>(null)
+  const [isLoadingCatalog, setIsLoadingCatalog] = useState(true)
   const [summaryCopied, setSummaryCopied] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -167,6 +168,9 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
       })
       .catch(() => {
         // Entorno sin IndexedDB o modo restringido: opera sin caché externa sobre Core Pack
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingCatalog(false)
       })
 
     return () => {
@@ -287,9 +291,13 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
     try {
       const store = createDexiePharmaCatalogStore()
       await store.clearCache()
-      setCatalogIndex(CORE_CATALOG_INDEX)
-      setCachedCount({ drugs: 0, combinations: 0 })
       setSelectedMonographDrugId(null)
+      try {
+        await refreshMergedCatalog()
+      } catch {
+        setCatalogIndex(CORE_CATALOG_INDEX)
+        setCachedCount({ drugs: 0, combinations: 0 })
+      }
       setLookupNotice('Caché farmacológica local limpiada.')
     } catch {
       setLookupNotice('No se pudo limpiar la caché local.')
@@ -393,6 +401,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
             lookupNotice={lookupNotice}
             cachedCount={cachedCount}
             onClearCache={() => void handleClearCache()}
+            isLoadingCatalog={isLoadingCatalog}
           />
 
           {selectedMonographDrug && (

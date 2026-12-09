@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Info, OctagonAlert, ShieldAlert } from 'lucide-react'
+import { summarizeDeprescribing } from '../../domain/pharma'
 import type {
   AlertSeverity,
   CatalogIndex,
@@ -98,6 +99,11 @@ export function PharmaReportPanel({
     }))
   }, [report])
 
+  const deprescribing = useMemo(
+    () => (report ? summarizeDeprescribing(report) : null),
+    [report],
+  )
+
   const uncoveredByFlag = useMemo(() => {
     const byFlag = new Map<
       MissingFlag,
@@ -172,6 +178,33 @@ export function PharmaReportPanel({
           </span>
         ))}
       </div>
+
+      {deprescribing?.hasOpportunities && (
+        <div
+          className="rounded-xl border border-[var(--cl-warn-border)] bg-[var(--cl-warn-soft)] p-3"
+          data-testid="pharma-deprescribing-summary"
+        >
+          <h4 className="text-xs font-bold text-[var(--cl-warn)]">
+            Oportunidades de desprescripción
+          </h4>
+          <p className="mt-1 text-[11px] text-[var(--ch-text-secondary)]">
+            {[
+              deprescribing.isPolypharmacy ? 'Polifarmacia activa (≥5 principios)' : null,
+              deprescribing.duplicateCount > 0
+                ? `${deprescribing.duplicateCount} ${deprescribing.duplicateCount === 1 ? 'duplicidad' : 'duplicidades'}`
+                : null,
+              deprescribing.beersStoppCount > 0
+                ? `${deprescribing.beersStoppCount} ${deprescribing.beersStoppCount === 1 ? 'criterio Beers/STOPP' : 'criterios Beers/STOPP'}`
+                : null,
+              deprescribing.acbTotalScore >= 2
+                ? `Carga ACB ${deprescribing.acbTotalScore}`
+                : null,
+            ]
+              .filter((part): part is string => Boolean(part))
+              .join(' · ')}
+          </p>
+        </div>
+      )}
 
       {(uncoveredByFlag.length > 0 || unresolvedQueries.length > 0 || report.coverageWarnings.length > 0) && (
         <div

@@ -237,6 +237,90 @@ describe('PharmaReportPanel Contract', () => {
     expect(html).toContain('Tenofovir disoproxil: Perfil CYP incompleto')
     expect(html).toContain('Tenofovir disoproxil (sin diagnóstico que coincida)')
     expect(html).not.toContain('tenofovir-disoproxil')
+    expect(html).not.toContain('data-testid="pharma-deprescribing-summary"')
+  })
+
+  it('renderiza pharma-deprescribing-summary cuando existen oportunidades de desprescripción y lo omite en esquema limpio', () => {
+    const deprescribingReport: EvaluationReport = {
+      alerts: [
+        {
+          id: 'exact-dup-simvastatina',
+          category: 'exact_duplication',
+          severity: 'high',
+          title: 'Duplicidad exacta',
+          involvedDrugIds: ['simvastatina'],
+          clinicalRisk: 'Doble exposición.',
+          recommendedAction: 'Dejar un solo registro.',
+          source: 'core',
+        },
+        {
+          id: 'beers-amitriptilina',
+          category: 'polypharmacy_criteria',
+          severity: 'high',
+          title: 'Criterio Beers: anticolinérgico en adulto mayor',
+          involvedDrugIds: ['amitriptilina'],
+          clinicalRisk: 'Riesgo de caídas y delirium.',
+          recommendedAction: 'Considerar alternativa.',
+          source: 'Beers 2023',
+        },
+      ],
+      polypharmacySummary: {
+        activeIngredientCount: 5,
+        isPolypharmacy: true,
+        isHyperPolypharmacy: false,
+        acbTotalScore: 3,
+        duplicateAtcGroups: ['Estatinas'],
+      },
+      indicationAudit: {
+        coveredDrugs: [],
+        drugsWithoutDocumentedIndication: [],
+        missingStartTherapies: [],
+      },
+      coverageWarnings: [],
+    }
+
+    const htmlWithOpportunities = renderToStaticMarkup(
+      createElement(PharmaReportPanel, {
+        catalogIndex,
+        report: deprescribingReport,
+        uncoveredRules: [],
+        unresolvedQueries: [],
+      }),
+    )
+
+    expect(htmlWithOpportunities).toContain('data-testid="pharma-deprescribing-summary"')
+    expect(htmlWithOpportunities).toContain('2 duplicidades')
+    expect(htmlWithOpportunities).toContain('1 criterio Beers/STOPP')
+    expect(htmlWithOpportunities).toContain('ACB 3')
+    expect(htmlWithOpportunities).toContain('Polifarmacia')
+
+    const cleanReport: EvaluationReport = {
+      alerts: [],
+      polypharmacySummary: {
+        activeIngredientCount: 2,
+        isPolypharmacy: false,
+        isHyperPolypharmacy: false,
+        acbTotalScore: 1,
+        duplicateAtcGroups: [],
+      },
+      indicationAudit: {
+        coveredDrugs: [],
+        drugsWithoutDocumentedIndication: [],
+        missingStartTherapies: [],
+      },
+      coverageWarnings: [],
+    }
+
+    const htmlClean = renderToStaticMarkup(
+      createElement(PharmaReportPanel, {
+        catalogIndex,
+        report: cleanReport,
+        uncoveredRules: [],
+        unresolvedQueries: [],
+      }),
+    )
+
+    expect(htmlClean).not.toContain('data-testid="pharma-deprescribing-summary"')
   })
 })
 
@@ -368,6 +452,111 @@ describe('PharmaMedicationPicker Contract', () => {
     expect(html).toContain('Ver ficha de Simvastatina')
     expect(html).not.toContain('data-testid="pharma-chip-lookup-losartan"')
     expect(html).toContain('Ver ficha de Losartán')
+  })
+
+  it('renderiza badge EXT para external_pack sin ATC, ISP para isp_cens sin ATC, pills Core/ATC en sugerencias e indicador de carga', () => {
+    const extNominalDrug: DrugEntry = {
+      id: 'zqvnom-ext',
+      inn: 'Zqvnom Ext',
+      atcCodes: [],
+      synonyms: [],
+      cypRoles: [],
+      acbScore: 0,
+      indications: [],
+      coverage: { hasStructuredIndications: false, hasCypProfile: false },
+      provenance: { source: 'external_pack' },
+    }
+    const extAtcDrug: DrugEntry = {
+      id: 'zqvatc-ext',
+      inn: 'Zqvatc Ext',
+      atcCodes: ['N05CF02'],
+      synonyms: [],
+      cypRoles: [],
+      acbScore: 0,
+      indications: [],
+      coverage: { hasStructuredIndications: false, hasCypProfile: false },
+      provenance: { source: 'external_pack' },
+    }
+    const ispNominalDrug: DrugEntry = {
+      id: 'zqvisp-nominal',
+      inn: 'Zqvisp Nominal',
+      atcCodes: [],
+      synonyms: [],
+      cypRoles: [],
+      acbScore: 0,
+      indications: [],
+      coverage: { hasStructuredIndications: false, hasCypProfile: false },
+      provenance: { source: 'isp_cens' },
+    }
+    const coreMatchDrug: DrugEntry = {
+      id: 'zqvcore-drug',
+      inn: 'Zqvcore Drug',
+      atcCodes: ['N02CC03'],
+      synonyms: [],
+      cypRoles: [{ enzyme: 'CYP1A2', role: 'substrate' }],
+      acbScore: 0,
+      indications: [{ conditionCode: 'migraine', label: 'Migraña', firstLine: true }],
+      coverage: { hasStructuredIndications: true, hasCypProfile: true },
+      provenance: { source: 'core' },
+    }
+
+    const index = createCatalogIndex(
+      mergeCatalogWithIngested(CORE_PHARMA_CATALOG, [
+        extNominalDrug,
+        extAtcDrug,
+        ispNominalDrug,
+        coreMatchDrug,
+      ]),
+    )
+    const resolution = resolveMedications(['Zqvnom Ext', 'Zqvisp Nominal'], index)
+
+    const htmlWithLookup = renderToStaticMarkup(
+      createElement(PharmaMedicationPicker, {
+        catalogIndex: index,
+        resolution,
+        initialQuery: 'zqv',
+        isLoadingCatalog: true,
+        onAddQueries: () => {},
+        onChooseAmbiguous: () => {},
+        onDiscardAmbiguous: () => {},
+        onEditUnresolved: () => {},
+        onRemoveResolved: () => {},
+        onLookupOnline: () => {},
+      }),
+    )
+
+    expect(htmlWithLookup).toContain('data-testid="pharma-chip-tier-zqvnom-ext"')
+    expect(htmlWithLookup).toContain('>EXT</span>')
+    expect(htmlWithLookup).toContain('Solo catálogo extendido; usa Buscar ficha para enriquecer')
+    expect(htmlWithLookup).toContain('data-testid="pharma-chip-tier-zqvisp-nominal"')
+    expect(htmlWithLookup).toContain('>ISP</span>')
+    expect(htmlWithLookup).toContain('Solo catálogo nominal ISP; usa Buscar ficha para enriquecer')
+
+    expect(htmlWithLookup).toContain('data-testid="pharma-suggestions"')
+    expect(htmlWithLookup).toContain('data-testid="pharma-suggestion-tier-zqvcore-drug"')
+    expect(htmlWithLookup).toContain('>Core</span>')
+    expect(htmlWithLookup).toContain('data-testid="pharma-suggestion-tier-zqvatc-ext"')
+    expect(htmlWithLookup).toContain('>ATC</span>')
+    expect(htmlWithLookup).not.toContain('data-testid="pharma-suggestion-tier-zqvnom-ext"')
+    expect(htmlWithLookup).not.toContain('data-testid="pharma-suggestion-tier-zqvisp-nominal"')
+
+    expect(htmlWithLookup).toContain('Cargando catálogo extendido…')
+
+    const htmlWithoutLookup = renderToStaticMarkup(
+      createElement(PharmaMedicationPicker, {
+        catalogIndex: index,
+        resolution,
+        isLoadingCatalog: false,
+        onAddQueries: () => {},
+        onChooseAmbiguous: () => {},
+        onDiscardAmbiguous: () => {},
+        onEditUnresolved: () => {},
+        onRemoveResolved: () => {},
+      }),
+    )
+
+    expect(htmlWithoutLookup).toContain('title="Solo catálogo extendido"')
+    expect(htmlWithoutLookup).not.toContain('Cargando catálogo extendido…')
   })
 })
 
