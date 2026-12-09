@@ -98,6 +98,18 @@ describe('EXTENDED_PHARMA_DRUGS', () => {
     }
     expect(collisions).toEqual([])
 
+    // Cero colisiones entre los nombres/sinónimos aportados por EXTENDED_PHARMA_DRUGS y combosByNormalizedName
+    const comboCollisions: string[] = []
+    for (const drug of EXTENDED_PHARMA_DRUGS) {
+      for (const name of [drug.inn, ...drug.synonyms]) {
+        const key = normalizePharmaText(name)
+        if (index.combosByNormalizedName.has(key)) {
+          comboCollisions.push(`${drug.id}:${key}`)
+        }
+      }
+    }
+    expect(comboCollisions).toEqual([])
+
     // Sin sinónimos cortos (<4) ni duplicados internos en EXTENDED_PHARMA_DRUGS
     for (const drug of EXTENDED_PHARMA_DRUGS) {
       const normalizedSet = new Set<string>()
@@ -108,5 +120,50 @@ describe('EXTENDED_PHARMA_DRUGS', () => {
         normalizedSet.add(norm)
       }
     }
+  })
+
+  it('filtra ruido botánico/cosmético OTC, separa meglumina de P01CB01 y consolida sales de magnesio', () => {
+    const merged = mergeCatalogWithIngested(CORE_PHARMA_CATALOG, EXTENDED_PHARMA_DRUGS)
+    const index = createCatalogIndex(merged)
+
+    // Important 1: glicerol no debe arrastrar ingredientes botánicos/cosméticos desde RxClass
+    const glicerolSyns = (index.drugsById.get('glicerol')?.synonyms ?? []).map(normalizePharmaText)
+    expect(glicerolSyns).not.toContain('honey')
+    expect(glicerolSyns).not.toContain('chamomile')
+    expect(glicerolSyns).not.toContain('tea tree oil')
+    expect(index.drugsByNormalizedName.has('honey')).toBe(false)
+    expect(index.drugsByNormalizedName.has('chamomile')).toBe(false)
+    expect(index.drugsByNormalizedName.has('tea tree oil')).toBe(false)
+
+    // Important 2: meglumina ISP (Conray) queda separada de antimoniato de meglumina (P01CB01 / Glucantime)
+    expect(index.drugsById.get('meglumina')?.atcCodes).toEqual([])
+    const glucantime = resolveMedications(['Glucantime'], index)
+    expect(glucantime.unresolved).toEqual([])
+    expect(glucantime.ambiguous).toEqual([])
+    expect(glucantime.resolved).toHaveLength(1)
+    const glucantimeId = glucantime.resolved[0].medication.drugId
+    expect(glucantimeId).not.toBe('meglumina')
+    expect(index.drugsById.get(glucantimeId)?.atcCodes).toContain('P01CB01')
+
+    // Important 3: variantes españolas consolidadas sin duplicados ni pérdida de sinónimo inglés
+    expect(index.drugsById.has('magnesio-oxido')).toBe(false)
+    expect(index.drugsById.has('magnesio-carbonato')).toBe(false)
+    expect(index.drugsById.has('magnesio-sulfato')).toBe(false)
+    const mgOxide = resolveMedications(['Oxido de magnesio', 'Magnesium oxide'], index)
+    expect(mgOxide.unresolved).toEqual([])
+    expect(mgOxide.ambiguous).toEqual([])
+    expect(mgOxide.resolved).toHaveLength(2)
+    expect(mgOxide.resolved[0].medication.drugId).toBe(mgOxide.resolved[1].medication.drugId)
+    expect(index.drugsById.get(mgOxide.resolved[0].medication.drugId)?.atcCodes).toEqual(
+      expect.arrayContaining(['A02AA02', 'A06AD02', 'A12CC10']),
+    )
+
+    // Important 4: marcas cosméticas/dentales/genéricas OTC y radicales químicos sueltos no indexados ni resueltos
+    const noisyQueries = ['Sensodyne', 'Colgate', 'Degree', 'Laxative', 'Benzyl', 'Ethyl']
+    for (const q of noisyQueries) {
+      expect(index.drugsByNormalizedName.has(normalizePharmaText(q))).toBe(false)
+    }
+    const noisyResult = resolveMedications(noisyQueries, index)
+    expect(noisyResult.resolved).toEqual([])
   })
 })

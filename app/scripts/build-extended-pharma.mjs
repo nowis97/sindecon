@@ -35,6 +35,22 @@ const STOP_WORDS = new Set([
   'inhalation', 'extended', 'release', 'delayed', 'coated', 'chewable', 'buffered',
   'enteric', 'dispersible', 'soluble', 'concentrate', 'concentrado', 'extract',
   'acid', 'acido', 'base', 'free', 'sugar', 'alcohol', 'mens', 'womens', 'baby',
+  'laxative', 'softener', 'stool', 'toothache', 'anticavity', 'antifungal',
+  'antibacterial', 'antiseptic', 'antacid', 'antiitch', 'hemorrhoid', 'hemorrhoidal',
+  'dandruff', 'wart', 'acne', 'eczema', 'rash', 'diaper', 'sunburn', 'heartburn',
+  'cough', 'mucus', 'decongestant', 'expectorant', 'gas', 'diarrhea', 'handwash',
+  'wipe', 'wipes', 'cleanser', 'moisturizer', 'hydrator', 'whitening', 'pronamel',
+  'sensodyne', 'colgate', 'crest', 'listerine', 'degree', 'lume', 'mando', 'secret',
+  'dove', 'aveeno', 'neutrogena', 'cerave', 'cetaphil', 'vaseline', 'chapstick',
+  'nivea', 'eucerin', 'purell', 'dial', 'soothing', 'turmeric', 'face', 'body',
+  'milk', 'palm', 'rinse', 'cavity', 'enamel', 'freshness', 'scented', 'unscented',
+  'fragrance', 'mineral', 'botanical', 'herbal', 'vitamin', 'skin', 'hair', 'nail',
+  'foot', 'athletes', 'itch', 'bite', 'sting', 'burn', 'wound', 'scar', 'wrinkle',
+  'aging', 'spf', 'sun', 'tan', 'lip', 'eye', 'ear', 'fiber', 'equalactin',
+  'sanitizing', 'sanitizer', 'lubricating', 'prolong', 'mint', 'bubblegum',
+  'strawberry', 'watermelon', 'spearmint', 'peppermint', 'wintergreen', 'cherry',
+  'berry', 'grape', 'orange', 'lemon', 'lime', 'vanilla', 'cinnamon', 'autobrush',
+  'brush', 'awake', 'sleep-aid', 'chewables',
 ])
 
 const STORE_BRAND_WORDS = new Set([
@@ -43,6 +59,33 @@ const STORE_BRAND_WORDS = new Set([
   'publix', 'kroger', 'safeway', 'albertsons', 'walmart', 'costco', 'amazon',
   'basic', 'healthmart', 'quality', 'choice', 'family', 'wellness', 'value',
   'premier', 'signature', 'rexall', 'foster', 'harris', 'wegmans', 'heb',
+])
+
+const INORGANIC_OR_RADICAL_WORDS = new Set([
+  'benzyl', 'bencilo', 'methyl', 'metilo', 'ethyl', 'etilo', 'propyl', 'propilo',
+  'isopropyl', 'isopropilo', 'butyl', 'butilo', 'dibutyl', 'dibutilo', 'amyl', 'amilo',
+  'isoamyl', 'isoamilo', 'cetyl', 'cetilo', 'stearyl', 'estearilo', 'phenyl', 'fenilo',
+  'nitric', 'nitrico', 'nitrous', 'nitroso', 'polystyrene', 'poliestireno',
+  'ammonium', 'amonio', 'aluminum', 'aluminium', 'aluminio', 'alumino',
+  'copper', 'cobre', 'silver', 'plata', 'gold', 'oro', 'zinc', 'iron', 'hierro',
+  'ferroso', 'ferrico', 'ferric', 'ferrous', 'calcium', 'calcio', 'magnesium',
+  'magnesio', 'sodium', 'sodio', 'potassium', 'potasio', 'barium', 'bario',
+  'bismuth', 'bismuto', 'strontium', 'estroncio', 'arsenic', 'arsenico',
+  'selenium', 'selenio', 'cadmium', 'cadmio', 'mercury', 'mercurio', 'sulfur',
+  'azufre', 'hydrogen', 'hidrogeno', 'oxygen', 'oxigeno', 'carbon', 'carbono',
+  'nitrogen', 'nitrogeno', 'chlorine', 'cloro', 'bromine', 'bromo', 'iodine',
+  'iodo', 'yodo', 'fluorine', 'fluor', 'tin', 'estano', 'stannous', 'stannic',
+  'lead', 'plomo', 'cobalt', 'cobalto', 'manganese', 'manganeso', 'chromium',
+  'cromo', 'nickel', 'niquel', 'antimony', 'antimonio', 'antimoniato', 'antimoniate',
+  'antimonate', 'meglumina', 'meglumine', 'cloruro', 'bromuro', 'ioduro', 'yoduro',
+  'fosfato', 'sulfato', 'acetato', 'citrato', 'gluconato', 'lactato', 'nitrato',
+  'maleato', 'tartrato', 'fumarato', 'succinato', 'carbonato', 'oxido', 'hidroxido',
+  'benzoato', 'salicilato', 'acetonido', 'chloride', 'bromide', 'iodide',
+  'phosphate', 'sulfate', 'acetate', 'citrate', 'gluconate', 'lactate', 'nitrate',
+  'maleate', 'tartrate', 'fumarate', 'succinate', 'carbonate', 'oxide', 'hydroxide',
+  'benzoate', 'salicylate', 'acetonide',
+  'lithium', 'litio', 'acetic', 'acetico', 'boric', 'borico', 'citric', 'citrico',
+  'benzoic', 'benzoico', 'salicylic', 'salicilico',
 ])
 
 const SALT_SUFFIXES_EN = [
@@ -71,12 +114,26 @@ const SALT_SUFFIXES_ES = [
   'hidroxido', 'carbonato', 'etexilato', 'medoxomilo', 'cilexetilo', 'axetilo',
   'proxetilo', 'mofetilo', 'furoato', 'propionato', 'dipropionato', 'valerato',
   'butirato', 'aceponato', 'acetonido', 'pivalato', 'palmitato', 'estearato',
-  'benzoato', 'trometamol', 'meglumina', 'monohidrato', 'dihidrato', 'trihidrato',
+  'benzoato', 'trometamol', 'monohidrato', 'dihidrato', 'trihidrato',
   'anhidro', 'anhidra', 'embonato', 'isetionato', 'xinafoato', 'esitalo', 'esilato',
 ]
 const SALT_SUFFIX_ES_RE = new RegExp(`\\s+(?:de\\s+)?(?:${SALT_SUFFIXES_ES.join('|')})$`, 'i')
-const INVERTED_SALT_RE = /^([^,]+),\s*(cloruro|bromuro|ioduro|yoduro|fosfato|sulfato|acetato|nitrato|maleato|tartrato|mesilato|metilsulfato|fumarato|succinato|gluconato|citrato|glutamato|oxoglurato|oxido|cipionato|valerato|propionato|pivalato|furoato|palmitato|estolato|lactato|benzoato|diclorhidrato|clorhidrato|hidrocloruro|bromhidrato|tosilato|acetonido|oleato|metilbromuro|butirato|buteprato|aceponato|besilato|alfoscerato|antimoniato|isetionato|isetionanto|hidroxinaftoato|miristilato|sulfonato)\s*(?:de|del)?$/i
-const LEADING_SALT_RE = /^(?:cloruro|bromuro|ioduro|yoduro|fosfato|sulfato|acetato|nitrato|maleato|tartrato|mesilato|metilsulfato|fumarato|succinato|gluconato|citrato|glutamato|oxoglurato|oxido|cipionato|valerato|propionato|pivalato|furoato|palmitato|estolato|lactato|benzoato|diclorhidrato|clorhidrato|hidrocloruro|bromhidrato|tosilato|acetonido|oleato|metilbromuro|butirato|buteprato|aceponato|besilato|alfoscerato|antimoniato|isetionato|isetionanto|hidroxinaftoato|miristilato|sulfonato)\s+de(?:l)?\s+/i
+const UNINVERT_DISPLAY_RE = /^([^,]+),\s*(cloruro|bromuro|ioduro|yoduro|fosfato|sulfato|acetato|nitrato|maleato|tartrato|mesilato|metilsulfato|fumarato|succinato|gluconato|citrato|glutamato|oxoglurato|oxido|cipionato|valerato|propionato|pivalato|furoato|palmitato|estolato|lactato|benzoato|diclorhidrato|clorhidrato|hidrocloruro|bromhidrato|tosilato|acetonido|oleato|metilbromuro|butirato|buteprato|aceponato|besilato|alfoscerato|antimoniato|isetionato|isetionanto|hidroxinaftoato|miristilato|sulfonato)\s*(?:de|del)?$/i
+const LEADING_SALT_RE = /^(?:cloruro|bromuro|ioduro|yoduro|fosfato|sulfato|acetato|nitrato|maleato|tartrato|mesilato|metilsulfato|fumarato|succinato|gluconato|citrato|glutamato|oxoglurato|oxido|cipionato|valerato|propionato|pivalato|furoato|palmitato|estolato|lactato|benzoato|diclorhidrato|clorhidrato|hidrocloruro|bromhidrato|tosilato|acetonido|oleato|metilbromuro|butirato|buteprato|aceponato|besilato|alfoscerato|isetionato|isetionanto|hidroxinaftoato|miristilato|sulfonato)\s+de(?:l)?\s+/i
+
+const SALT_ANIONS = [
+  'cloruro', 'citrato', 'sulfato', 'carbonato', 'oxido', 'peroxido', 'fosfato',
+  'acetato', 'bromuro', 'ioduro', 'yoduro', 'nitrato', 'lactato', 'gluconato',
+  'maleato', 'tartrato', 'fumarato', 'succinato', 'acetonido', 'antimoniato',
+]
+
+const CONSOLIDATION_SALT_OR_ACID_WORDS = new Set([
+  ...SALT_ANIONS,
+  'acido', 'hidroxido', 'clorhidrato', 'hidrocloruro', 'sodico', 'sodica',
+  'potasico', 'magnesio', 'sodio', 'calcio', 'potasio', 'glicopirronio',
+  'fluocinolona', 'cromoglicico', 'etacridina', 'metiltioninio', 'decualinio',
+  'aluminio',
+])
 
 const ES_EN_BRIDGE = {
   paracetamol: ['Acetaminophen'],
@@ -212,9 +269,41 @@ function enToEsHeuristic(en) {
   return s
 }
 
+function stripParenVit(raw) {
+  return raw.replace(/\s*\(vit\s+[a-z0-9]+\)/gi, '').trim()
+}
+
+function isSafeSoftStem(stem) {
+  const k = norm(stem)
+  if (!k || k.length < 5) return false
+  if (STOP_WORDS.has(k) || INORGANIC_OR_RADICAL_WORDS.has(k)) return false
+  const tokens = k.split(/\s+/)
+  if (tokens.length === 1 && /(?:ic|ous|ico|oso)$/.test(k)) return false
+  if (tokens.every((t) => STOP_WORDS.has(t) || INORGANIC_OR_RADICAL_WORDS.has(t))) return false
+  return true
+}
+
+function canonicalTokenKey(name) {
+  const tokens = norm(stripParenVit(name))
+    .split(/[\s-]+/)
+    .filter((t) => t && !['de', 'del', 'y', 'e', 'la', 'el'].includes(t))
+  if (tokens.length < 2 || !tokens.some((t) => CONSOLIDATION_SALT_OR_ACID_WORDS.has(t))) {
+    return ''
+  }
+  return [...tokens].sort().join('|')
+}
+
+function extractSaltAnion(name) {
+  const tokens = norm(name).split(/[\s-]+/)
+  for (const anion of SALT_ANIONS) {
+    if (tokens.includes(anion)) return anion
+  }
+  return ''
+}
+
 function uninvertSpanishSalt(raw) {
   const s = raw.trim()
-  const match = s.match(INVERTED_SALT_RE)
+  const match = s.match(UNINVERT_DISPLAY_RE)
   if (!match) return s
   const salt = match[2].charAt(0).toUpperCase() + match[2].slice(1).toLowerCase()
   return `${salt} de ${match[1].trim()}`
@@ -223,15 +312,15 @@ function uninvertSpanishSalt(raw) {
 function isFilteredSpanishAtc(code, name) {
   if (code === 'C09DX04') return false
   if (/^[A-Z]\d{2}[A-Z]{2}9\d$/.test(code)) return true
-  if (/^(?:J07|V09|V10|V07|V01|D09)/.test(code)) return true
+  if (/^(?:J06|J07|V09|V10|V07|V01|D09)/.test(code)) return true
   if (
-    /\bcombinaci|\bcombinad|\bcomb\.|\botros\b|\botras\b|\bvarios\b|\bdivers|\bno asignad|\bsin clasificar|\bpreparados\b|\bsin especificar|\bmezclas?\b|\bextractos?\b|\basociad|\bexcluyendo\b|\bsustitutos\b|\bdisolvente|\bemulsiones|\bcremas\b|\bvacuna|\bantitoxina|\binmunoglobulina|\bfactor\s+[ivx0-9]|\bfarmacos que|\borganismo|\bvendajes|\bcompuestos|\bcomplejos?\b|\bagentes\b|\bhidrolizados|\balcaloides|\bcelulas|\braiz\b|\bhojas\b|\benvases\b|\binhibidores de|\bsin suplementos|\bsuero\b|\blagrimas artificiales/i.test(
+    /\bcombinaci|\bcombinad|\bcomb\.|\botros\b|\botras\b|\bvarios\b|\bdivers|\bno asignad|\bsin clasificar|\bpreparados\b|\bsin especificar|\bmezclas?\b|\bextractos?\b|\basociad|\bexcluyendo\b|\bsustitutos\b|\bdisolvente|\bemulsiones|\bcremas\b|\bvacuna|\bantitoxina|\binmunoglobulina|\bfactor\s+[ivx0-9]|\bcoagulacion\b|\bfarmacos que|\borganismo|\bvendajes|\bcompuestos|\bcomplejos?\b|\bagentes\b|\bhidrolizados|\balcaloides|\bcelulas|\braiz\b|\bhojas\b|\benvases\b|\binhibidores de|\bsin suplementos|\bsuero\b|\blagrimas artificiales/i.test(
       name,
     )
   ) {
     return true
   }
-  if (/\s+[ye]\s+|\s+con\s+|\s+en\s+|\//i.test(name)) return true
+  if (/\s+(?:y|e|and)\s+|\s+con\s+|\s+en\s+|\//i.test(name)) return true
   if (/,/.test(name)) return true
   if (name.length > 50) return true
   return false
@@ -482,6 +571,10 @@ function cleanBrandCandidate(raw, drugRoots, labWords, reservedComboNames, isAem
   const k = norm(s)
   if (!k || k.length < 4 || k.length > 36) return null
   if (/\d/.test(k) || /[./,+*()]/.test(s)) return null
+  if (/[a-z][A-Z].*[a-z][A-Z]/.test(s)) return null
+  if (/(?:cream|lotion|wash|wipe|soap|balm|scrub|face|body|milk|soothing|cavity|tooth|brush|sleep-aid)/i.test(k)) {
+    return null
+  }
 
   const tokens = k.split(/\s+/)
   if (tokens.length > 2) return null
@@ -538,22 +631,29 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
     ])
 
     const existingAtcToId = new Map()
-    const existingNameToId = new Map()
+    const existingNameWithAtcToId = new Map()
+    const existingAllNameToId = new Map()
     for (const d of existingDrugs.values()) {
+      const hasValidAtc = d.atcCodes.some((code) => ATC5_RE.test(code))
       for (const code of d.atcCodes) {
         if (ATC5_RE.test(code)) existingAtcToId.set(code, d.id)
       }
       for (const name of [d.id, d.inn, ...d.synonyms]) {
         const key = norm(name)
-        if (key) existingNameToId.set(key, d.id)
+        if (!key) continue
+        existingAllNameToId.set(key, d.id)
+        if (hasValidAtc) existingNameWithAtcToId.set(key, d.id)
       }
     }
     for (const [alias, id] of Object.entries(ALIAS_TO_EXISTING)) {
-      if (existingDrugs.has(id)) existingNameToId.set(alias, id)
+      if (existingDrugs.has(id)) {
+        existingNameWithAtcToId.set(alias, id)
+        existingAllNameToId.set(alias, id)
+      }
     }
 
     const atcXml = fs.readFileSync(path.join(aempsDir, 'DICCIONARIO_ATC.xml'), 'utf8')
-    const aempsRaw = [
+    const allAempsParsed = [
       ...atcXml.matchAll(
         /<atc>\s*<nroatc>.*?<\/nroatc>\s*<codigoatc>(.*?)<\/codigoatc>\s*<descatc>(.*?)<\/descatc>\s*<\/atc>/gs,
       ),
@@ -563,18 +663,32 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
         rawName: m[2].trim().replace(/^[A-Z]\d{2}[A-Z]{2}\d{2}\s*-\s*/, '').trim(),
       }))
       .filter((e) => ATC5_RE.test(e.code))
+
+    const allRawAempsCodes = new Set(allAempsParsed.map((e) => e.code))
+
+    const aempsRaw = allAempsParsed
       .map((e) => ({
         code: e.code,
         cleanName:
           e.code === 'C09DX04' ? 'Sacubitrilo / Valsartán' : uninvertSpanishSalt(e.rawName),
       }))
       .filter((e) => !isFilteredSpanishAtc(e.code, e.cleanName))
+      .sort((a, b) => {
+        const score = (e) => {
+          let pts = 0
+          if (!/\(vit\s+/i.test(e.cleanName)) pts += 10
+          if (/\s+de\s+/i.test(e.cleanName) || /^acido\s+/i.test(norm(e.cleanName))) pts += 5
+          return pts
+        }
+        return score(b) - score(a) || a.code.localeCompare(b.code)
+      })
 
     const aempsNameToExistingId = new Map()
     for (const entry of aempsRaw) {
       const existingId = existingAtcToId.get(entry.code)
       if (existingId) {
         aempsNameToExistingId.set(norm(entry.cleanName), existingId)
+        aempsNameToExistingId.set(norm(stripParenVit(entry.cleanName)), existingId)
       }
     }
 
@@ -603,13 +717,15 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
       const entry = getOrCreateDrug(d.id, d.inn, true, d.isCore)
       for (const c of validAtcs) entry.atcCodes.add(c)
       entry.roots.add(norm(d.inn))
-      entry.roots.add(stripEsSalts(d.inn))
+      const innRoot = stripEsSalts(d.inn)
+      if (isSafeSoftStem(innRoot)) entry.roots.add(innRoot)
       for (const s of d.synonyms) entry.roots.add(norm(s))
     }
 
     const atcToDrugId = new Map()
     const spanishNameToDrugId = new Map()
-    const aempsCodeSet = new Set(aempsRaw.map((e) => e.code))
+    const tokenKeyToDrugId = new Map()
+    const whoEnToDrugId = new Map()
     const primaryOwned = new Map()
 
     const claimPrimary = (rawName, drugId) => {
@@ -625,35 +741,62 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
     }
 
     for (const e of aempsRaw) {
+      const baseCleanName = stripParenVit(e.cleanName)
+      const nClean = norm(e.cleanName)
+      const nBaseClean = norm(baseCleanName)
+      const esRoot = stripEsSalts(baseCleanName)
+      const tokKey = canonicalTokenKey(baseCleanName)
+      const rx = rxMap[e.code]
+      const saltAnion = extractSaltAnion(baseCleanName)
+      const isSpeciesSpecific = /(bovin|porcin|salmon|humana|horse|rabbit|racemic|levogir)/i.test(
+        baseCleanName,
+      )
+
       let targetId =
         existingAtcToId.get(e.code) ||
-        existingNameToId.get(norm(e.cleanName)) ||
-        aempsNameToExistingId.get(norm(e.cleanName)) ||
-        existingNameToId.get(stripEsSalts(e.cleanName))
+        existingAllNameToId.get(nClean) ||
+        existingAllNameToId.get(nBaseClean) ||
+        aempsNameToExistingId.get(nClean) ||
+        aempsNameToExistingId.get(nBaseClean) ||
+        (isSafeSoftStem(esRoot) ? existingNameWithAtcToId.get(esRoot) : undefined)
 
       if (!targetId && e.code === 'C09DX04') targetId = 'sacubitrilo-valsartan'
 
-      const rx = rxMap[e.code]
       if (!targetId && rx) {
-        for (const rn of [...(rx.rxIn || []), ...(rx.whoEn || [])]) {
-          targetId = existingNameToId.get(norm(rn)) || existingNameToId.get(stripEnSalts(rn))
+        for (const rn of [...(rx.whoEn || []), ...(rx.rxIn || [])]) {
+          const nRn = norm(rn)
+          const rnBase = stripEnSalts(rn)
+          targetId =
+            existingAllNameToId.get(nRn) ||
+            (isSafeSoftStem(rnBase) ? existingNameWithAtcToId.get(rnBase) : undefined)
           if (targetId) break
         }
       }
       if (!targetId) {
-        targetId = spanishNameToDrugId.get(norm(e.cleanName))
+        targetId = spanishNameToDrugId.get(nClean) || spanishNameToDrugId.get(nBaseClean)
+      }
+      if (!targetId && tokKey) {
+        targetId = tokenKeyToDrugId.get(tokKey)
+      }
+      if (!targetId && !isSpeciesSpecific && rx?.whoEn?.length === 1) {
+        const whoNorm = norm(stripParenVit(rx.whoEn[0]))
+        if (whoNorm && !/[/,]|\band\b/i.test(whoNorm)) {
+          targetId = whoEnToDrugId.get(`${whoNorm}::${saltAnion}`)
+        }
       }
 
       let entry
       if (targetId && drugsMap.has(targetId)) {
         entry = drugsMap.get(targetId)
       } else {
-        const newId = targetId || slugify(e.cleanName)
+        const canonicalNameForId =
+          baseCleanName.length >= 3 && !isSpeciesSpecific ? baseCleanName : e.cleanName
+        const newId = targetId || slugify(canonicalNameForId)
         if (!newId || newId.length < 3) continue
         const existingObj = existingDrugs.get(newId)
         entry = getOrCreateDrug(
           newId,
-          existingObj ? existingObj.inn : formatDisplay(e.cleanName),
+          existingObj ? existingObj.inn : formatDisplay(canonicalNameForId),
           Boolean(existingObj),
           existingObj?.isCore || false,
         )
@@ -661,7 +804,15 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
 
       if (!entry.isCore) entry.atcCodes.add(e.code)
       atcToDrugId.set(e.code, entry.id)
-      spanishNameToDrugId.set(norm(e.cleanName), entry.id)
+      spanishNameToDrugId.set(nClean, entry.id)
+      spanishNameToDrugId.set(nBaseClean, entry.id)
+      if (tokKey && !tokenKeyToDrugId.has(tokKey)) tokenKeyToDrugId.set(tokKey, entry.id)
+      if (!isSpeciesSpecific && rx?.whoEn?.length === 1) {
+        const whoNorm = norm(stripParenVit(rx.whoEn[0]))
+        if (whoNorm && !/[/,]|\band\b/i.test(whoNorm) && !whoEnToDrugId.has(`${whoNorm}::${saltAnion}`)) {
+          whoEnToDrugId.set(`${whoNorm}::${saltAnion}`, entry.id)
+        }
+      }
       claimPrimary(entry.id, entry.id)
       claimPrimary(entry.inn, entry.id)
 
@@ -670,29 +821,54 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
           entry.exactSyns.add(s)
         }
       } else {
-        const formatted = formatDisplay(e.cleanName)
-        entry.exactSyns.add(formatted)
-        const esRoot = stripEsSalts(e.cleanName)
-        if (esRoot.length >= 4 && esRoot !== norm(e.cleanName)) {
+        entry.exactSyns.add(formatDisplay(e.cleanName))
+        if (nBaseClean !== nClean && baseCleanName.length >= 4) {
+          entry.exactSyns.add(formatDisplay(baseCleanName))
+        }
+        if (esRoot !== nBaseClean && isSafeSoftStem(esRoot)) {
           entry.softSyns.add(formatDisplay(esRoot))
         }
-        entry.roots.add(norm(e.cleanName))
-        if (esRoot.length >= 4) entry.roots.add(esRoot)
+        entry.roots.add(nClean)
+        entry.roots.add(nBaseClean)
+        if (isSafeSoftStem(esRoot)) entry.roots.add(esRoot)
       }
 
       if (rx) {
-        for (const rn of [...(rx.rxIn || []), ...(rx.whoEn || [])]) {
+        const whoEnNormSet = new Set(
+          (rx.whoEn || []).flatMap((w) => [norm(w), norm(stripParenVit(w)), stripEnSalts(w)]),
+        )
+        const acceptedRxNames = [...(rx.whoEn || [])]
+        const rxInList = rx.rxIn || []
+        const rxMinList = rx.rxMin || []
+        for (const rn of rxInList) {
+          const nRn = norm(rn)
+          const rnRoot = stripEnSalts(rn)
+          const matchesWho = whoEnNormSet.has(nRn) || (rnRoot && whoEnNormSet.has(rnRoot))
+          const esHeuristic = enToEsHeuristic(rn)
+          const matchesEs =
+            nRn === nClean ||
+            nRn === nBaseClean ||
+            esHeuristic === nBaseClean ||
+            (isSafeSoftStem(esRoot) && esHeuristic === esRoot)
+          const isSingleCleanIn = rxInList.length === 1 && rxMinList.length === 0
+          if (matchesWho || matchesEs || isSingleCleanIn) {
+            acceptedRxNames.push(rn)
+          }
+        }
+
+        for (const rn of acceptedRxNames) {
           if (!rn || /[/,]|\band\b/i.test(rn)) continue
-          entry.exactSyns.add(formatDisplay(rn))
-          const enRoot = stripEnSalts(rn)
-          if (enRoot.length >= 4 && enRoot !== norm(rn)) {
+          const rnClean = stripParenVit(rn)
+          entry.exactSyns.add(formatDisplay(rnClean))
+          const enRoot = stripEnSalts(rnClean)
+          if (enRoot !== norm(rnClean) && isSafeSoftStem(enRoot)) {
             entry.softSyns.add(formatDisplay(enRoot))
           }
-          entry.roots.add(norm(rn))
-          if (enRoot.length >= 4) entry.roots.add(enRoot)
+          entry.roots.add(norm(rnClean))
+          if (isSafeSoftStem(enRoot)) entry.roots.add(enRoot)
           // Authoritative 1-word exact RxNorm IN (e.g. "lithium" on N05AN01) belongs primarily to single-word INN
-          if (norm(entry.inn).split(' ').length === 1 && norm(rn) === enRoot) {
-            claimPrimary(rn, entry.id)
+          if (norm(entry.inn).split(' ').length === 1 && norm(rnClean) === enRoot) {
+            claimPrimary(rnClean, entry.id)
           }
         }
       }
@@ -707,7 +883,7 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
       }
     }
 
-    const knownToDrugId = new Map(existingNameToId)
+    const knownToDrugId = new Map(existingAllNameToId)
     for (const d of drugsMap.values()) {
       for (const n of [d.id, d.inn, ...d.exactSyns, ...d.roots]) {
         const k = norm(n)
@@ -716,17 +892,27 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
     }
 
     for (const [code, rx] of Object.entries(rxMap)) {
-      if (aempsCodeSet.has(code)) continue
-      if (/^[A-Z]\d{2}[A-Z]{2}9\d$/.test(code) || /^(?:J07|V09|V10|V07|V01|D09)/.test(code)) continue
+      if (allRawAempsCodes.has(code)) continue
+      if (/^[A-Z]\d{2}[A-Z]{2}9\d$/.test(code) || /^(?:J06|J07|V09|V10|V07|V01|D09)/.test(code)) {
+        continue
+      }
       const enName = rx.rxIn?.[0] || rx.whoEn?.[0]
-      if (!enName || /[/,]| and |\bcombinations\b|\bother\b|\bvarious\b/i.test(enName)) continue
+      if (
+        !enName ||
+        /[/,]|\band\b|\bcombinations\b|\bother\b|\bvarious\b|\bantitoxin\b|\bimmune\s+globulin\b|\bimmunoglobulin\b|\bfactor\s+[ivx0-9]+\b|\bcoagulation\b|\bvenom\b|\ballergen\b|\bvaccine\b|\btoxoid\b/i.test(
+          enName,
+        )
+      ) {
+        continue
+      }
       if (rx.rxMin?.length > 0 && rx.rxIn?.length === 0) continue
       if (enName.length > 45) continue
 
+      const enRoot = stripEnSalts(enName)
       const targetId =
         existingAtcToId.get(code) ||
         knownToDrugId.get(norm(enName)) ||
-        knownToDrugId.get(stripEnSalts(enName)) ||
+        (isSafeSoftStem(enRoot) ? knownToDrugId.get(enRoot) : undefined) ||
         knownToDrugId.get(enToEsHeuristic(enName)) ||
         knownToDrugId.get(enToEsHeuristic(enName).replace(/\s+/g, '-'))
 
@@ -745,8 +931,7 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
       atcToDrugId.set(code, entry.id)
       entry.exactSyns.add(formatDisplay(enName))
       entry.roots.add(norm(enName))
-      const enRoot = stripEnSalts(enName)
-      if (enRoot.length >= 4) {
+      if (isSafeSoftStem(enRoot)) {
         entry.softSyns.add(formatDisplay(enRoot))
         entry.roots.add(enRoot)
       }
@@ -756,6 +941,7 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
     for (const d of drugsMap.values()) {
       for (const r of [...d.roots, ...[...d.roots].map(enToEsHeuristic)]) {
         if (!r || r.length < 4) continue
+        if (INORGANIC_OR_RADICAL_WORDS.has(r) && !d.roots.has(r)) continue
         const pOwners = primaryOwned.get(r)
         if (pOwners && !pOwners.has(d.id)) continue
         if (!rootToDrugIds.has(r)) rootToDrugIds.set(r, new Set())
@@ -817,6 +1003,20 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
       if (r.product_type !== 'HUMAN PRESCRIPTION DRUG' && r.product_type !== 'HUMAN OTC DRUG') continue
       if (!allowedCategories.has(r.marketing_category)) continue
 
+      const dosageForm = String(r.dosage_form || '')
+      const routes = Array.isArray(r.route) ? r.route.join(' ') : String(r.route || '')
+      const isOtcMonograph = String(r.marketing_category).startsWith('OTC MONOGRAPH')
+      if (/\b(?:DENTIFRICE|MOUTHWASH|RINSE|SOAP|SHAMPOO|STICK|WIPE|CLOTH|SWAB|CLEANSER|SCRUB|WASH|BAR)\b/i.test(dosageForm)) {
+        continue
+      }
+      if (
+        isOtcMonograph &&
+        (/\b(?:PASTE|LOTION|CREAM|OINTMENT|GEL|SPRAY|FOIL|PATCH|SPONGE)\b/i.test(dosageForm) ||
+          /\b(?:TOPICAL|CUTANEOUS|DENTAL|TRANSDERMAL)\b/i.test(routes))
+      ) {
+        continue
+      }
+
       let entry = null
       if (Array.isArray(r.active_ingredients) && r.active_ingredients.length === 2) {
         const names = r.active_ingredients.map((a) => stripEnSalts(a.name || '')).sort()
@@ -849,13 +1049,17 @@ export async function buildExtendedPharma({ useCache = false } = {}) {
 
       if (!entry) continue
       const rawBrand = r.brand_name_base || r.brand_name || ''
-      if (/sunscreen|toothpaste|shampoo|lip\s*balm|deodorant|antiperspirant|hand\s*sanitizer|body\s*wash/i.test(`${rawBrand} ${r.dosage_form || ''}`)) {
+      if (
+        /sunscreen|toothpaste|dentifrice|shampoo|lip\s*balm|deodorant|antiperspirant|hand\s*sanitizer|body\s*wash|handwash|wet\s*wipes|anticavity|toothache|stool\s*softener/i.test(
+          `${rawBrand} ${dosageForm}`,
+        )
+      ) {
         continue
       }
 
       if (Array.isArray(r.active_ingredients) && r.active_ingredients.length === 1) {
         const gClean = stripEnSalts(r.active_ingredients[0]?.name || '')
-        if (gClean.length >= 4 && !/[/,]/.test(gClean) && gClean.split(/\s+/).length <= 3) {
+        if (isSafeSoftStem(gClean) && !/[/,]/.test(gClean) && gClean.split(/\s+/).length <= 3) {
           const pOwners = primaryOwned.get(gClean)
           if (!pOwners || pOwners.has(entry.id)) {
             entry.softSyns.add(formatDisplay(gClean))
