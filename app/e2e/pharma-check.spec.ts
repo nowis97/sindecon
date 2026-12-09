@@ -145,7 +145,7 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
     await medInput.fill('ibup')
     const suggestions = dialog.getByTestId('pharma-suggestions')
     await expect(suggestions).toBeVisible()
-    await suggestions.getByRole('button', { name: /Ibuprofeno/i }).click()
+    await suggestions.getByRole('button', { name: /^Ibuprofeno\b/i }).click()
     await expect(dialog.getByTestId('pharma-resolved-list')).toContainText('Ibuprofeno')
 
     // Activar condición ERC sin ingresar eGFR
@@ -300,10 +300,10 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
         contentType: 'application/json',
         body: JSON.stringify({
           nregistro: '77123',
-          nombre: 'FORXIGA 10 mg COMPRIMIDOS RECUBIERTOS',
-          vtm: { nombre: 'DAPAGLIFLOZINA' },
-          atcs: [{ codigo: 'A10BK01' }],
-          secciones: [{ titulo: 'Indicaciones terapéuticas' }, { titulo: 'Contraindicaciones' }],
+          nombre: 'FARMACOXTEST 10 mg',
+          vtm: { nombre: 'FARMACOXTEST' },
+          atcs: [{ codigo: 'A10BK99' }],
+          secciones: [{ titulo: 'Indicaciones terapéuticas' }],
         }),
       })
     })
@@ -339,14 +339,14 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
     await expect(dialog.getByTestId('pharma-resolved-list')).toContainText('Lamivudina')
     await expect(dialog.getByTestId('pharma-resolved-list')).toContainText('Zidovudina')
 
-    // 2. Búsqueda online explícita sobre fármaco externo + persistencia Dexie + visor de monografía
-    await dialog.getByTestId('pharma-medication-input').fill('dapagliflozina')
+    // 2. Búsqueda online explícita sobre fármaco externo no catalogado + persistencia Dexie + visor de monografía
+    await dialog.getByTestId('pharma-medication-input').fill('farmacoxtest99')
     await dialog.getByTestId('pharma-medication-input').press('Enter')
-    await expect(dialog.getByLabel('Corregir dapagliflozina')).toHaveValue('dapagliflozina')
+    await expect(dialog.getByLabel('Corregir farmacoxtest99')).toHaveValue('farmacoxtest99')
 
     await dialog.getByTestId('pharma-lookup-0').click()
     await expect(dialog.getByTestId('pharma-unresolved-list')).toHaveCount(0)
-    await expect(dialog.getByTestId('pharma-resolved-list')).toContainText(/Dapagliflozina/i)
+    await expect(dialog.getByTestId('pharma-resolved-list')).toContainText(/Farmacoxtest/i)
     await expect(dialog.getByTestId('pharma-cache-badge')).toContainText('1 fármacos')
 
     // Cerrar y reabrir para confirmar persistencia en IndexedDB (Dexie v7)
@@ -356,15 +356,15 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
 
     const reopened = page.getByRole('dialog')
     await expect(reopened.getByTestId('pharma-cache-badge')).toContainText('1 fármacos')
-    await reopened.getByTestId('pharma-medication-input').fill('dapagliflozina')
+    await reopened.getByTestId('pharma-medication-input').fill('farmacoxtest99')
     await reopened.getByTestId('pharma-medication-input').press('Enter')
-    await expect(reopened.getByTestId('pharma-resolved-list')).toContainText(/Dapagliflozina/i)
+    await expect(reopened.getByTestId('pharma-resolved-list')).toContainText(/Farmacoxtest/i)
 
     await reopened.getByRole('button', { name: /Ver ficha de/i }).click()
     const monograph = reopened.getByTestId('pharma-monograph-panel')
     await expect(monograph).toBeVisible()
     await expect(monograph).toContainText('CIMA AEMPS')
-    await expect(monograph).toContainText('A10BK01')
+    await expect(monograph).toContainText('A10BK99')
 
     await reopened.getByTestId('pharma-clear-cache-btn').click()
     await expect(reopened.getByTestId('pharma-cache-badge')).toHaveCount(0)
@@ -484,5 +484,55 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
     await reopened.getByTestId('pharma-clear-cache-btn').click()
     await expect(reopened.getByTestId('pharma-cache-badge')).toHaveCount(0)
     await expect(reopened.getByTestId('pharma-chip-lookup-bicalutamida')).toBeVisible()
+
+    // Verificar que fármacos del catálogo extendido siguen resolviendo tras limpiar la caché Dexie
+    await reopened.getByTestId('pharma-medication-input').fill('Rivaroxaban')
+    await reopened.getByTestId('pharma-medication-input').press('Enter')
+    await expect(reopened.getByTestId('pharma-resolved-list')).toContainText('Rivaroxaban')
+    await expect(reopened.getByTestId('pharma-chip-tier-rivaroxaban')).toHaveText('ATC')
+  })
+
+  test('carga catálogo extendido diferido offline (Rivaroxaban + Dabigatran), muestra badges ATC, tarjeta de desprescripción y alerta crítica de doble anticoagulación', async ({
+    page,
+  }) => {
+    await onboardCleanSession(page)
+    await page.getByTestId('header-pharma-btn').click()
+
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByTestId('pharma-catalog-loading')).toHaveCount(0)
+    await page.waitForLoadState('networkidle')
+
+    const modalRequests: string[] = []
+    page.on('request', (req) => modalRequests.push(req.url()))
+    await page.context().setOffline(true)
+
+    const medInput = dialog.getByTestId('pharma-medication-input')
+    await medInput.fill('Rivaroxaban')
+    await medInput.press('Enter')
+    await medInput.fill('Dabigatran')
+    await medInput.press('Enter')
+
+    await dialog
+      .getByTestId('pharma-condition-chips')
+      .getByRole('button', { name: 'Fibrilación auricular / anticoagulación', exact: true })
+      .click()
+
+    const resolvedList = dialog.getByTestId('pharma-resolved-list')
+    await expect(resolvedList).toContainText('Rivaroxaban')
+    await expect(resolvedList).toContainText('Dabigatran')
+    await expect(dialog.getByTestId('pharma-chip-tier-rivaroxaban')).toHaveText('ATC')
+    await expect(dialog.getByTestId('pharma-chip-tier-dabigatran-etexilato')).toHaveText('ATC')
+
+    const deprescribingCard = dialog.getByTestId('pharma-deprescribing-summary')
+    await expect(deprescribingCard).toBeVisible()
+    await expect(deprescribingCard).toContainText('1 duplicidad')
+
+    const criticalSection = dialog.getByTestId('pharma-alerts-critical')
+    await expect(criticalSection).toBeVisible()
+    await expect(criticalSection).toContainText('Rivaroxaban')
+    await expect(criticalSection).toContainText('Dabigatran etexilato')
+    await expect(criticalSection).toContainText('Doble inhibición directa de la cascada de coagulación')
+    expect(modalRequests).toEqual([])
   })
 })
