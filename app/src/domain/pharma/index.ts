@@ -44,6 +44,7 @@ export {
 export { resolveMedications } from './resolver'
 export { evaluatePatientRegimen } from './engine'
 export { CORE_PHARMA_CATALOG, createCoreCatalogIndex } from './corePack'
+export { loadExtendedPharmaDrugs } from './extendedLoader'
 export {
   createInMemoryCatalogStore,
   createOnlineIngestor,
