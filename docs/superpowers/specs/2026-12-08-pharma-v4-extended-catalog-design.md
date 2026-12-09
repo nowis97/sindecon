@@ -68,11 +68,35 @@ El script Node ESM (`node app/scripts/build-extended-pharma.mjs`) usa `fetch` na
 2. **`findPartialDrugCandidates` ([resolver.ts](../../../app/src/domain/pharma/resolver.ts)):**
    - Cuando `key.includes(indexedName)` se evalúa sobre entradas cortas (`indexedName.length < 6`), exigir coincidencia por límite de palabra (`/(^|\s|-)${escaped}(\s|$|-)/`) en vez de subcadena libre, evitando falsos positivos por marcas comerciales de 4–5 letras contenidas dentro de otro término.
 
-### 3.3 Etiqueta de fuente honesta en UI (`PharmaMedicationPicker.tsx`)
+### 3.3 Etiqueta de fuente, ranking de búsqueda y desprescripción (`PharmaMedicationPicker.tsx`, `PharmaReportPanel.tsx`, `input.ts`)
 
-- En [PharmaMedicationPicker.tsx](../../../app/src/components/pharma/PharmaMedicationPicker.tsx):
-  - Fármacos con `classifyDrugCoverage(drug) === 'atc_only'` siguen mostrando badge `ATC` y botón *"Buscar ficha de …"*.
-  - Fármacos con `classifyDrugCoverage(drug) === 'name_only'` muestran `ISP` cuando `drug?.provenance.source === 'isp_cens'` y `EXT` cuando `drug?.provenance.source === 'external_pack'` (con tooltip *"Solo catálogo extendido; usa Buscar ficha para enriquecer"* si `onLookupOnline && !hasMonograph`).
+1. **Etiqueta honesta de origen y ranking en sugerencias:**
+   - En [PharmaMedicationPicker.tsx](../../../app/src/components/pharma/PharmaMedicationPicker.tsx):
+     - Fármacos con `classifyDrugCoverage(drug) === 'atc_only'` muestran badge `ATC` y botón *"Buscar ficha de …"*.
+     - Fármacos con `classifyDrugCoverage(drug) === 'name_only'` muestran `ISP` (`isp_cens`) o `EXT` (`external_pack`, con tooltip *"Solo catálogo extendido; usa Buscar ficha para enriquecer"* cuando `onLookupOnline && !hasMonograph`).
+   - En `suggestMedications` ([input.ts](../../../app/src/domain/pharma/input.ts)): añadir campo opcional `sourceTier?: 'core' | 'atc' | 'nominal'` a `PharmaSuggestion`, priorizando principios activos `core` sobre entradas `atc`/`nominal` dentro de cada nivel de coincidencia (prefijo vs subcadena), y mostrar un indicador compacto (`Core` / `ATC`) en el desplegable de sugerencias.
+
+2. **Tarjeta resumen *"Oportunidades de desprescripción"* (`PharmaReportPanel.tsx` + `formatClinicalSummary`):**
+   - Cuando `report.polypharmacySummary.isPolypharmacy` sea `true` o existan duplicidades (`duplicateAtcGroups` o `exact_duplication`), criterios Beers/STOPP o carga `acbTotalScore >= 2`, mostrar arriba del reporte una tarjeta compacta (`data-testid="pharma-deprescribing-summary"`) con conteo accionable de *duplicidades*, *alertas Beers/STOPP* y *carga anticolinérgica*, e incluir esa línea resumen en `formatClinicalSummary`.
+
+### 3.4 Prevención de polifarmacia y reglas de clase sobre el vademécum ATC (`packs/rules.ts`)
+
+1. **Nuevos grupos de duplicidad cruzada (`CORE_DUPLICATION_GROUPS`):**
+   - `anticoagulants` (`['B01AA', 'B01AE', 'B01AF']` — AVK + inhibidores directos de trombina/Xa).
+   - `opioids` (`['N02A']` — evita redundancia entre opioides de distinto subgrupo Nivel 4, p. ej. tramadol + oxicodona/fentanilo/morfina).
+   - `incretins` (`['A10BJ', 'A10BH']` — GLP-1 + iDPP-4, sin beneficio terapéutico aditivo).
+   - `dhp-ccb` (`['C08CA']` — BCC dihidropiridínicos).
+   - `muscle-relaxants` (`['M03B']` — relajantes musculares centrales).
+   - `laba-inhaled` (`['R03AC']`) y `lama-inhaled` (`['R03BB']` — broncodilatadores inhalados redundantes de la misma clase).
+2. **Blindaje anti-falsos positivos (`CORE_DUPLICATION_GROUPS` y `CORE_DUPLICATION_EXCEPTIONS`):**
+   - Excluir **Litio (`N05AN01`)** de `antipsychotics` usando prefijos explícitos (`['N05AA', 'N05AB', 'N05AC', 'N05AD', 'N05AE', 'N05AF', 'N05AG', 'N05AH', 'N05AL', 'N05AX']`) en lugar de `['N05A']` genérico.
+   - Ampliar `acs-dual-antiplatelet` (`B01AC` en `acs`) para permitir `prasugrel` y `ticagrelor` junto a `acido-acetilsalicilico`.
+3. **Reglas DDI / Beers / Renal de clase sobre fármacos extendidos (`CORE_PAIR_RULES` + `CORE_CONDITION_RULES`):**
+   - **Doble anticoagulación oral (`contraindicated`):** reglas `ddi-vka-doac-xa` (`B01AA` + `B01AF`), `ddi-vka-doac-thrombin` (`B01AA` + `B01AE`) y `ddi-doac-dual-mechanism` (`B01AE` + `B01AF`).
+   - **ARNI + IECA (`contraindicated`):** `C09DX04` (sacubitrilo/valsartán) + `C09AA` (riesgo grave de angioedema; FDA Boxed Warning) y `C09XA02` (aliskireno) + `C09AA`/`C09CA` (`major`).
+   - **Litio (`N05AN01`):** reglas `ddi-lithium-nsaid` (`M01A`), `ddi-lithium-raas` (`C09AA`/`C09CA`) y `ddi-lithium-thiazide` (`C03AA`/`C03BA`) por riesgo de toxicidad por litemia; además `N05AN01` excluido de `beers-antipsychotics-elderly` mediante prefijos `N05AA..N05AX`.
+   - **Metotrexato (`L01BA01` / `L04AX03`):** `ddi-methotrexate-cotrimoxazole` y `ddi-methotrexate-nsaid` (`M01A`) por mielotoxicidad/nefrotoxicidad.
+   - **Beers >= 65 años y función renal:** `beers-muscle-relaxants-elderly` (`M03B`), `beers-urologic-anticholinergics-elderly` (`G04BD`) y `renal-dabigatran-egfr-lt30` (`B01AE07`, `maxEgfr: 29`).
 
 ---
 
@@ -80,9 +104,10 @@ El script Node ESM (`node app/scripts/build-extended-pharma.mjs`) usa `fetch` na
 
 1. **Unitarios (`vitest`):**
    - `extendedCatalog.test.ts`: validar `EXTENDED_PHARMA_DRUGS.length >= 2000`, unicidad de `id`, formato WHO ATC válido cuando exista código, cero colisiones destructivas sobre `CORE_PHARMA_CATALOG` al fusionar con `mergeCatalogWithIngested`, y resolución de fármacos internacionales nuevos en español/inglés (`empagliflozina`, `sacubitrilo`, `semaglutida`, `rivaroxaban`, `dabigatran`, `adalimumab`).
-   - `input.test.ts` y `resolver.test.ts`: validar poda en `suggestClosestMedications` y coincidencia por límite de palabra en `findPartialDrugCandidates`.
-   - `pharmaCatalog.test.ts` y `PharmaCheckModal.test.ts`: validar orden `Core > ISP > Extended > Dexie`, persistencia del catálogo extendido tras `clearCache()`, y badge `EXT` para `external_pack` sin ATC.
+   - `corePack.test.ts`: validar escenarios de polifarmacia con catálogo extendido (*Rivaroxabán + Dabigatrán* → doble anticoagulación crítica, *Semaglutida + Sitagliptina* → duplicidad incretinas, *Litio + Ibuprofeno* → toxicidad y cero falsa duplicidad con `Olanzapina`, *Sacubitrilo/Valsartán + Enalapril* → contraindicated, *Metotrexato + Cotrimoxazol*, *Ciclobenzaprina* en `>= 65`, y *AAS + Ticagrelor* en SCA sin falsa duplicidad).
+   - `input.test.ts` y `resolver.test.ts`: validar poda en `suggestClosestMedications`, prioridad `Core` en `suggestMedications` y coincidencia por límite de palabra en `findPartialDrugCandidates`.
+   - `pharmaCatalog.test.ts` y `PharmaCheckModal.test.ts`: validar orden `Core > ISP > Extended > Dexie`, persistencia del catálogo extendido tras `clearCache()`, tarjeta `pharma-deprescribing-summary` y badge `EXT` para `external_pack` sin ATC.
 2. **Build PWA (`npm run build`):**
    - Comprobar generación de un chunk JS separado para `extendedCatalog` sin absorberlo en `index-*.js`, y `tsc -b` + `oxlint` con `0` errores (`0` warnings en `pharma`).
 3. **E2E (`playwright`, `app/e2e/pharma-check.spec.ts`):**
-   - Verificar que al abrir `PharmaCheckModal` sin red se carga el chunk extendido y resuelve fármacos internacionales fuera de Core/ISP (ej. `Rivaroxaban` / `Semaglutida`) con badge `ATC` y reglas de clase (`B01A` en FA), manteniendo el test de `"Buscar online"` sobre un fármaco sintético no catalogado (p. ej. `farmacoxtest99` si fármacos previos como `dapagliflozina` quedan cubiertos por el catálogo extendido).
+   - Verificar que al abrir `PharmaCheckModal` sin red se carga el chunk extendido, resuelve fármacos internacionales fuera de Core/ISP (ej. `Rivaroxaban`, `Dabigatran` o `Semaglutida`) mostrando badge `ATC`, alerta de polifarmacia / resumen de desprescripción y cobertura de clase (`B01A` en FA), manteniendo el test de `"Buscar online"` sobre un fármaco sintético no catalogado (p. ej. `farmacoxtest99`).
