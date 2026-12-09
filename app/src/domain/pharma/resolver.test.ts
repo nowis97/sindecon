@@ -113,4 +113,53 @@ describe('resolveMedications', () => {
     expect(res.ambiguous).toEqual([])
     expect(res.unresolved).toEqual(['metafolin'])
   })
+
+  it('requires word boundaries on short (< 6 chars) indexed names during partial matching', () => {
+    const base = buildFixtureIndex()
+    const index = createCatalogIndex({
+      ...base.catalog,
+      drugs: [
+        ...base.catalog.drugs,
+        {
+          id: 'amoxicilina',
+          inn: 'Amoxicilina',
+          atcCodes: ['J01CA04'],
+          synonyms: ['Amoxal'],
+          cypRoles: [],
+          acbScore: 0,
+          indications: [],
+          coverage: { hasStructuredIndications: false, hasCypProfile: false },
+          provenance: { source: 'core' },
+        },
+        {
+          id: 'mupirocina',
+          inn: 'Mupirocina',
+          atcCodes: ['D06AX09'],
+          synonyms: ['Cura', 'Cilin', 'Oralx'],
+          cypRoles: [],
+          acbScore: 0,
+          indications: [],
+          coverage: { hasStructuredIndications: false, hasCypProfile: false },
+          provenance: { source: 'isp_cens' },
+        },
+      ],
+    })
+
+    // 'cilin' (5 chars) appears inside 'amoxicilina', must NOT make 'Amoxicilina oral' ambiguous
+    const amoxiOral = resolveMedications(['Amoxicilina oral'], index)
+    expect(amoxiOral.ambiguous).toEqual([])
+    expect(amoxiOral.unresolved).toEqual([])
+    expect(amoxiOral.resolved.map((r) => r.medication.drugId)).toEqual(['amoxicilina'])
+
+    // 'cura' (4 chars) appears inside 'curacion', must NOT trigger a partial match
+    const curacion = resolveMedications(['curacion topica'], index)
+    expect(curacion.resolved).toEqual([])
+    expect(curacion.ambiguous).toEqual([])
+    expect(curacion.unresolved).toEqual(['curacion topica'])
+
+    // 'cura' at a real word boundary DOES resolve
+    const curaCrema = resolveMedications(['Cura crema'], index)
+    expect(curaCrema.ambiguous).toEqual([])
+    expect(curaCrema.resolved.map((r) => r.medication.drugId)).toEqual(['mupirocina'])
+  })
 })

@@ -1,8 +1,14 @@
 import { normalizePharmaText, stripTrailingDosageText, type CatalogIndex } from './catalog'
-import type { MissingFlag, UncoveredRule } from './coverage'
+import {
+  classifyDrugCoverage,
+  summarizeDeprescribing,
+  type MissingFlag,
+  type UncoveredRule,
+} from './coverage'
 import { resolveMedications } from './resolver'
 import type {
   AlertSeverity,
+  CombinationProduct,
   DrugEntry,
   EvaluationReport,
   PatientContext,
@@ -11,6 +17,7 @@ import type {
 } from './types'
 
 export type PharmaTriState = '' | 'yes' | 'no'
+export type PharmaSuggestionTier = 'core' | 'atc' | 'nominal'
 
 export interface PharmaSuggestion {
   kind: 'drug' | 'combination'
@@ -18,6 +25,7 @@ export interface PharmaSuggestion {
   comboId?: string
   label: string
   subtitle?: string
+  sourceTier?: PharmaSuggestionTier
 }
 
 export interface PatientContextParts {
@@ -33,6 +41,23 @@ export interface PatientContextParts {
 
 const MIN_SUGGESTION_QUERY = 2
 const MIN_INDEXED_NAME = 4
+const BIGRAM_PRUNE_THRESHOLD = 500
+
+const SUGGESTION_TIER_ORDER: Record<PharmaSuggestionTier, number> = {
+  core: 0,
+  atc: 1,
+  nominal: 2,
+}
+
+function resolveDrugSuggestionTier(drug: DrugEntry): PharmaSuggestionTier {
+  if (drug.provenance.source === 'core') return 'core'
+  return classifyDrugCoverage(drug) === 'name_only' ? 'nominal' : 'atc'
+}
+
+function resolveComboSuggestionTier(combo: CombinationProduct): PharmaSuggestionTier {
+  if (combo.provenance.source === 'core') return 'core'
+  return combo.atcCode && combo.atcCode.trim().length > 0 ? 'atc' : 'nominal'
+}
 
 function suggestionKey(item: PharmaSuggestion): string {
   return item.kind === 'drug' ? `drug:${item.drugId}` : `combo:${item.comboId}`
@@ -40,7 +65,7 @@ function suggestionKey(item: PharmaSuggestion): string {
 
 /**
  * Sugerencias de autocompletado sobre el catálogo local (fármacos y combinaciones),
- * priorizando coincidencias por prefijo y respetando un límite máximo.
+ * priorizando coincidencias por prefijo y rango clínico (`core > atc > nominal`), respetando un límite máximo.
  */
 export function suggestMedications(
   query: string,
@@ -78,6 +103,7 @@ export function suggestMedications(
         drugId: drug.id,
         label: drug.inn,
         subtitle: drug.atcCodes[0],
+        sourceTier: resolveDrugSuggestionTier(drug),
       })
     }
   }
@@ -92,11 +118,18 @@ export function suggestMedications(
         comboId: combo.id,
         label: combo.displayName,
         subtitle: combo.atcCode,
+        sourceTier: resolveComboSuggestionTier(combo),
       })
     }
   }
 
   const remaining = substring.filter((item) => !seenPrefix.has(suggestionKey(item)))
+  const byTier = (a: PharmaSuggestion, b: PharmaSuggestion) =>
+    SUGGESTION_TIER_ORDER[a.sourceTier ?? 'nominal'] -
+    SUGGESTION_TIER_ORDER[b.sourceTier ?? 'nominal']
+
+  prefix.sort(byTier)
+  remaining.sort(byTier)
 
   return [...prefix, ...remaining].slice(0, limit)
 }
@@ -176,6 +209,35 @@ function damerauLevenshtein(a: string, b: string, maxDist: number): number {
   return prev[lenB]
 }
 
+function buildBigrams(value: string): Set<string> {
+  const bigrams = new Set<string>()
+  for (let i = 0; i < value.length - 1; i += 1) {
+    bigrams.add(value.slice(i, i + 2))
+  }
+  return bigrams
+}
+
+function hasSharedBigram(name: string, keyBigrams: ReadonlySet<string>): boolean {
+  for (let i = 0; i < name.length - 1; i += 1) {
+    if (keyBigrams.has(name.slice(i, i + 2))) return true
+  }
+  return false
+}
+
+function passesFuzzyPrefilter(
+  key: string,
+  indexedName: string,
+  maxDist: number,
+  keyBigrams: ReadonlySet<string> | null,
+): boolean {
+  if (Math.abs(indexedName.length - key.length) > maxDist) return false
+  if (!keyBigrams) return true
+  if (key.length < 4 || indexedName.length < 4) {
+    return indexedName[0] === key[0] || hasSharedBigram(indexedName, keyBigrams)
+  }
+  return hasSharedBigram(indexedName, keyBigrams)
+}
+
 /**
  * Sugiere coincidencias cercanas en el catálogo para entradas con posibles errores tipográficos,
  * sin resolverlas automáticamente.
@@ -190,10 +252,13 @@ export function suggestClosestMedications(
   if (key.length < 3) return []
 
   const maxDist = key.length >= 7 ? 2 : 1
+  const useBigramPrune = catalogIndex.drugsByNormalizedName.size > BIGRAM_PRUNE_THRESHOLD
+  const keyBigrams = useBigramPrune ? buildBigrams(key) : null
   const candidates: Array<{ distance: number; lenDiff: number; suggestion: PharmaSuggestion }> = []
 
   for (const [indexedName, drugs] of catalogIndex.drugsByNormalizedName.entries()) {
     if (indexedName.length < 3) continue
+    if (!passesFuzzyPrefilter(key, indexedName, maxDist, keyBigrams)) continue
     const distance = damerauLevenshtein(key, indexedName, maxDist)
     if (distance > maxDist) continue
     const lenDiff = Math.abs(indexedName.length - key.length)
@@ -206,6 +271,7 @@ export function suggestClosestMedications(
           drugId: drug.id,
           label: drug.inn,
           subtitle: drug.atcCodes[0],
+          sourceTier: resolveDrugSuggestionTier(drug),
         },
       })
     }
@@ -213,6 +279,7 @@ export function suggestClosestMedications(
 
   for (const [indexedName, combos] of catalogIndex.combosByNormalizedName.entries()) {
     if (indexedName.length < MIN_INDEXED_NAME) continue
+    if (!passesFuzzyPrefilter(key, indexedName, maxDist, keyBigrams)) continue
     const distance = damerauLevenshtein(key, indexedName, maxDist)
     if (distance > maxDist) continue
     const lenDiff = Math.abs(indexedName.length - key.length)
@@ -225,6 +292,7 @@ export function suggestClosestMedications(
           comboId: combo.id,
           label: combo.displayName,
           subtitle: combo.atcCode,
+          sourceTier: resolveComboSuggestionTier(combo),
         },
       })
     }
@@ -296,6 +364,28 @@ export function formatClinicalSummary(parts: {
     }
   } else {
     lines.push('Alertas críticas/altas/moderadas: ninguna detectada en catálogo actual.')
+  }
+
+  const deprescribing = summarizeDeprescribing(parts.report)
+  if (deprescribing.hasOpportunities) {
+    const details: string[] = []
+    if (deprescribing.isPolypharmacy) {
+      details.push(`polifarmacia (${parts.report.polypharmacySummary.activeIngredientCount} activos)`)
+    }
+    if (deprescribing.duplicateCount > 0) {
+      details.push(
+        `${deprescribing.duplicateCount} ${deprescribing.duplicateCount === 1 ? 'duplicidad' : 'duplicidades'}`,
+      )
+    }
+    if (deprescribing.beersStoppCount > 0) {
+      details.push(
+        `${deprescribing.beersStoppCount} ${deprescribing.beersStoppCount === 1 ? 'criterio Beers/STOPP' : 'criterios Beers/STOPP'}`,
+      )
+    }
+    if (deprescribing.acbTotalScore >= 2) {
+      details.push(`ACB ${deprescribing.acbTotalScore}`)
+    }
+    lines.push(`Oportunidades de desprescripción: ${details.join(', ')}.`)
   }
 
   if (parts.uncoveredRules.length > 0) {
