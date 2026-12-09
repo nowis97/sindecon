@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { createCatalogIndex, mergeCatalogWithIngested } from './catalog'
 import { describeUncoveredRules } from './coverage'
-import { createCoreCatalogIndex } from './corePack'
+import { CORE_PHARMA_CATALOG, createCoreCatalogIndex } from './corePack'
 import { evaluatePatientRegimen } from './engine'
 import {
   buildPatientContext,
@@ -11,6 +12,8 @@ import {
   suggestClosestMedications,
   suggestMedications,
 } from './input'
+import { EXTENDED_PHARMA_DRUGS } from './packs/extendedCatalog'
+import type { KnowledgeCatalog } from './types'
 
 const index = createCoreCatalogIndex()
 
@@ -77,6 +80,106 @@ describe('suggestMedications', () => {
     expect(suggestMedications('', index)).toEqual([])
     expect(suggestMedications('s', index)).toEqual([])
     expect(suggestMedications('  a  ', index)).toEqual([])
+  })
+
+  it('populates sourceTier and ranks core ahead of atc ahead of nominal within prefix and substring buckets', () => {
+    const mergedIndex = createCatalogIndex(
+      mergeCatalogWithIngested(CORE_PHARMA_CATALOG, EXTENDED_PHARMA_DRUGS),
+    )
+
+    const atorMatches = suggestMedications('ator', mergedIndex, 10)
+    const atorvastatina = atorMatches.find((s) => s.drugId === 'atorvastatina')
+    expect(atorvastatina).toBeDefined()
+    expect(atorvastatina?.sourceTier).toBe('core')
+    expect(atorMatches[0]?.sourceTier).toBe('core')
+
+    const tierCatalog: KnowledgeCatalog = {
+      version: 'tier-test',
+      drugs: [
+        {
+          id: 'nom-prefix',
+          inn: 'ZetaNominalPrefix',
+          atcCodes: [],
+          synonyms: ['zetalon-nom'],
+          cypRoles: [],
+          acbScore: 0,
+          indications: [],
+          coverage: { hasStructuredIndications: false, hasCypProfile: false },
+          provenance: { source: 'isp_cens' },
+        },
+        {
+          id: 'atc-prefix',
+          inn: 'ZetaAtcPrefix',
+          atcCodes: ['A01AA01'],
+          synonyms: ['zetalon-atc'],
+          cypRoles: [],
+          acbScore: 0,
+          indications: [],
+          coverage: { hasStructuredIndications: false, hasCypProfile: false },
+          provenance: { source: 'external_pack' },
+        },
+        {
+          id: 'core-prefix',
+          inn: 'ZetaCorePrefix',
+          atcCodes: ['A01AA02'],
+          synonyms: ['zetalon-core'],
+          cypRoles: [],
+          acbScore: 0,
+          indications: [],
+          coverage: { hasStructuredIndications: true, hasCypProfile: true },
+          provenance: { source: 'core' },
+        },
+        {
+          id: 'nom-sub',
+          inn: 'AlfaNominalSub',
+          atcCodes: [],
+          synonyms: ['pre-zetalon-nom'],
+          cypRoles: [],
+          acbScore: 0,
+          indications: [],
+          coverage: { hasStructuredIndications: false, hasCypProfile: false },
+          provenance: { source: 'isp_cens' },
+        },
+        {
+          id: 'atc-sub',
+          inn: 'AlfaAtcSub',
+          atcCodes: ['A01AA03'],
+          synonyms: ['pre-zetalon-atc'],
+          cypRoles: [],
+          acbScore: 0,
+          indications: [],
+          coverage: { hasStructuredIndications: false, hasCypProfile: false },
+          provenance: { source: 'external_pack' },
+        },
+        {
+          id: 'core-sub',
+          inn: 'AlfaCoreSub',
+          atcCodes: ['A01AA04'],
+          synonyms: ['pre-zetalon-core'],
+          cypRoles: [],
+          acbScore: 0,
+          indications: [],
+          coverage: { hasStructuredIndications: true, hasCypProfile: true },
+          provenance: { source: 'core' },
+        },
+      ],
+      combinations: [],
+      pairRules: [],
+      conditionRules: [],
+      startRules: [],
+      duplicationGroups: [],
+      duplicationExceptions: [],
+    }
+    const tierIndex = createCatalogIndex(tierCatalog)
+    const ranked = suggestMedications('zetalon', tierIndex, 10)
+    expect(ranked.map((r) => [r.drugId, r.sourceTier])).toEqual([
+      ['core-prefix', 'core'],
+      ['atc-prefix', 'atc'],
+      ['nom-prefix', 'nominal'],
+      ['core-sub', 'core'],
+      ['atc-sub', 'atc'],
+      ['nom-sub', 'nominal'],
+    ])
   })
 })
 
@@ -229,6 +332,24 @@ describe('suggestClosestMedications', () => {
     expect(suggestClosestMedications('zzzzxxxxx123', index, 3)).toEqual([])
     expect(suggestClosestMedications('metfomina', index, 0)).toEqual([])
   })
+
+  it('finds typos accurately and fast (< 50 ms) over the merged 3,492-drug catalog', () => {
+    const largeIndex = createCatalogIndex(
+      mergeCatalogWithIngested(CORE_PHARMA_CATALOG, EXTENDED_PHARMA_DRUGS),
+    )
+    expect(largeIndex.drugsByNormalizedName.size).toBeGreaterThan(500)
+
+    const startMs = performance.now()
+    const matches = suggestClosestMedications('empagliflozna', largeIndex, 3)
+    const elapsedMs = performance.now() - startMs
+
+    expect(matches.some((m) => m.label.toLowerCase().includes('empagliflozin'))).toBe(true)
+    expect(elapsedMs).toBeLessThan(50)
+
+    // 3-character query still finds 1-edit short names when bigram/first-char pruning is active
+    const shortMatches = suggestClosestMedications('tdg', largeIndex, 5)
+    expect(shortMatches.some((m) => m.drugId === 'tenofovir-disoproxil')).toBe(true)
+  })
 })
 
 describe('formatClinicalSummary', () => {
@@ -261,5 +382,41 @@ describe('formatClinicalSummary', () => {
     expect(summary).toContain('VIH / TARV')
     expect(summary).toContain('Crítica')
     expect(summary).toContain('farmacoX')
+    expect(summary).not.toContain('Oportunidades de desprescripción')
+  })
+
+  it('includes deprescribing opportunities summary line when duplicates, Beers/STOPP, ACB >= 2, or polypharmacy are present', () => {
+    const ibu = index.drugsById.get('ibuprofeno')!
+    const diclo = index.drugsById.get('diclofenaco')!
+    const clor = index.drugsById.get('clorfenamina')!
+    const patient = buildPatientContext({
+      medications: [
+        { drugId: 'ibuprofeno' },
+        { drugId: 'diclofenaco' },
+        { drugId: 'clorfenamina' },
+      ],
+      conditionCodes: ['pain', 'allergy'],
+      ageYears: '72',
+      eGfr: '75',
+      qtcMs: '',
+      pregnant: '',
+      breastfeeding: '',
+      childPugh: '',
+    })
+    const report = evaluatePatientRegimen(patient, index)
+    const uncovered = describeUncoveredRules(patient, index)
+
+    const summary = formatClinicalSummary({
+      resolvedDrugs: [ibu, diclo, clor],
+      conditionLabels: ['Dolor', 'Alergia'],
+      report,
+      uncoveredRules: uncovered,
+      unresolvedQueries: [],
+    })
+
+    expect(summary).toContain('Oportunidades de desprescripción')
+    expect(summary).toContain('duplicidad')
+    expect(summary).toContain('Beers/STOPP')
+    expect(summary).toContain('ACB')
   })
 })

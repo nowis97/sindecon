@@ -3,6 +3,7 @@ import type {
   AlertSeverity,
   ConditionRiskRule,
   DrugEntry,
+  EvaluationReport,
   PatientContext,
 } from './types'
 
@@ -35,6 +36,17 @@ export interface UncoveredRule {
   missingFlag: MissingFlag
   affectedDrugIds: string[]
   severity: AlertSeverity
+}
+
+/**
+ * Evalúa si un fármaco cumple `rule.target` sin coincidir con `rule.excludeTarget`.
+ */
+export function matchesConditionRuleTarget(
+  drug: DrugEntry,
+  rule: Pick<ConditionRiskRule, 'target' | 'excludeTarget'>,
+): boolean {
+  if (!matchesRuleTarget(drug, rule.target)) return false
+  return !rule.excludeTarget || !matchesRuleTarget(drug, rule.excludeTarget)
 }
 
 function firstMissingFlag(rule: ConditionRiskRule, patient: PatientContext): MissingFlag | null {
@@ -102,7 +114,7 @@ export function describeUncoveredRules(
   const seenKeys = new Set<string>()
 
   for (const rule of catalogIndex.catalog.conditionRules) {
-    const matchingDrugs = activeDrugs.filter((drug) => matchesRuleTarget(drug, rule.target))
+    const matchingDrugs = activeDrugs.filter((drug) => matchesConditionRuleTarget(drug, rule))
     if (matchingDrugs.length === 0) continue
 
     for (const drug of matchingDrugs) {
@@ -127,4 +139,35 @@ export function describeUncoveredRules(
   }
 
   return uncovered.sort((a, b) => a.ruleId.localeCompare(b.ruleId) || a.affectedDrugIds[0].localeCompare(b.affectedDrugIds[0]))
+}
+
+export interface DeprescribingSummary {
+  isPolypharmacy: boolean
+  duplicateCount: number
+  beersStoppCount: number
+  acbTotalScore: number
+  hasOpportunities: boolean
+}
+
+/**
+ * Resume las oportunidades accionables de desprescripción a partir de un EvaluationReport.
+ */
+export function summarizeDeprescribing(report: EvaluationReport): DeprescribingSummary {
+  const duplicateCount =
+    report.polypharmacySummary.duplicateAtcGroups.length +
+    report.alerts.filter((a) => a.category === 'exact_duplication').length
+  const beersStoppCount = report.alerts.filter(
+    (a) => a.category === 'polypharmacy_criteria',
+  ).length
+  const acbTotalScore = report.polypharmacySummary.acbTotalScore
+  const isPolypharmacy = report.polypharmacySummary.isPolypharmacy
+
+  return {
+    isPolypharmacy,
+    duplicateCount,
+    beersStoppCount,
+    acbTotalScore,
+    hasOpportunities:
+      isPolypharmacy || duplicateCount > 0 || beersStoppCount > 0 || acbTotalScore >= 2,
+  }
 }

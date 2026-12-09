@@ -46,12 +46,27 @@ function classifyExactMatchKind(drug: DrugEntry, key: string): 'id' | 'inn' | 's
   return 'synonym'
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function matchesIndexedInQuery(key: string, indexedName: string): boolean {
+  if (!key.includes(indexedName)) return false
+  if (indexedName.length < 6) {
+    return new RegExp(`(?:^|[\\s/-])${escapeRegex(indexedName)}(?:$|[\\s/-])`).test(key)
+  }
+  return true
+}
+
 function findPartialDrugCandidates(key: string, catalogIndex: CatalogIndex): DrugEntry[] {
   if (key.length < 4) return []
   const unique = new Map<string, DrugEntry>()
 
   for (const [indexedName, drugs] of catalogIndex.drugsByNormalizedName.entries()) {
-    if (indexedName.includes(key) || (indexedName.length >= 4 && key.includes(indexedName))) {
+    if (
+      indexedName.includes(key) ||
+      (indexedName.length >= 4 && matchesIndexedInQuery(key, indexedName))
+    ) {
       for (const drug of drugs) {
         unique.set(drug.id, drug)
       }

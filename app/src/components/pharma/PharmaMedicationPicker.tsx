@@ -33,6 +33,8 @@ export interface PharmaMedicationPickerProps {
   lookupNotice?: string | null
   cachedCount?: { drugs: number; combinations: number }
   onClearCache?: () => void
+  isLoadingCatalog?: boolean
+  initialQuery?: string
 }
 
 /**
@@ -54,8 +56,10 @@ export function PharmaMedicationPicker({
   lookupNotice,
   cachedCount,
   onClearCache,
+  isLoadingCatalog = false,
+  initialQuery = '',
 }: PharmaMedicationPickerProps) {
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
   const [pastedText, setPastedText] = useState('')
   const [isPasteMode, setIsPasteMode] = useState(false)
   const [editing, setEditing] = useState<Record<string, string>>({})
@@ -177,26 +181,49 @@ export function PharmaMedicationPicker({
             </button>
           </div>
 
+          {isLoadingCatalog && (
+            <p
+              className="text-[11px] text-[var(--ch-text-muted)]"
+              data-testid="pharma-catalog-loading"
+            >
+              Cargando catálogo extendido…
+            </p>
+          )}
+
           {suggestions.length > 0 && (
             <ul className="flex flex-wrap gap-1.5" data-testid="pharma-suggestions">
               {suggestions.map((suggestion, idx) => {
                 const isActive = idx === activeSuggestionIdx
+                const suggestionTierLabel =
+                  suggestion.sourceTier === 'core'
+                    ? 'Core'
+                    : suggestion.sourceTier === 'atc'
+                      ? 'ATC'
+                      : null
                 return (
                   <li key={`${suggestion.kind}:${suggestion.drugId ?? suggestion.comboId ?? idx}`}>
                     <button
                       type="button"
                       onClick={() => handleAddSingle(suggestion.label)}
                       aria-current={isActive ? 'true' : undefined}
-                      className={`rounded-full border px-2.5 py-1 text-xs transition ${
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition ${
                         isActive
                           ? 'border-[var(--ch-accent)] bg-[var(--ch-accent-soft)] font-semibold text-[var(--ch-accent)]'
                           : 'border-[var(--ch-border-subtle)] text-[var(--ch-text-secondary)] hover:border-[var(--ch-accent)]'
                       }`}
                     >
-                      {suggestion.label}
+                      <span>{suggestion.label}</span>
                       {suggestion.subtitle ? (
-                        <span className="ml-1 text-[10px] text-[var(--ch-text-muted)]">
+                        <span className="text-[10px] text-[var(--ch-text-muted)]">
                           {suggestion.subtitle}
+                        </span>
+                      ) : null}
+                      {suggestionTierLabel ? (
+                        <span
+                          data-testid={`pharma-suggestion-tier-${suggestion.drugId ?? suggestion.comboId ?? idx}`}
+                          className="rounded bg-[var(--ch-bg-primary)] px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[var(--ch-text-muted)]"
+                        >
+                          {suggestionTierLabel}
                         </span>
                       ) : null}
                     </button>
@@ -265,6 +292,18 @@ export function PharmaMedicationPicker({
               )
               const isSelectedMonograph = selectedMonographDrugId === item.medication.drugId
               const coverageTier = drug ? classifyDrugCoverage(drug) : 'name_only'
+              const isExternalPack = drug?.provenance.source === 'external_pack'
+              const tierBadgeLabel =
+                coverageTier === 'atc_only' ? 'ATC' : isExternalPack ? 'EXT' : 'ISP'
+              const nominalSourceLabel = isExternalPack
+                ? 'Solo catálogo extendido'
+                : 'Solo catálogo nominal ISP'
+              const tierBadgeTitle =
+                coverageTier === 'atc_only'
+                  ? 'Cobertura parcial por clase WHO ATC'
+                  : onLookupOnline && !hasMonograph
+                    ? `${nominalSourceLabel}; usa Buscar ficha para enriquecer`
+                    : nominalSourceLabel
               const lookupTarget = drug?.inn ?? chipLabel
               const isChipLookingUp = lookingUpQuery === lookupTarget
 
@@ -277,16 +316,10 @@ export function PharmaMedicationPicker({
                   {coverageTier !== 'full' && (
                     <span
                       data-testid={`pharma-chip-tier-${item.medication.drugId}`}
-                      title={
-                        coverageTier === 'atc_only'
-                          ? 'Cobertura parcial por clase WHO ATC'
-                          : onLookupOnline && !hasMonograph
-                            ? 'Solo catálogo nominal ISP; usa Buscar ficha para enriquecer'
-                            : 'Solo catálogo nominal ISP'
-                      }
+                      title={tierBadgeTitle}
                       className="rounded bg-[var(--ch-bg-primary)] px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--ch-text-muted)]"
                     >
-                      {coverageTier === 'atc_only' ? 'ATC' : 'ISP'}
+                      {tierBadgeLabel}
                     </span>
                   )}
                   {onSelectMonograph && hasMonograph && (

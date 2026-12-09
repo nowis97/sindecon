@@ -2,6 +2,7 @@ import { db } from './db'
 import {
   CORE_PHARMA_CATALOG,
   createCatalogIndex,
+  loadExtendedPharmaDrugs,
   mergeCatalogWithIngested,
   type CatalogIndex,
   type CatalogStore,
@@ -159,17 +160,19 @@ export function createDexiePharmaCatalogStore(): DexiePharmaCatalogStore {
 }
 
 /**
- * Carga la caché local de Dexie y la fusiona con `CORE_PHARMA_CATALOG` garantizando
- * prioridad absoluta del Core Pack sobre reglas, perfiles CYP, ACB e indicaciones.
+ * Carga de forma diferida el pack extendido y la caché local de Dexie, fusionando
+ * en orden `Core > ISP > Extended > Dexie` para preservar prioridad clínica del Core Pack.
  */
 export async function loadMergedCatalogIndex(
   store: DexiePharmaCatalogStore = createDexiePharmaCatalogStore(),
 ): Promise<CatalogIndex> {
-  const [cachedDrugs, cachedCombos] = await Promise.all([
+  const [extendedDrugs, cachedDrugs, cachedCombos] = await Promise.all([
+    loadExtendedPharmaDrugs(),
     store.load(),
     store.loadCombinations(),
   ])
-  const merged = mergeCatalogWithIngested(CORE_PHARMA_CATALOG, cachedDrugs)
+  const withExtended = mergeCatalogWithIngested(CORE_PHARMA_CATALOG, extendedDrugs)
+  const merged = mergeCatalogWithIngested(withExtended, cachedDrugs)
   return createCatalogIndex({
     ...merged,
     combinations: mergeCombinationsPreservingCore(merged.combinations, cachedCombos),

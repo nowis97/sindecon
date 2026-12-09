@@ -44,6 +44,7 @@ export {
 export { resolveMedications } from './resolver'
 export { evaluatePatientRegimen } from './engine'
 export { CORE_PHARMA_CATALOG, createCoreCatalogIndex } from './corePack'
+export { loadExtendedPharmaDrugs } from './extendedLoader'
 export {
   createInMemoryCatalogStore,
   createOnlineIngestor,
@@ -55,6 +56,8 @@ export {
 export {
   classifyDrugCoverage,
   describeUncoveredRules,
+  summarizeDeprescribing,
+  type DeprescribingSummary,
   type DrugCoverageTier,
   type MissingFlag,
   type UncoveredRule,
@@ -74,4 +77,9 @@ export {
   buildPatientContext,
   formatClinicalSummary,
 } from './input'
-export type { PatientContextParts, PharmaSuggestion, PharmaTriState } from './input'
+export type {
+  PatientContextParts,
+  PharmaSuggestion,
+  PharmaSuggestionTier,
+  PharmaTriState,
+} from './input'

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { createCatalogIndex } from './catalog'
-import { describeUncoveredRules } from './coverage'
+import { createCatalogIndex, mergeCatalogWithIngested } from './catalog'
+import { describeUncoveredRules, summarizeDeprescribing } from './coverage'
 import { CORE_PHARMA_CATALOG, createCoreCatalogIndex } from './corePack'
-import type { PatientContext } from './types'
+import type { DrugEntry, EvaluationReport, PatientContext } from './types'
 
 function buildPatient(overrides: Partial<PatientContext> = {}): PatientContext {
   return {
@@ -220,5 +220,110 @@ describe('describeUncoveredRules', () => {
     const uniqueKeys = new Set(metforminaEntries.map((u) => `${u.ruleId}::${u.affectedDrugIds.join(',')}`))
     expect(uniqueKeys.size).toBe(metforminaEntries.length)
     expect(uncovered.some((u) => u.affectedDrugIds.includes('unknown-drug-xyz'))).toBe(false)
+  })
+
+  it('respects excludeTarget so lithium (N05AN01) without ageYears never triggers uncovered beers-antipsychotics-elderly', () => {
+    const lithiumEntry: DrugEntry = {
+      id: 'litio',
+      inn: 'Litio',
+      atcCodes: ['N05AN01'],
+      synonyms: [],
+      cypRoles: [],
+      acbScore: 0,
+      indications: [],
+      coverage: { hasStructuredIndications: false, hasCypProfile: false },
+      provenance: { source: 'external_pack' },
+    }
+    const index = createCatalogIndex(mergeCatalogWithIngested(CORE_PHARMA_CATALOG, [lithiumEntry]))
+
+    const uncovered = describeUncoveredRules(
+      buildPatient({
+        medications: [{ drugId: 'litio' }, { drugId: 'olanzapina' }],
+        conditions: ['psychosis'],
+      }),
+      index,
+    )
+
+    const antipsychoticUncovered = uncovered.filter(
+      (u) => u.ruleId === 'beers-antipsychotics-elderly',
+    )
+    expect(antipsychoticUncovered).toHaveLength(1)
+    expect(antipsychoticUncovered[0]?.affectedDrugIds).toEqual(['olanzapina'])
+  })
+})
+
+describe('summarizeDeprescribing', () => {
+  function baseReport(overrides: Partial<EvaluationReport> = {}): EvaluationReport {
+    return {
+      alerts: [],
+      polypharmacySummary: {
+        activeIngredientCount: 2,
+        isPolypharmacy: false,
+        isHyperPolypharmacy: false,
+        acbTotalScore: 0,
+        duplicateAtcGroups: [],
+      },
+      indicationAudit: {
+        coveredDrugs: [],
+        drugsWithoutDocumentedIndication: [],
+        missingStartTherapies: [],
+      },
+      coverageWarnings: [],
+      ...overrides,
+    }
+  }
+
+  it('returns hasOpportunities=false for clean regimens under 5 drugs without duplicates, Beers/STOPP, or ACB >= 2', () => {
+    expect(summarizeDeprescribing(baseReport())).toEqual({
+      isPolypharmacy: false,
+      duplicateCount: 0,
+      beersStoppCount: 0,
+      acbTotalScore: 0,
+      hasOpportunities: false,
+    })
+  })
+
+  it('counts ATC and exact duplications, polypharmacy_criteria alerts, and ACB burden', () => {
+    const summary = summarizeDeprescribing(
+      baseReport({
+        alerts: [
+          {
+            id: 'exact-dup-metformina',
+            category: 'exact_duplication',
+            severity: 'high',
+            title: 'Duplicado',
+            involvedDrugIds: ['metformina'],
+            clinicalRisk: 'Riesgo',
+            recommendedAction: 'Consolidar',
+            source: 'Duplication Check',
+          },
+          {
+            id: 'beers-first-gen-antihistamines',
+            category: 'polypharmacy_criteria',
+            severity: 'high',
+            title: 'Beers',
+            involvedDrugIds: ['clorfenamina'],
+            clinicalRisk: 'Riesgo',
+            recommendedAction: 'Suspender',
+            source: 'AGS Beers 2023',
+          },
+        ],
+        polypharmacySummary: {
+          activeIngredientCount: 5,
+          isPolypharmacy: true,
+          isHyperPolypharmacy: false,
+          acbTotalScore: 3,
+          duplicateAtcGroups: ['AINEs (M01A)'],
+        },
+      }),
+    )
+
+    expect(summary).toEqual({
+      isPolypharmacy: true,
+      duplicateCount: 2,
+      beersStoppCount: 1,
+      acbTotalScore: 3,
+      hasOpportunities: true,
+    })
   })
 })
