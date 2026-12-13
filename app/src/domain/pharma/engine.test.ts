@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { createCatalogIndex } from './catalog'
+import { createCatalogIndex, mergeCatalogWithIngested } from './catalog'
+import { CORE_PHARMA_CATALOG, createCoreCatalogIndex } from './corePack'
+import { describeUncoveredRules } from './coverage'
 import { evaluatePatientRegimen } from './engine'
 import { classifyDrugCoverage } from './index'
+import { EXTENDED_PHARMA_DRUGS } from './packs/extendedCatalog'
 import type { DrugEntry, KnowledgeCatalog } from './types'
 
 function buildClinicalTestCatalog(): KnowledgeCatalog {
@@ -577,5 +580,137 @@ describe('evaluatePatientRegimen', () => {
     expect(report.coverageWarnings.find((w) => w.drugId === 'nominal-only')?.message).toContain(
       'Solo catálogo nominal ISP',
     )
+  })
+
+  it('evaluates daily and single-dose ceilings, Child-Pugh B/C hepatic limits, and scheduled + PRN summation', () => {
+    const coreIndex = createCoreCatalogIndex()
+
+    // 1. Paracetamol > 4.000 mg/día con pauta fija + SOS superpuesta
+    const paracetamolCombo = evaluatePatientRegimen(
+      {
+        conditions: ['pain'],
+        clinicalFlags: { eGfr: 85 },
+        medications: [
+          { drugId: 'paracetamol', doseText: '1 g', frequency: 'c/8h', sourceLabel: 'Paracetamol 1g' },
+          {
+            drugId: 'paracetamol',
+            doseText: '1 g',
+            frequency: 'c/12h',
+            isPrn: true,
+            sourceLabel: 'Tapsin SOS',
+          },
+        ],
+      },
+      coreIndex,
+    )
+
+    const maxDailyAlert = paracetamolCombo.alerts.find((a) => a.id === 'dose-paracetamol-max-daily')
+    expect(maxDailyAlert?.category).toBe('dose_ceiling')
+    expect(maxDailyAlert?.severity).toBe('critical')
+    expect(maxDailyAlert?.mechanism).toContain('pautado')
+    expect(maxDailyAlert?.mechanism).toContain('SOS')
+
+    const dupAlert = paracetamolCombo.alerts.find((a) => a.id === 'exact-dup-paracetamol')
+    expect(dupAlert?.clinicalRisk).toContain('SOS/PRN')
+    expect(dupAlert?.clinicalRisk).toContain('5.000 mg/día')
+
+    // 2. Paracetamol > 2.000 mg/día en hepatopatía Child-Pugh B/C suprime alerta genérica y dispara regla específica de dosis
+    const hepaticExceeds = evaluatePatientRegimen(
+      {
+        conditions: ['pain'],
+        clinicalFlags: { childPugh: 'B', eGfr: 80 },
+        medications: [{ drugId: 'paracetamol', doseText: '1 g', frequency: 'c/8h' }],
+      },
+      coreIndex,
+    )
+    expect(hepaticExceeds.alerts.some((a) => a.id === 'dose-paracetamol-hepatic-childpugh')).toBe(true)
+    expect(hepaticExceeds.alerts.some((a) => a.id === 'hepatic-paracetamol-childpugh')).toBe(false)
+
+    // 3. Paracetamol <= 2.000 mg/día en Child-Pugh B/C mantiene recordatorio moderado sin alerta de exceso de techo
+    const hepaticSafe = evaluatePatientRegimen(
+      {
+        conditions: ['pain'],
+        clinicalFlags: { childPugh: 'B', eGfr: 80 },
+        medications: [{ drugId: 'paracetamol', doseText: '500 mg', frequency: 'c/8h' }],
+      },
+      coreIndex,
+    )
+    expect(hepaticSafe.alerts.some((a) => a.id === 'dose-paracetamol-hepatic-childpugh')).toBe(false)
+    expect(hepaticSafe.alerts.some((a) => a.id === 'hepatic-paracetamol-childpugh')).toBe(true)
+  })
+
+  it('evaluates renal dose-adjustment ceilings by eGFR and ignores non-systemic routes', () => {
+    const mergedIndex = createCatalogIndex(
+      mergeCatalogWithIngested(CORE_PHARMA_CATALOG, EXTENDED_PHARMA_DRUGS),
+    )
+
+    // Metformina > 1.000 mg/día con eGFR 30-44 mL/min
+    const metforminHighEgfr38 = evaluatePatientRegimen(
+      {
+        conditions: ['t2dm', 'ckd'],
+        clinicalFlags: { eGfr: 38 },
+        medications: [{ drugId: 'metformina', doseText: '850 mg', frequency: 'c/12h' }],
+      },
+      mergedIndex,
+    )
+    expect(metforminHighEgfr38.alerts.some((a) => a.id === 'dose-metformin-egfr-30-44')).toBe(true)
+
+    const metforminAdjustedEgfr38 = evaluatePatientRegimen(
+      {
+        conditions: ['t2dm', 'ckd'],
+        clinicalFlags: { eGfr: 38 },
+        medications: [{ drugId: 'metformina', doseText: '500 mg', frequency: 'c/12h' }],
+      },
+      mergedIndex,
+    )
+    expect(metforminAdjustedEgfr38.alerts.some((a) => a.id === 'dose-metformin-egfr-30-44')).toBe(false)
+
+    // Pregabalina, Apixabán, Rivaroxabán, Alopurinol y Domperidona
+    const renalRegimen = evaluatePatientRegimen(
+      {
+        conditions: ['neuropathic_pain', 'atrial_fibrillation'],
+        clinicalFlags: { eGfr: 25 },
+        medications: [
+          { drugId: 'pregabalina', doseText: '150 mg', frequency: 'c/8h' },
+          { drugId: 'apixaban', doseText: '5 mg', frequency: 'c/12h' },
+          { drugId: 'rivaroxaban', doseText: '20 mg', frequency: 'al día' },
+          { drugId: 'alopurinol', doseText: '300 mg', frequency: 'al día' },
+          { drugId: 'domperidona', doseText: '20 mg', frequency: 'c/8h' },
+        ],
+      },
+      mergedIndex,
+    )
+    const alertIds = renalRegimen.alerts.map((a) => a.id)
+    expect(alertIds).toEqual(
+      expect.arrayContaining([
+        'dose-pregabalin-egfr-lt60',
+        'dose-apixaban-egfr-lt30',
+        'dose-rivaroxaban-egfr-lt50',
+        'dose-allopurinol-egfr-lt60',
+        'dose-domperidone-max-daily',
+      ]),
+    )
+    expect(alertIds).not.toContain('renal-apixaban-egfr-lt30')
+
+    // Vía tópica no dispara STOPP renal sistémico ni queda marcada como regla descubierta por falta de eGFR
+    const topicalRegimen = evaluatePatientRegimen(
+      {
+        conditions: ['pain'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'diclofenaco', route: 'topical' }],
+      },
+      mergedIndex,
+    )
+    expect(topicalRegimen.alerts.some((a) => a.id === 'stopp-nsaid-ckd')).toBe(false)
+    expect(
+      describeUncoveredRules(
+        {
+          conditions: ['pain'],
+          clinicalFlags: {},
+          medications: [{ drugId: 'diclofenaco', route: 'topical' }],
+        },
+        mergedIndex,
+      ).some((u) => u.ruleId === 'stopp-nsaid-ckd'),
+    ).toBe(false)
   })
 })

@@ -18,10 +18,17 @@ import type { KnowledgeCatalog } from './types'
 const index = createCoreCatalogIndex()
 
 describe('splitPastedMedicationText', () => {
-  it('splits by lines and inner separators and drops blanks', () => {
+  it('splits by lines and inner separators while preserving decimal commas and dropping blanks', () => {
     expect(
-      splitPastedMedicationText('Truvada 200/300 mg\n\nSimvastatina 20 mg; Losartán 50 mg, \n  '),
-    ).toEqual(['Truvada 200/300 mg', 'Simvastatina 20 mg', 'Losartán 50 mg'])
+      splitPastedMedicationText(
+        'Truvada 200/300 mg\n\nSimvastatina 20 mg; Apixabán 2,5 mg c/12h, Losartán 50 mg, \n  ',
+      ),
+    ).toEqual([
+      'Truvada 200/300 mg',
+      'Simvastatina 20 mg',
+      'Apixabán 2,5 mg c/12h',
+      'Losartán 50 mg',
+    ])
   })
 
   it('returns empty array for empty or whitespace-only text', () => {
@@ -418,5 +425,42 @@ describe('formatClinicalSummary', () => {
     expect(summary).toContain('duplicidad')
     expect(summary).toContain('Beers/STOPP')
     expect(summary).toContain('ACB')
+  })
+
+  it('includes route, dosage, frequency, PRN, and linked condition labels when medications are passed', () => {
+    const para = index.drugsById.get('paracetamol')!
+    const medications = [
+      {
+        drugId: 'paracetamol',
+        doseText: '500 mg',
+        frequency: 'c/8h',
+        route: 'oral',
+        isPrn: true,
+        linkedConditionCode: 'pain',
+      },
+    ]
+    const patient = buildPatientContext({
+      medications,
+      conditionCodes: ['pain'],
+      ageYears: '40',
+      eGfr: '90',
+      qtcMs: '',
+      pregnant: '',
+      breastfeeding: '',
+      childPugh: '',
+    })
+    const report = evaluatePatientRegimen(patient, index)
+
+    const summary = formatClinicalSummary({
+      resolvedDrugs: [para],
+      medications,
+      conditionLabels: ['Dolor agudo / inflamación'],
+      conditionLabelByCode: new Map([['pain', 'Dolor agudo / inflamación']]),
+      report,
+      uncoveredRules: [],
+      unresolvedQueries: [],
+    })
+
+    expect(summary).toContain('Paracetamol (500 mg · c/8h · Oral · SOS · Indicación: Dolor agudo / inflamación)')
   })
 })

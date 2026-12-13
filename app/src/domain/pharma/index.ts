@@ -12,6 +12,7 @@ export type {
   CypEnzyme,
   CypRole,
   CypRoleType,
+  DoseCheckRule,
   DrugEntry,
   DrugIndication,
   DrugPairRule,
@@ -22,6 +23,7 @@ export type {
   IngestStatus,
   KnowledgeCatalog,
   KnowledgeSource,
+  MedicationRoute,
   PatientContext,
   PatientMedicationInput,
   Provenance,
@@ -40,6 +42,19 @@ export {
   stripTrailingDosageText,
   type CatalogIndex,
 } from './catalog'
+
+export {
+  MEDICATION_ROUTE_OPTIONS,
+  formatDoseAmountMg,
+  formatMedicationAnnotation,
+  getRouteShortLabel,
+  isNonSystemicRoute,
+  parseMedicationDosage,
+  parseMedicationLineMetadata,
+  type MedicationRouteOption,
+  type ParsedDosage,
+  type ParsedMedicationLineMetadata,
+} from './dosage'
 
 export { resolveMedications } from './resolver'
 export { evaluatePatientRegimen } from './engine'

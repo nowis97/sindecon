@@ -1,8 +1,10 @@
 import { normalizePharmaText, stripTrailingDosageText, type CatalogIndex } from './catalog'
+import { parseMedicationLineMetadata, type ParsedMedicationLineMetadata } from './dosage'
 import type {
   AmbiguousResolution,
   CombinationProduct,
   DrugEntry,
+  MedicationRoute,
   PatientMedicationInput,
   RawMedicationInput,
   ResolutionResult,
@@ -11,9 +13,10 @@ import type {
 
 interface NormalizedInputRecord {
   query: string
+  sourceLabel?: string
   doseText?: string
   frequency?: string
-  route?: string
+  route?: MedicationRoute | string
   isPrn?: boolean
   linkedConditionCode?: string
 }
@@ -28,15 +31,21 @@ function toRecord(input: RawMedicationInput): NormalizedInputRecord {
 function buildMedicationInput(
   drugId: string,
   record: NormalizedInputRecord,
+  parsedMeta: ParsedMedicationLineMetadata,
 ): PatientMedicationInput {
+  const doseText = record.doseText !== undefined ? record.doseText : parsedMeta.doseText
+  const frequency = record.frequency !== undefined ? record.frequency : parsedMeta.frequency
+  const route = record.route !== undefined ? record.route : parsedMeta.route
+  const isPrn = record.isPrn !== undefined ? record.isPrn : parsedMeta.isPrn
+
   return {
     drugId,
-    sourceLabel: record.query.trim(),
-    doseText: record.doseText,
-    frequency: record.frequency,
-    route: record.route,
-    isPrn: record.isPrn,
-    linkedConditionCode: record.linkedConditionCode,
+    sourceLabel: (record.sourceLabel ?? record.query).trim(),
+    ...(doseText ? { doseText } : {}),
+    ...(frequency ? { frequency } : {}),
+    ...(route ? { route } : {}),
+    ...(typeof isPrn === 'boolean' ? { isPrn } : {}),
+    ...(record.linkedConditionCode ? { linkedConditionCode: record.linkedConditionCode } : {}),
   }
 }
 
@@ -78,17 +87,34 @@ function findPartialDrugCandidates(key: string, catalogIndex: CatalogIndex): Dru
 function expandCombination(
   combo: CombinationProduct,
   record: NormalizedInputRecord,
+  parsedMeta: ParsedMedicationLineMetadata,
 ): ResolvedMedicationItem[] {
   return combo.componentDrugIds.map((drugId) => ({
-    medication: buildMedicationInput(drugId, record),
+    medication: buildMedicationInput(drugId, record, parsedMeta),
     matchedBy: 'combination',
     rawQuery: record.query,
   }))
 }
 
+function buildLookupKeys(normalized: string, parsedMeta: ParsedMedicationLineMetadata): string[] {
+  const candidates = [
+    normalized,
+    stripTrailingDosageText(normalized),
+    parsedMeta.cleanQuery,
+    stripTrailingDosageText(parsedMeta.cleanQuery),
+  ]
+  const unique: string[] = []
+  for (const candidate of candidates) {
+    if (candidate && !unique.includes(candidate)) {
+      unique.push(candidate)
+    }
+  }
+  return unique
+}
+
 /**
  * Resuelve nombres crudos, marcas o combinaciones a principios activos DCI normalizados,
- * reportando explícitamente entradas ambiguas o no reconocidas.
+ * extrayendo metadatos de dosis/frecuencia/vía/PRN y reportando entradas ambiguas o no reconocidas.
  */
 export function resolveMedications(
   rawInputs: readonly RawMedicationInput[],
@@ -104,8 +130,8 @@ export function resolveMedications(
     if (!rawTrimmed) continue
 
     const normalized = normalizePharmaText(rawTrimmed)
-    const baseKey = stripTrailingDosageText(normalized)
-    const lookupKeys = baseKey && baseKey !== normalized ? [normalized, baseKey] : [normalized]
+    const parsedMeta = parseMedicationLineMetadata(rawTrimmed)
+    const lookupKeys = buildLookupKeys(normalized, parsedMeta)
 
     let handled = false
 
@@ -114,7 +140,7 @@ export function resolveMedications(
       if (exactDrugs && exactDrugs.length === 1) {
         const drug = exactDrugs[0]
         resolved.push({
-          medication: buildMedicationInput(drug.id, record),
+          medication: buildMedicationInput(drug.id, record, parsedMeta),
           matchedBy: classifyExactMatchKind(drug, key),
           rawQuery: record.query,
         })
@@ -133,7 +159,7 @@ export function resolveMedications(
 
       const exactCombos = catalogIndex.combosByNormalizedName.get(key)
       if (exactCombos && exactCombos.length === 1) {
-        resolved.push(...expandCombination(exactCombos[0], record))
+        resolved.push(...expandCombination(exactCombos[0], record, parsedMeta))
         handled = true
         break
       }
@@ -153,11 +179,11 @@ export function resolveMedications(
 
     if (handled) continue
 
-    const partialKey = baseKey || normalized
+    const partialKey = lookupKeys[lookupKeys.length - 1] || normalized
     const partialMatches = findPartialDrugCandidates(partialKey, catalogIndex)
     if (partialMatches.length === 1) {
       resolved.push({
-        medication: buildMedicationInput(partialMatches[0].id, record),
+        medication: buildMedicationInput(partialMatches[0].id, record, parsedMeta),
         matchedBy: 'partial',
         rawQuery: record.query,
       })

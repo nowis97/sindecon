@@ -6,6 +6,7 @@ import { ISP_CHILE_COMBINATIONS, ISP_CHILE_DRUGS } from './packs/ispCatalog'
 import { PSYCHIATRY_GERIATRICS_DRUGS } from './packs/psychiatryGeriatrics'
 import {
   CORE_CONDITION_RULES,
+  CORE_DOSE_RULES,
   CORE_DUPLICATION_EXCEPTIONS,
   CORE_DUPLICATION_GROUPS,
   CORE_PAIR_RULES,
@@ -61,6 +62,7 @@ const BASE_CORE_CATALOG: KnowledgeCatalog = {
   ],
   pairRules: CORE_PAIR_RULES,
   conditionRules: CORE_CONDITION_RULES,
+  doseRules: CORE_DOSE_RULES,
   startRules: CORE_START_RULES,
   duplicationGroups: CORE_DUPLICATION_GROUPS,
   duplicationExceptions: CORE_DUPLICATION_EXCEPTIONS,

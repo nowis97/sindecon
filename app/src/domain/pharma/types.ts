@@ -79,6 +79,7 @@ export interface DrugPairRule {
 export interface ConditionTrigger {
   conditionCodes?: string[]
   minAgeYears?: number
+  minEgfr?: number
   maxEgfr?: number
   childPughIn?: Array<'A' | 'B' | 'C'>
   pregnant?: boolean
@@ -93,6 +94,20 @@ export interface ConditionRiskRule {
   target: RuleTarget
   excludeTarget?: RuleTarget
   when: ConditionTrigger
+  severity: AlertSeverity
+  title: string
+  clinicalRisk: string
+  recommendation: string
+  source: string
+}
+
+export interface DoseCheckRule {
+  id: string
+  target: RuleTarget
+  when?: ConditionTrigger
+  maxSingleDoseMg?: number
+  maxDailyDoseMg?: number
+  suppressConditionRuleId?: string
   severity: AlertSeverity
   title: string
   clinicalRisk: string
@@ -132,17 +147,32 @@ export interface KnowledgeCatalog {
   combinations: CombinationProduct[]
   pairRules: DrugPairRule[]
   conditionRules: ConditionRiskRule[]
+  doseRules?: DoseCheckRule[]
   startRules: StartRule[]
   duplicationGroups: AtcDuplicationGroup[]
   duplicationExceptions: AtcDuplicationException[]
 }
+
+export type MedicationRoute =
+  | 'oral'
+  | 'iv'
+  | 'im'
+  | 'sc'
+  | 'sublingual'
+  | 'transdermal'
+  | 'inhaled'
+  | 'nasal'
+  | 'topical'
+  | 'ophthalmic'
+  | 'otic'
+  | 'rectal'
 
 export interface PatientMedicationInput {
   drugId: string
   sourceLabel?: string
   doseText?: string
   frequency?: string
-  route?: string
+  route?: MedicationRoute | string
   isPrn?: boolean
   linkedConditionCode?: string
 }
@@ -166,6 +196,7 @@ export type AlertCategory =
   | 'ddi'
   | 'cyp_pk'
   | 'condition_risk'
+  | 'dose_ceiling'
   | 'anticholinergic_burden'
   | 'polypharmacy_criteria'
   | 'indication_gap'
@@ -212,9 +243,10 @@ export type RawMedicationInput =
   | string
   | {
       query: string
+      sourceLabel?: string
       doseText?: string
       frequency?: string
-      route?: string
+      route?: MedicationRoute | string
       isPrn?: boolean
       linkedConditionCode?: string
     }

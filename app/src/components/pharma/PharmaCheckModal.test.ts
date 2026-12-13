@@ -21,6 +21,7 @@ import {
   chooseAmbiguousInput,
   editUnresolvedInput,
   removeResolvedInput,
+  updateResolvedInputMetadata,
 } from './PharmaCheckModal'
 import { PharmaMedicationPicker } from './PharmaMedicationPicker'
 import { PharmaReportPanel } from './PharmaReportPanel'
@@ -108,6 +109,13 @@ describe('chooseAmbiguousInput', () => {
     expect(next).toEqual(['Ritonavir', 'simvastatina'])
   })
 
+  it('preserva los metadatos si la entrada ambigua era un objeto RawMedicationInput', () => {
+    const prev: RawMedicationInput[] = [{ query: 'statina', doseText: '20 mg', isPrn: false }]
+    const next = chooseAmbiguousInput(prev, [], 'statina', 'simvastatina')
+
+    expect(next).toEqual([{ query: 'simvastatina', doseText: '20 mg', isPrn: false }])
+  })
+
   it('descarta la entrada ambigua sin duplicar si el drugId ya está en alreadyResolvedDrugIds', () => {
     const prev: RawMedicationInput[] = ['Lipitor', 'statina']
     const next = chooseAmbiguousInput(prev, ['atorvastatina'], 'statina', 'atorvastatina')
@@ -153,6 +161,58 @@ describe('editUnresolvedInput', () => {
     const next = editUnresolvedInput(prev, 'otro', 'Simvastatina')
 
     expect(next).toEqual(['Atorvastatina'])
+  })
+})
+
+describe('updateResolvedInputMetadata', () => {
+  it('promueve una entrada string a objeto con dosis, frecuencia, vía, SOS y condición vinculada', () => {
+    const prev: RawMedicationInput[] = ['Paracetamol 1 g c/8h SOS']
+    const next = updateResolvedInputMetadata(
+      prev,
+      'Paracetamol 1 g c/8h SOS',
+      'paracetamol',
+      { route: 'oral', linkedConditionCode: 'pain' },
+      catalogIndex,
+    )
+
+    expect(next).toEqual([
+      {
+        query: 'Paracetamol 1 g c/8h SOS',
+        route: 'oral',
+        linkedConditionCode: 'pain',
+      },
+    ])
+
+    const resolved = resolveMedications(next, catalogIndex).resolved[0]?.medication
+    expect(resolved).toMatchObject({
+      drugId: 'paracetamol',
+      doseText: '1 g',
+      frequency: 'c/8h',
+      route: 'oral',
+      isPrn: true,
+      linkedConditionCode: 'pain',
+    })
+  })
+
+  it('divide una combinación a dosis fija al modificar la posología de uno de sus principios activos', () => {
+    const prev: RawMedicationInput[] = ['Truvada']
+    const next = updateResolvedInputMetadata(
+      prev,
+      'Truvada',
+      'tenofovir-disoproxil',
+      { doseText: '300 mg', frequency: 'al día', linkedConditionCode: 'hiv' },
+      catalogIndex,
+    )
+
+    expect(next).toEqual([
+      { query: 'emtricitabina' },
+      {
+        query: 'tenofovir-disoproxil',
+        doseText: '300 mg',
+        frequency: 'al día',
+        linkedConditionCode: 'hiv',
+      },
+    ])
   })
 })
 
@@ -224,10 +284,12 @@ describe('PharmaReportPanel Contract', () => {
         report,
         uncoveredRules,
         unresolvedQueries: [],
+        onFocusMissingFlag: () => {},
       }),
     )
 
     expect(html).toContain('Fármacos: Ritonavir, Simvastatina')
+    expect(html).toContain('data-testid="pharma-focus-flag-eGfr"')
     expect(html).toContain('AINE en enfermedad renal crónica (Ibuprofeno, Diclofenaco)')
     expect(html.match(/AINE en enfermedad renal crónica/g)).toHaveLength(1)
     expect(html).toContain('Informativas (1)')
@@ -325,13 +387,17 @@ describe('PharmaReportPanel Contract', () => {
 })
 
 describe('PharmaMedicationPicker Contract', () => {
-  it('renderiza INN en chip resuelto cuando matchedBy es id, más secciones de ambiguos y no reconocidos', () => {
+  it('renderiza INN y metadatos de posología/vía en chip resuelto cuando matchedBy es id, más secciones de ambiguos y no reconocidos', () => {
     const resolution: ResolutionResult = {
       resolved: [
         {
           medication: {
             drugId: 'tenofovir-disoproxil',
             sourceLabel: 'tenofovir-disoproxil',
+            doseText: '300 mg',
+            frequency: 'al día',
+            route: 'oral',
+            linkedConditionCode: 'hiv',
           },
           matchedBy: 'id',
           rawQuery: 'tenofovir-disoproxil',
@@ -350,16 +416,21 @@ describe('PharmaMedicationPicker Contract', () => {
       createElement(PharmaMedicationPicker, {
         catalogIndex,
         resolution,
+        activeConditionOptions: [{ code: 'hiv', label: 'VIH / TARV' }],
         onAddQueries: () => {},
         onChooseAmbiguous: () => {},
         onDiscardAmbiguous: () => {},
         onEditUnresolved: () => {},
         onRemoveResolved: () => {},
+        onUpdateResolvedMetadata: () => {},
         onLookupOnline: () => {},
       }),
     )
 
-    expect(html).toContain('<span>Tenofovir disoproxil</span>')
+    expect(html).toContain('Tenofovir disoproxil')
+    expect(html).toContain('data-testid="pharma-chip-meta-tenofovir-disoproxil"')
+    expect(html).toContain('300 mg · al día · Oral · VIH / TARV')
+    expect(html).toContain('data-testid="pharma-chip-posology-tenofovir-disoproxil"')
     expect(html).toContain('Quitar Tenofovir disoproxil')
     expect(html).toContain('data-testid="pharma-ambiguous-list"')
     expect(html).toContain('Tenofovir alafenamida')

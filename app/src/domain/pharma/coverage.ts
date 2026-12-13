@@ -1,10 +1,12 @@
 import { matchesRuleTarget, type CatalogIndex } from './catalog'
+import { isNonSystemicRoute } from './dosage'
 import type {
   AlertSeverity,
   ConditionRiskRule,
   DrugEntry,
   EvaluationReport,
   PatientContext,
+  PatientMedicationInput,
 } from './types'
 
 export type DrugCoverageTier = 'full' | 'atc_only' | 'name_only'
@@ -56,7 +58,10 @@ function firstMissingFlag(rule: ConditionRiskRule, patient: PatientContext): Mis
   if (typeof when.minAgeYears === 'number' && typeof flags.ageYears !== 'number') {
     return 'ageYears'
   }
-  if (typeof when.maxEgfr === 'number' && typeof flags.eGfr !== 'number') {
+  if (
+    (typeof when.maxEgfr === 'number' || typeof when.minEgfr === 'number') &&
+    typeof flags.eGfr !== 'number'
+  ) {
     return 'eGfr'
   }
   if (when.childPughIn && !flags.childPugh) {
@@ -90,6 +95,10 @@ function isContextuallyApplicable(
   return true
 }
 
+function isLocalOnlyMedications(items: readonly PatientMedicationInput[]): boolean {
+  return items.length > 0 && items.every((item) => isNonSystemicRoute(item.route))
+}
+
 /**
  * Lista las reglas por condición que NO pudieron evaluarse porque falta un dato clínico
  * en el perfil del paciente (edad, eGFR, Child-Pugh, embarazo, lactancia o QTc).
@@ -99,15 +108,17 @@ export function describeUncoveredRules(
   catalogIndex: CatalogIndex,
 ): UncoveredRule[] {
   const conditionSet = new Set(patient.conditions)
-  const activeDrugs: DrugEntry[] = []
-  const seenDrugIds = new Set<string>()
+  const inputsByDrugId = new Map<string, PatientMedicationInput[]>()
+  for (const med of patient.medications) {
+    const list = inputsByDrugId.get(med.drugId)
+    if (list) list.push(med)
+    else inputsByDrugId.set(med.drugId, [med])
+  }
 
-  for (const medication of patient.medications) {
-    if (seenDrugIds.has(medication.drugId)) continue
-    const drug = catalogIndex.drugsById.get(medication.drugId)
-    if (!drug) continue
-    seenDrugIds.add(medication.drugId)
-    activeDrugs.push(drug)
+  const activeDrugs: DrugEntry[] = []
+  for (const drugId of inputsByDrugId.keys()) {
+    const drug = catalogIndex.drugsById.get(drugId)
+    if (drug) activeDrugs.push(drug)
   }
 
   const uncovered: UncoveredRule[] = []
@@ -118,6 +129,9 @@ export function describeUncoveredRules(
     if (matchingDrugs.length === 0) continue
 
     for (const drug of matchingDrugs) {
+      const drugInputs = inputsByDrugId.get(drug.id) ?? []
+      if (isLocalOnlyMedications(drugInputs)) continue
+
       const otherDrugs = activeDrugs.filter((d) => d.id !== drug.id)
       if (!isContextuallyApplicable(rule, conditionSet, otherDrugs)) continue
 
@@ -138,7 +152,9 @@ export function describeUncoveredRules(
     }
   }
 
-  return uncovered.sort((a, b) => a.ruleId.localeCompare(b.ruleId) || a.affectedDrugIds[0].localeCompare(b.affectedDrugIds[0]))
+  return uncovered.sort(
+    (a, b) => a.ruleId.localeCompare(b.ruleId) || a.affectedDrugIds[0].localeCompare(b.affectedDrugIds[0]),
+  )
 }
 
 export interface DeprescribingSummary {

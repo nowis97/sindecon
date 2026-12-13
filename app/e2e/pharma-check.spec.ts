@@ -535,4 +535,57 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
     await expect(criticalSection).toContainText('Doble inhibición directa de la cascada de coagulación')
     expect(modalRequests).toEqual([])
   })
+
+  test('captura y eval\u00faa v\u00eda, dosis, frecuencia, pauta SOS/PRN, indicaci\u00f3n vinculada y techos renales/hep\u00e1ticos', async ({
+    page,
+  }) => {
+    await onboardCleanSession(page)
+    await page.getByTestId('header-pharma-btn').click()
+
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+
+    const medInput = dialog.getByTestId('pharma-medication-input')
+
+    // 1. Entrada cruda con dosis, frecuencia y marca SOS/PRN
+    await medInput.fill('Paracetamol 1 g c/8h SOS')
+    await medInput.press('Enter')
+
+    await expect(dialog.getByTestId('pharma-chip-meta-paracetamol')).toContainText(
+      '1 g \u00b7 c/8h \u00b7 SOS',
+    )
+
+    // 2. Activar condici\u00f3n Dolor y vincularla en el editor posol\u00f3gico inline
+    await dialog
+      .getByTestId('pharma-condition-chips')
+      .getByRole('button', { name: 'Dolor agudo / inflamaci\u00f3n', exact: true })
+      .click()
+
+    await dialog.getByTestId('pharma-chip-posology-paracetamol').click()
+    await expect(dialog.getByTestId('pharma-posology-editor-paracetamol')).toBeVisible()
+    await dialog.getByTestId('pharma-med-condition-paracetamol').selectOption('pain')
+    await expect(dialog.getByTestId('pharma-chip-meta-paracetamol')).toContainText(
+      'Dolor agudo / inflamaci\u00f3n',
+    )
+
+    // 3. Seleccionar Child-Pugh B: paracetamol 3 g/d\u00eda dispara techo hep\u00e1tico > 2.000 mg/d\u00eda
+    await dialog.locator('select').last().selectOption('B')
+    const highSection = dialog.getByTestId('pharma-alerts-high')
+    await expect(highSection).toBeVisible()
+    await expect(highSection).toContainText('Paracetamol > 2.000 mg/d\u00eda en hepatopat\u00eda Child-Pugh B/C')
+
+    // Reducir a 500 mg c/8h (1.500 mg/d\u00eda): desaparece alerta alta de exceso de techo
+    await dialog.getByTestId('pharma-med-dose-paracetamol').fill('500 mg')
+    await expect(dialog.getByTestId('pharma-alerts-high')).toHaveCount(0)
+
+    // 4. Agregar Diclofenaco y cambiar su v\u00eda a t\u00f3pica: excluye alerta STOPP renal por falta de eGFR
+    await medInput.fill('Diclofenaco')
+    await medInput.press('Enter')
+    await expect(dialog.getByTestId('pharma-focus-flag-eGfr')).toBeVisible()
+
+    await dialog.getByTestId('pharma-chip-posology-diclofenaco').click()
+    await dialog.getByTestId('pharma-med-route-diclofenaco').selectOption('topical')
+    await expect(dialog.getByTestId('pharma-chip-meta-diclofenaco')).toContainText('T\u00f3pica')
+    await expect(dialog.getByTestId('pharma-focus-flag-eGfr')).toHaveCount(0)
+  })
 })

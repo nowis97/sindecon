@@ -16,6 +16,7 @@ export interface PharmaReportPanelProps {
   report: EvaluationReport | null
   uncoveredRules: UncoveredRule[]
   unresolvedQueries: string[]
+  onFocusMissingFlag?: (flag: MissingFlag) => void
 }
 
 function resolveDrugLabel(id: string, catalogIndex: CatalogIndex): string {
@@ -88,6 +89,7 @@ export function PharmaReportPanel({
   report,
   uncoveredRules,
   unresolvedQueries,
+  onFocusMissingFlag,
 }: PharmaReportPanelProps) {
   const [showInfoAlerts, setShowInfoAlerts] = useState(false)
 
@@ -217,7 +219,19 @@ export function PharmaReportPanel({
 
           {uncoveredByFlag.map(([flag, rules]) => (
             <p key={flag} className="mt-1.5 text-[11px] text-[var(--ch-text-secondary)]">
-              <span className="font-semibold">Sin {MISSING_FLAG_LABEL[flag]}:</span> no se evaluaron{' '}
+              {onFocusMissingFlag ? (
+                <button
+                  type="button"
+                  onClick={() => onFocusMissingFlag(flag)}
+                  data-testid={`pharma-focus-flag-${flag}`}
+                  className="font-semibold text-[var(--ch-accent)] underline-offset-2 hover:underline"
+                >
+                  Sin {MISSING_FLAG_LABEL[flag]}:
+                </button>
+              ) : (
+                <span className="font-semibold">Sin {MISSING_FLAG_LABEL[flag]}:</span>
+              )}{' '}
+              no se evaluaron{' '}
               {rules
                 .map((rule) => {
                   const drugLabels = rule.affectedDrugIds.map((id) =>

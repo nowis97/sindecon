@@ -14,13 +14,18 @@ import {
 import type {
   CatalogIndex,
   DrugEntry,
+  MissingFlag,
   PatientMedicationInput,
+  PharmaConditionOption,
   PharmaTriState,
   RawMedicationInput,
 } from '../../domain/pharma'
 import { BaseModal, CLINICAL_FIELD_CLASS, PILL_BTN_SECONDARY } from '../common/DialogModal'
 import { DrugMonographPanel } from './DrugMonographPanel'
-import { PharmaMedicationPicker } from './PharmaMedicationPicker'
+import {
+  PharmaMedicationPicker,
+  type MedicationMetadataPatch,
+} from './PharmaMedicationPicker'
 import { PharmaReportPanel } from './PharmaReportPanel'
 
 export interface PharmaCheckModalProps {
@@ -34,6 +39,14 @@ const CONDITION_LABEL_BY_CODE = new Map(PHARMA_CONDITION_OPTIONS.map((o) => [o.c
 
 function getRawInputQuery(input: RawMedicationInput): string {
   return typeof input === 'string' ? input : input.query
+}
+
+type RawMedicationObject = Exclude<RawMedicationInput, string>
+
+function extractObjectMetadata(input: RawMedicationInput): Omit<RawMedicationObject, 'query'> {
+  if (typeof input === 'string') return {}
+  const { query: _query, ...rest } = input
+  return rest
 }
 
 /**
@@ -56,12 +69,17 @@ export function removeResolvedInput(
   if (idx === -1) return [...prev]
 
   const next = [...prev]
-  const resolvedItems = resolveMedications([prev[idx]], index).resolved
+  const current = prev[idx]
+  const resolvedItems = resolveMedications([current], index).resolved
   if (resolvedItems.length > 1) {
-    const remainingIds = resolvedItems
+    const inheritedMeta = extractObjectMetadata(current)
+    const hasMeta = Object.keys(inheritedMeta).length > 0
+    const remainingEntries: RawMedicationInput[] = resolvedItems
       .filter((r) => r.medication.drugId !== drugId)
-      .map((r) => r.medication.drugId)
-    next.splice(idx, 1, ...remainingIds)
+      .map((r) =>
+        hasMeta ? { query: r.medication.drugId, ...inheritedMeta } : r.medication.drugId,
+      )
+    next.splice(idx, 1, ...remainingEntries)
     return next
   }
 
@@ -70,7 +88,8 @@ export function removeResolvedInput(
 }
 
 /**
- * Sustituye una entrada ambigua por el principio activo elegido sin duplicar fármacos ya resueltos.
+ * Sustituye una entrada ambigua por el principio activo elegido sin duplicar fármacos ya resueltos,
+ * preservando los metadatos clínicos si la entrada original era un objeto.
  */
 // oxlint-disable-next-line react/only-export-components -- Pure session helpers exported for unit testing alongside the modal component
 export function chooseAmbiguousInput(
@@ -80,12 +99,19 @@ export function chooseAmbiguousInput(
   drugId: string,
 ): RawMedicationInput[] {
   const trimmedQuery = query.trim()
+  const matchedEntry = prev.find((input) => getRawInputQuery(input).trim() === trimmedQuery)
   const without = prev.filter((input) => getRawInputQuery(input).trim() !== trimmedQuery)
   const alreadyPresent =
     alreadyResolvedDrugIds.includes(drugId) ||
     without.some((input) => getRawInputQuery(input).trim() === drugId)
 
-  return alreadyPresent ? without : [...without, drugId]
+  if (alreadyPresent) return without
+
+  const inheritedMeta = matchedEntry ? extractObjectMetadata(matchedEntry) : {}
+  const replacement: RawMedicationInput =
+    Object.keys(inheritedMeta).length > 0 ? { query: drugId, ...inheritedMeta } : drugId
+
+  return [...without, replacement]
 }
 
 /**
@@ -107,6 +133,72 @@ export function editUnresolvedInput(
   const next = [...prev]
   const current = prev[idx]
   next[idx] = typeof current === 'string' ? trimmedNext : { ...current, query: trimmedNext }
+  return next
+}
+
+function applyMetadataPatch(
+  base: RawMedicationObject,
+  patch: MedicationMetadataPatch,
+): RawMedicationObject {
+  const updated: RawMedicationObject = { ...base }
+  if ('doseText' in patch) {
+    updated.doseText = patch.doseText ?? ''
+  }
+  if ('frequency' in patch) {
+    updated.frequency = patch.frequency ?? ''
+  }
+  if ('route' in patch) {
+    updated.route = patch.route ?? ''
+  }
+  if ('isPrn' in patch) {
+    updated.isPrn = Boolean(patch.isPrn)
+  }
+  if ('linkedConditionCode' in patch) {
+    updated.linkedConditionCode = patch.linkedConditionCode || undefined
+  }
+  return updated
+}
+
+/**
+ * Actualiza dosis, frecuencia, vía, estado SOS/PRN o condición vinculada de un principio activo resuelto.
+ * Si la entrada correspondía a una combinación a dosis fija, separa sus componentes para editar solo el seleccionado.
+ */
+// oxlint-disable-next-line react/only-export-components -- Pure session helpers exported for unit testing alongside the modal component
+export function updateResolvedInputMetadata(
+  prev: readonly RawMedicationInput[],
+  rawQuery: string,
+  drugId: string,
+  patch: MedicationMetadataPatch,
+  index: CatalogIndex,
+): RawMedicationInput[] {
+  let idx = prev.findIndex((input) => getRawInputQuery(input) === rawQuery)
+  if (idx === -1) {
+    idx = prev.findIndex((input) =>
+      resolveMedications([input], index).resolved.some((r) => r.medication.drugId === drugId),
+    )
+  }
+  if (idx === -1) return [...prev]
+
+  const next = [...prev]
+  const current = prev[idx]
+  const resolvedItems = resolveMedications([current], index).resolved
+
+  if (resolvedItems.length > 1) {
+    const inheritedMeta = extractObjectMetadata(current)
+    const splitItems: RawMedicationInput[] = resolvedItems.map((item) => {
+      const baseObj: RawMedicationObject = {
+        query: item.medication.drugId,
+        ...inheritedMeta,
+      }
+      return item.medication.drugId === drugId ? applyMetadataPatch(baseObj, patch) : baseObj
+    })
+    next.splice(idx, 1, ...splitItems)
+    return next
+  }
+
+  const baseObj: RawMedicationObject =
+    typeof current === 'string' ? { query: current } : { ...current }
+  next[idx] = applyMetadataPatch(baseObj, patch)
   return next
 }
 
@@ -157,6 +249,13 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
   const [summaryCopied, setSummaryCopied] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  const ageInputRef = useRef<HTMLInputElement | null>(null)
+  const egfrInputRef = useRef<HTMLInputElement | null>(null)
+  const qtcInputRef = useRef<HTMLInputElement | null>(null)
+  const pregnantSelectRef = useRef<HTMLSelectElement | null>(null)
+  const breastfeedingSelectRef = useRef<HTMLSelectElement | null>(null)
+  const childPughSelectRef = useRef<HTMLSelectElement | null>(null)
+
   useEffect(() => {
     let cancelled = false
     const store = createDexiePharmaCatalogStore()
@@ -206,6 +305,15 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
 
   const resolvedDrugIds = useMemo(() => medications.map((item) => item.drugId), [medications])
 
+  const activeConditionOptions = useMemo<PharmaConditionOption[]>(
+    () =>
+      conditionCodes.map((code) => ({
+        code,
+        label: CONDITION_LABEL_BY_CODE.get(code) ?? code,
+      })),
+    [conditionCodes],
+  )
+
   const patient = useMemo(
     () =>
       buildPatientContext({
@@ -251,6 +359,16 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
     }
   }
 
+  const handleUpdateResolvedMetadata = (
+    rawQuery: string,
+    drugId: string,
+    patch: MedicationMetadataPatch,
+  ) => {
+    setRawInputs((prev) =>
+      updateResolvedInputMetadata(prev, rawQuery, drugId, patch, catalogIndex),
+    )
+  }
+
   const handleChooseAmbiguous = (query: string, drugId: string) => {
     setRawInputs((prev) => chooseAmbiguousInput(prev, resolvedDrugIds, query, drugId))
   }
@@ -262,6 +380,21 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
 
   const handleEditUnresolved = (originalQuery: string, nextQuery: string) => {
     setRawInputs((prev) => editUnresolvedInput(prev, originalQuery, nextQuery))
+  }
+
+  const handleFocusMissingFlag = (flag: MissingFlag) => {
+    const refMap: Record<MissingFlag, { current: HTMLElement | null }> = {
+      ageYears: ageInputRef,
+      eGfr: egfrInputRef,
+      qtcMs: qtcInputRef,
+      pregnant: pregnantSelectRef,
+      breastfeeding: breastfeedingSelectRef,
+      childPugh: childPughSelectRef,
+    }
+    const target = refMap[flag]?.current
+    if (!target) return
+    target.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    target.focus()
   }
 
   const handleLookupOnline = async (query: string) => {
@@ -311,7 +444,9 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
     )
     const text = formatClinicalSummary({
       resolvedDrugs,
+      medications,
       conditionLabels,
+      conditionLabelByCode: CONDITION_LABEL_BY_CODE,
       report,
       uncoveredRules,
       unresolvedQueries: resolution.unresolved,
@@ -328,9 +463,17 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
   }
 
   const toggleCondition = (code: string) => {
-    setConditionCodes((prev) =>
-      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code],
-    )
+    const isRemoving = conditionCodes.includes(code)
+    setConditionCodes((prev) => (isRemoving ? prev.filter((c) => c !== code) : [...prev, code]))
+    if (isRemoving) {
+      setRawInputs((prev) =>
+        prev.map((input) =>
+          typeof input !== 'string' && input.linkedConditionCode === code
+            ? { ...input, linkedConditionCode: undefined }
+            : input,
+        ),
+      )
+    }
   }
 
   const handleReset = () => {
@@ -392,6 +535,8 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
             onDiscardAmbiguous={handleDiscardAmbiguous}
             onEditUnresolved={handleEditUnresolved}
             onRemoveResolved={handleRemoveResolved}
+            onUpdateResolvedMetadata={handleUpdateResolvedMetadata}
+            activeConditionOptions={activeConditionOptions}
             onSelectMonograph={(drugId) =>
               setSelectedMonographDrugId((prev) => (prev === drugId ? null : drugId))
             }
@@ -439,6 +584,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
               <label className="flex flex-col gap-1 text-[11px] text-[var(--ch-text-muted)]">
                 <span>Edad (años)</span>
                 <input
+                  ref={ageInputRef}
                   type="text"
                   inputMode="decimal"
                   value={ageYears}
@@ -450,6 +596,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
               <label className="flex flex-col gap-1 text-[11px] text-[var(--ch-text-muted)]">
                 <span>eGFR (mL/min)</span>
                 <input
+                  ref={egfrInputRef}
                   type="text"
                   inputMode="decimal"
                   value={eGfr}
@@ -461,6 +608,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
               <label className="flex flex-col gap-1 text-[11px] text-[var(--ch-text-muted)]">
                 <span>QTc (ms)</span>
                 <input
+                  ref={qtcInputRef}
                   type="text"
                   inputMode="decimal"
                   value={qtcMs}
@@ -475,6 +623,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
               <label className="flex flex-col gap-1 text-[11px] text-[var(--ch-text-muted)]">
                 <span>Embarazo</span>
                 <select
+                  ref={pregnantSelectRef}
                   value={pregnant}
                   onChange={(event) => setPregnant(event.target.value as PharmaTriState)}
                   className={CLINICAL_FIELD_CLASS}
@@ -488,6 +637,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
               <label className="flex flex-col gap-1 text-[11px] text-[var(--ch-text-muted)]">
                 <span>Lactancia</span>
                 <select
+                  ref={breastfeedingSelectRef}
                   value={breastfeeding}
                   onChange={(event) => setBreastfeeding(event.target.value as PharmaTriState)}
                   className={CLINICAL_FIELD_CLASS}
@@ -501,6 +651,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
               <label className="flex flex-col gap-1 text-[11px] text-[var(--ch-text-muted)]">
                 <span>Child-Pugh</span>
                 <select
+                  ref={childPughSelectRef}
                   value={childPugh}
                   onChange={(event) => setChildPugh(event.target.value as '' | 'A' | 'B' | 'C')}
                   className={CLINICAL_FIELD_CLASS}
@@ -521,6 +672,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
           report={report}
           uncoveredRules={uncoveredRules}
           unresolvedQueries={resolution.unresolved}
+          onFocusMissingFlag={handleFocusMissingFlag}
         />
       </div>
     </BaseModal>

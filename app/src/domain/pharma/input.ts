@@ -5,6 +5,7 @@ import {
   type MissingFlag,
   type UncoveredRule,
 } from './coverage'
+import { formatMedicationAnnotation } from './dosage'
 import { resolveMedications } from './resolver'
 import type {
   AlertSeverity,
@@ -141,7 +142,7 @@ export function suggestMedications(
 export function splitPastedMedicationText(text: string): string[] {
   return text
     .split(/\r?\n/)
-    .flatMap((line) => line.split(/[;,]/))
+    .flatMap((line) => line.split(/;|,(?!\d)/))
     .map((fragment) => fragment.trim())
     .filter((fragment) => fragment.length > 0)
 }
@@ -339,14 +340,35 @@ const SUMMARY_SEVERITY_LABEL: Record<AlertSeverity, string> = {
  */
 export function formatClinicalSummary(parts: {
   resolvedDrugs: readonly DrugEntry[]
+  medications?: readonly PatientMedicationInput[]
   conditionLabels: readonly string[]
+  conditionLabelByCode?: ReadonlyMap<string, string>
   report: EvaluationReport
   uncoveredRules: readonly UncoveredRule[]
   unresolvedQueries: readonly string[]
 }): string {
   const lines: string[] = ['Revisión farmacoterapéutica SINDECON (sesión anónima)']
-  const uniqueDrugs = Array.from(new Map(parts.resolvedDrugs.map((d) => [d.id, d.inn])).values())
-  lines.push(`Esquema (${uniqueDrugs.length} principios activos): ${uniqueDrugs.join(', ') || 'ninguno'}`)
+  const innById = new Map(parts.resolvedDrugs.map((d) => [d.id, d.inn]))
+  const uniqueDrugs = Array.from(innById.values())
+
+  const regimenEntries =
+    parts.medications && parts.medications.length > 0
+      ? parts.medications.map((med) => {
+          const name = innById.get(med.drugId) ?? med.sourceLabel ?? med.drugId
+          const baseAnnotation = formatMedicationAnnotation(med)
+          const condLabel = med.linkedConditionCode
+            ? (parts.conditionLabelByCode?.get(med.linkedConditionCode) ?? med.linkedConditionCode)
+            : undefined
+          const extra = [baseAnnotation, condLabel ? `Indicación: ${condLabel}` : '']
+            .filter(Boolean)
+            .join(' · ')
+          return extra ? `${name} (${extra})` : name
+        })
+      : uniqueDrugs
+
+  lines.push(
+    `Esquema (${uniqueDrugs.length} principios activos): ${regimenEntries.join(', ') || 'ninguno'}`,
+  )
 
   if (parts.conditionLabels.length > 0) {
     lines.push(`Condiciones activas: ${parts.conditionLabels.join(', ')}`)

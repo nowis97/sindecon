@@ -1,12 +1,14 @@
 import { matchesRuleTarget, type CatalogIndex } from './catalog'
 import { classifyDrugCoverage, matchesConditionRuleTarget } from './coverage'
+import { formatDoseAmountMg, isNonSystemicRoute, parseMedicationDosage } from './dosage'
 import type {
   AlertSeverity,
   AtcDuplicationException,
   ClinicalAlert,
-  ConditionRiskRule,
+  ConditionTrigger,
   CypEnzyme,
   CypRoleType,
+  DoseCheckRule,
   DrugEntry,
   DrugPairRule,
   EvaluationReport,
@@ -38,8 +40,8 @@ function canonicalPairKey(idA: string, idB: string): string {
   return idA < idB ? `${idA}::${idB}` : `${idB}::${idA}`
 }
 
-function isTopicalOnly(items: readonly PatientMedicationInput[]): boolean {
-  return items.length > 0 && items.every((item) => item.route === 'topical')
+function isNonSystemicOnly(items: readonly PatientMedicationInput[]): boolean {
+  return items.length > 0 && items.every((item) => isNonSystemicRoute(item.route))
 }
 
 function isAtcExceptionSatisfied(
@@ -137,13 +139,12 @@ function classifyCypInteraction(
   return null
 }
 
-function matchesConditionRule(
-  rule: ConditionRiskRule,
+function matchesTrigger(
+  when: ConditionTrigger,
   patient: PatientContext,
   conditionSet: ReadonlySet<string>,
-  activeDrugs: readonly DrugEntry[],
+  otherDrugs: readonly DrugEntry[],
 ): boolean {
-  const { when } = rule
   const { clinicalFlags } = patient
 
   if (when.conditionCodes && !when.conditionCodes.some((c) => conditionSet.has(c))) {
@@ -152,6 +153,12 @@ function matchesConditionRule(
   if (
     typeof when.minAgeYears === 'number' &&
     (typeof clinicalFlags.ageYears !== 'number' || clinicalFlags.ageYears < when.minAgeYears)
+  ) {
+    return false
+  }
+  if (
+    typeof when.minEgfr === 'number' &&
+    (typeof clinicalFlags.eGfr !== 'number' || clinicalFlags.eGfr < when.minEgfr)
   ) {
     return false
   }
@@ -180,12 +187,109 @@ function matchesConditionRule(
     return false
   }
   if (when.requiresConcomitantTarget) {
-    const hasConcomitant = activeDrugs.some((d) =>
+    const hasConcomitant = otherDrugs.some((d) =>
       matchesRuleTarget(d, when.requiresConcomitantTarget!),
     )
     if (!hasConcomitant) return false
   }
   return true
+}
+
+interface AggregatedDrugDose {
+  scheduledDailyMg: number
+  prnDailyMg: number
+  totalDailyMg: number
+  maxSingleDoseMg: number
+  hasPrnEntry: boolean
+  hasScheduledEntry: boolean
+}
+
+function aggregateDrugDoses(entries: readonly PatientMedicationInput[]): AggregatedDrugDose {
+  let scheduledDailyMg = 0
+  let prnDailyMg = 0
+  let maxSingleDoseMg = 0
+  let hasPrnEntry = false
+  let hasScheduledEntry = false
+
+  for (const entry of entries) {
+    if (isNonSystemicRoute(entry.route)) continue
+    if (entry.isPrn) hasPrnEntry = true
+    else hasScheduledEntry = true
+
+    const parsed = parseMedicationDosage(entry)
+    if (parsed.singleDoseMg !== null && parsed.singleDoseMg > maxSingleDoseMg) {
+      maxSingleDoseMg = parsed.singleDoseMg
+    }
+    if (parsed.dailyDoseMg !== null && parsed.dailyDoseMg > 0) {
+      if (entry.isPrn) {
+        prnDailyMg += parsed.dailyDoseMg
+      } else {
+        scheduledDailyMg += parsed.dailyDoseMg
+      }
+    }
+  }
+
+  return {
+    scheduledDailyMg: Math.round(scheduledDailyMg * 1000) / 1000,
+    prnDailyMg: Math.round(prnDailyMg * 1000) / 1000,
+    totalDailyMg: Math.round((scheduledDailyMg + prnDailyMg) * 1000) / 1000,
+    maxSingleDoseMg,
+    hasPrnEntry,
+    hasScheduledEntry,
+  }
+}
+
+function evaluateDoseRuleForDrug(
+  rule: DoseCheckRule,
+  drug: DrugEntry,
+  doseSummary: AggregatedDrugDose,
+  patient: PatientContext,
+  conditionSet: ReadonlySet<string>,
+  otherDrugs: readonly DrugEntry[],
+): ClinicalAlert | null {
+  if (!matchesRuleTarget(drug, rule.target)) return null
+  if (rule.when && !matchesTrigger(rule.when, patient, conditionSet, otherDrugs)) {
+    return null
+  }
+
+  const exceedsDaily =
+    typeof rule.maxDailyDoseMg === 'number' &&
+    doseSummary.totalDailyMg > rule.maxDailyDoseMg
+  const exceedsSingle =
+    typeof rule.maxSingleDoseMg === 'number' &&
+    doseSummary.maxSingleDoseMg > rule.maxSingleDoseMg
+
+  if (!exceedsDaily && !exceedsSingle) return null
+
+  const observedParts: string[] = []
+  if (exceedsDaily && typeof rule.maxDailyDoseMg === 'number') {
+    const breakdown =
+      doseSummary.prnDailyMg > 0 && doseSummary.scheduledDailyMg > 0
+        ? ` (${formatDoseAmountMg(doseSummary.scheduledDailyMg)} pautado + ${formatDoseAmountMg(doseSummary.prnDailyMg)} SOS)`
+        : doseSummary.prnDailyMg > 0
+          ? ' (pauta SOS)'
+          : ''
+    observedParts.push(
+      `Dosis diaria estimada: ${formatDoseAmountMg(doseSummary.totalDailyMg)}/día${breakdown} vs límite ${formatDoseAmountMg(rule.maxDailyDoseMg)}/día.`,
+    )
+  }
+  if (exceedsSingle && typeof rule.maxSingleDoseMg === 'number') {
+    observedParts.push(
+      `Dosis por toma: ${formatDoseAmountMg(doseSummary.maxSingleDoseMg)} vs límite ${formatDoseAmountMg(rule.maxSingleDoseMg)}.`,
+    )
+  }
+
+  return {
+    id: rule.id,
+    category: 'dose_ceiling',
+    severity: rule.severity,
+    title: rule.title,
+    involvedDrugIds: [drug.id],
+    mechanism: observedParts.join(' '),
+    clinicalRisk: rule.clinicalRisk,
+    recommendedAction: rule.recommendation,
+    source: rule.source,
+  }
 }
 
 /**
@@ -211,19 +315,37 @@ export function evaluatePatientRegimen(
   }
 
   const activeDrugs: DrugEntry[] = []
+  const doseSummaryByDrugId = new Map<string, AggregatedDrugDose>()
+
   for (const [drugId, entries] of inputsByDrugId.entries()) {
+    const doseSummary = aggregateDrugDoses(entries)
+    doseSummaryByDrugId.set(drugId, doseSummary)
+
     if (entries.length > 1) {
       const labels = entries
-        .map((e) => e.sourceLabel || drugId)
+        .map((e) => {
+          const base = e.sourceLabel || drugId
+          return e.isPrn ? `${base} [SOS]` : base
+        })
         .filter((v, idx, arr) => arr.indexOf(v) === idx)
+
+      const prnNote =
+        doseSummary.hasPrnEntry && doseSummary.hasScheduledEntry
+          ? ' Incluye pauta fija más indicación SOS/PRN superpuesta.'
+          : ''
+      const cumulativeDoseNote =
+        doseSummary.totalDailyMg > 0
+          ? ` Exposición acumulada estimada: ${formatDoseAmountMg(doseSummary.totalDailyMg)}/día.`
+          : ''
+
       alerts.push({
         id: `exact-dup-${drugId}`,
         category: 'exact_duplication',
         severity: 'high',
         title: `Principio activo duplicado: ${catalogIndex.drugsById.get(drugId)?.inn ?? drugId}`,
         involvedDrugIds: [drugId],
-        clinicalRisk: `El mismo principio activo aparece ${entries.length} veces en el esquema (${labels.join(' + ')}).`,
-        recommendedAction: 'Verificar si proviene de marcas combinadas superpuestas y consolidar posología.',
+        clinicalRisk: `El mismo principio activo aparece ${entries.length} veces en el esquema (${labels.join(' + ')}).${prnNote}${cumulativeDoseNote}`,
+        recommendedAction: 'Verificar si proviene de marcas combinadas o pauta SOS superpuesta y consolidar posología.',
         source: 'Duplication Check',
       })
     }
@@ -256,8 +378,9 @@ export function evaluatePatientRegimen(
   // 2. Polifarmacia: conteo, duplicidad ATC y carga anticolinérgica
   const systemicDrugs = activeDrugs.filter((drug) => {
     const items = inputsByDrugId.get(drug.id) ?? []
-    return !isTopicalOnly(items)
+    return !isNonSystemicOnly(items)
   })
+  const systemicDrugIds = new Set(systemicDrugs.map((d) => d.id))
 
   const duplicateAtcGroups: string[] = []
   const matchedPairInAtc = new Set<string>()
@@ -363,7 +486,7 @@ export function evaluatePatientRegimen(
     })
   }
 
-  // 3. Interacciones (pares explícitos + supresión booster PK + CYP450 + QT + condiciones)
+  // 3. Interacciones (pares explícitos + supresión booster PK + CYP450 + QT + dosis + condiciones)
   const suppressedCypPairs = new Set<string>()
   const explicitAlertPairs = new Set<string>()
 
@@ -428,14 +551,41 @@ export function evaluatePatientRegimen(
     })
   }
 
+  // Reglas de techo posológico y ajuste de dosis (p. ej. paracetamol >4g o >2g en Child-Pugh B/C, metformina/gabapentina/pregabalina/enoxaparina/DOACs/alopurinol en ERC)
+  const suppressedConditionRuleKeys = new Set<string>()
+  for (const doseRule of catalogIndex.catalog.doseRules ?? []) {
+    for (const drug of systemicDrugs) {
+      const doseSummary = doseSummaryByDrugId.get(drug.id)
+      if (!doseSummary) continue
+      const otherDrugs = systemicDrugs.filter((d) => d.id !== drug.id)
+      const doseAlert = evaluateDoseRuleForDrug(
+        doseRule,
+        drug,
+        doseSummary,
+        patient,
+        conditionSet,
+        otherDrugs,
+      )
+      if (!doseAlert) continue
+
+      alerts.push(doseAlert)
+      if (doseRule.suppressConditionRuleId) {
+        suppressedConditionRuleKeys.add(`${doseRule.suppressConditionRuleId}::${drug.id}`)
+      }
+    }
+  }
+
   // Reglas por condición (VIH/TARV, STOPP v3, Beers 2023, renal/hepático, embarazo)
   for (const rule of catalogIndex.catalog.conditionRules) {
-    const matchingDrugs = activeDrugs.filter((d) => matchesConditionRuleTarget(d, rule))
+    const matchingDrugs = activeDrugs.filter(
+      (d) => systemicDrugIds.has(d.id) && matchesConditionRuleTarget(d, rule),
+    )
     if (matchingDrugs.length === 0) continue
 
     for (const drug of matchingDrugs) {
+      if (suppressedConditionRuleKeys.has(`${rule.id}::${drug.id}`)) continue
       const otherDrugs = activeDrugs.filter((d) => d.id !== drug.id)
-      if (!matchesConditionRule(rule, patient, conditionSet, otherDrugs)) continue
+      if (!matchesTrigger(rule.when, patient, conditionSet, otherDrugs)) continue
 
       const category =
         rule.framework === 'stopp_v3' || rule.framework === 'beers_2023'
