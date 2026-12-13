@@ -722,9 +722,13 @@ export function evaluatePatientRegimen(
     alerts: sortedAlerts,
     polypharmacySummary: {
       activeIngredientCount,
+      scheduledIngredientCount: activeIngredientCount,
+      prnOnlyIngredientCount: 0,
       isPolypharmacy: activeIngredientCount >= 5,
       isHyperPolypharmacy: activeIngredientCount >= 10,
       acbTotalScore,
+      sedativeFallScore: 0,
+      serotonergicCount: 0,
       duplicateAtcGroups,
     },
     indicationAudit: {

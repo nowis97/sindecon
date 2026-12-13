@@ -258,9 +258,13 @@ describe('summarizeDeprescribing', () => {
       alerts: [],
       polypharmacySummary: {
         activeIngredientCount: 2,
+        scheduledIngredientCount: 2,
+        prnOnlyIngredientCount: 0,
         isPolypharmacy: false,
         isHyperPolypharmacy: false,
         acbTotalScore: 0,
+        sedativeFallScore: 0,
+        serotonergicCount: 0,
         duplicateAtcGroups: [],
       },
       indicationAudit: {
@@ -310,9 +314,13 @@ describe('summarizeDeprescribing', () => {
         ],
         polypharmacySummary: {
           activeIngredientCount: 5,
+          scheduledIngredientCount: 5,
+          prnOnlyIngredientCount: 0,
           isPolypharmacy: true,
           isHyperPolypharmacy: false,
           acbTotalScore: 3,
+          sedativeFallScore: 0,
+          serotonergicCount: 0,
           duplicateAtcGroups: ['AINEs (M01A)'],
         },
       }),

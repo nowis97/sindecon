@@ -244,9 +244,13 @@ describe('PharmaReportPanel Contract', () => {
       ],
       polypharmacySummary: {
         activeIngredientCount: 3,
+        scheduledIngredientCount: 3,
+        prnOnlyIngredientCount: 0,
         isPolypharmacy: false,
         isHyperPolypharmacy: false,
         acbTotalScore: 0,
+        sedativeFallScore: 0,
+        serotonergicCount: 0,
         duplicateAtcGroups: [],
       },
       indicationAudit: {
@@ -328,9 +332,13 @@ describe('PharmaReportPanel Contract', () => {
       ],
       polypharmacySummary: {
         activeIngredientCount: 5,
+        scheduledIngredientCount: 5,
+        prnOnlyIngredientCount: 0,
         isPolypharmacy: true,
         isHyperPolypharmacy: false,
         acbTotalScore: 3,
+        sedativeFallScore: 0,
+        serotonergicCount: 0,
         duplicateAtcGroups: ['Estatinas'],
       },
       indicationAudit: {
@@ -360,9 +368,13 @@ describe('PharmaReportPanel Contract', () => {
       alerts: [],
       polypharmacySummary: {
         activeIngredientCount: 2,
+        scheduledIngredientCount: 2,
+        prnOnlyIngredientCount: 0,
         isPolypharmacy: false,
         isHyperPolypharmacy: false,
         acbTotalScore: 1,
+        sedativeFallScore: 0,
+        serotonergicCount: 0,
         duplicateAtcGroups: [],
       },
       indicationAudit: {
