@@ -588,4 +588,80 @@ test.describe('Revisión farmacoterapéutica (PharmaCheckModal E2E)', () => {
     await expect(dialog.getByTestId('pharma-chip-meta-diclofenaco')).toContainText('T\u00f3pica')
     await expect(dialog.getByTestId('pharma-focus-flag-eGfr')).toHaveCount(0)
   })
+
+  test('detecta Triple Whammy y carga FRIDs offline, simula y aplica retiro sin perder chips reales, y evita falsa duplicidad SABA+LABA', async ({
+    page,
+  }) => {
+    await onboardCleanSession(page)
+    await page.getByTestId('header-pharma-btn').click()
+
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByTestId('pharma-catalog-loading')).toHaveCount(0)
+    await page.waitForLoadState('networkidle')
+
+    const modalRequests: string[] = []
+    page.on('request', (req) => modalRequests.push(req.url()))
+    await page.context().setOffline(true)
+
+    const medInput = dialog.getByTestId('pharma-medication-input')
+    for (const drugName of ['Enalapril', 'Furosemida', 'Ibuprofeno', 'Diazepam']) {
+      await medInput.fill(drugName)
+      await medInput.press('Enter')
+    }
+
+    const resolvedList = dialog.getByTestId('pharma-resolved-list')
+    await expect(resolvedList).toContainText('Enalapril')
+    await expect(resolvedList).toContainText('Furosemida')
+    await expect(resolvedList).toContainText('Ibuprofeno')
+    await expect(resolvedList).toContainText('Diazepam')
+
+    // Alerta crítica Triple Whammy, pill Caídas/FRIDs y tarjeta de desprescripción con candidatos
+    const criticalSection = dialog.getByTestId('pharma-alerts-critical')
+    await expect(criticalSection).toBeVisible()
+    await expect(criticalSection).toContainText('Triple Whammy')
+
+    const report = dialog.getByTestId('pharma-report')
+    await expect(report).toContainText('Caídas/FRIDs')
+
+    const deprescribingCard = dialog.getByTestId('pharma-deprescribing-summary')
+    await expect(deprescribingCard).toBeVisible()
+    await expect(
+      deprescribingCard.locator('[data-testid^="pharma-simulate-toggle-"]').first(),
+    ).toBeVisible()
+
+    // Simular retiro de Ibuprofeno: aparece banner sin eliminar chip real del paciente
+    const ibuprofenToggle = deprescribingCard.getByTestId('pharma-simulate-toggle-ibuprofeno')
+    await expect(ibuprofenToggle).toBeVisible()
+    await ibuprofenToggle.click()
+
+    const simulationBanner = dialog.getByTestId('pharma-simulation-banner')
+    await expect(simulationBanner).toBeVisible()
+    await expect(simulationBanner).toContainText('Ibuprofeno')
+    await expect(simulationBanner).toContainText('Críticas/Altas:')
+    await expect(resolvedList).toContainText('Ibuprofeno')
+    await expect(criticalSection).toContainText('Triple Whammy')
+
+    // Aplicar simulación: se retira Ibuprofeno del esquema real y desaparece Triple Whammy
+    await simulationBanner.getByTestId('pharma-apply-simulation').click()
+    await expect(simulationBanner).toHaveCount(0)
+    await expect(resolvedList).not.toContainText('Ibuprofeno')
+    await expect(dialog.getByTestId('pharma-alerts-critical')).toHaveCount(0)
+
+    // Limpiar sesión en el mismo modal offline y validar separación SABA (Salbutamol) + LABA (Salmeterol)
+    await dialog.getByRole('button', { name: /Limpiar sesión/i }).click()
+    await expect(dialog.getByTestId('pharma-report-empty')).toBeVisible()
+
+    await medInput.fill('Salbutamol')
+    await medInput.press('Enter')
+    await medInput.fill('Salmeterol')
+    await medInput.press('Enter')
+
+    await expect(resolvedList).toContainText('Salbutamol')
+    await expect(resolvedList).toContainText('Salmeterol')
+    await expect(report).toBeVisible()
+    await expect(report).not.toContainText('Duplicidad:')
+    await expect(report).not.toContainText('Duplicidad terapéutica')
+    expect(modalRequests).toEqual([])
+  })
 })
