@@ -31,7 +31,7 @@ export interface WithdrawalTaperingProfile {
  */
 export const ATC_ACB_RULES: readonly AtcAcbRule[] = [
   // ACB 3
-  { atcPrefix: 'G04BD', excludePrefixes: ['G04BD12'], score: 3 },
+  { atcPrefix: 'G04BD', excludePrefixes: ['G04BD12', 'G04BD15'], score: 3 },
   { atcPrefix: 'N05AA', score: 3 },
   { atcPrefix: 'N05BB', score: 3 },
   { atcPrefix: 'N06AA', score: 3 },
@@ -44,6 +44,7 @@ export const ATC_ACB_RULES: readonly AtcAcbRule[] = [
   { atcPrefix: 'N04AC', score: 3 },
   { atcPrefix: 'M03BA', score: 3 },
   { atcPrefix: 'M03BB', score: 3 },
+  { atcPrefix: 'M03BC', score: 3 },
   // ACB 2
   { atcPrefix: 'M03BX08', score: 2 },
   { atcPrefix: 'N03AF01', score: 2 },
@@ -82,6 +83,7 @@ export const SEDATIVE_FALL_WEIGHT_RULES: readonly SedativeFallWeightRule[] = [
   { atcPrefix: 'N02A', weight: 1 },
   { atcPrefix: 'N06AB', weight: 1 },
   { atcPrefix: 'N06AX', weight: 1 },
+  { atcPrefix: 'N02BF', weight: 1 },
   { atcPrefix: 'N03AX12', weight: 1 },
   { atcPrefix: 'N03AX16', weight: 1 },
   { atcPrefix: 'N03AA', weight: 1 },
@@ -132,6 +134,12 @@ export const WITHDRAWAL_TAPERING_PROFILES: readonly WithdrawalTaperingProfile[] 
     monitoringNote: 'Vigilar insomnio de rebote y síntomas de abstinencia.',
   },
   {
+    atcPrefix: 'N03AE',
+    taperingNote:
+      'Descenso gradual: reducir dosis en 25 % cada 1–2 semanas (ralentizar en el último 25 %).',
+    monitoringNote: 'Vigilar ansiedad de rebote, insomnio, temblor o riesgo de crisis.',
+  },
+  {
     atcPrefix: 'N05CF',
     taperingNote:
       'Descenso gradual: reducir 25–50 % por semana durante 2–4 semanas tras uso crónico.',
@@ -178,6 +186,12 @@ export const WITHDRAWAL_TAPERING_PROFILES: readonly WithdrawalTaperingProfile[] 
     taperingNote:
       'Descenso gradual de 10–25 % cada 1–4 semanas según duración del uso crónico.',
     monitoringNote: 'Vigilar dolor de rebote, sudoración, inquietud o síndrome de abstinencia.',
+  },
+  {
+    atcPrefix: 'N02BF',
+    taperingNote:
+      'Descenso gradual durante al menos 1–2 semanas tras uso mantenido.',
+    monitoringNote: 'Vigilar ansiedad, insomnio, diaforesis, dolor neuropático de rebote o crisis.',
   },
   {
     atcPrefix: 'N03AX12',

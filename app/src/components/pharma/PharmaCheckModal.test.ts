@@ -536,6 +536,23 @@ describe('PharmaReportPanel Contract', () => {
         guardsStartOmission: false,
         withdrawal: { mode: 'direct' },
       },
+      {
+        drugId: 'enalapril',
+        inn: 'Enalapril',
+        score: 10,
+        reasons: ['Esencial para condición documentada (activaría omisión START)'],
+        deltas: {
+          totalAlerts: 0,
+          criticalHighAlerts: 0,
+          acbScore: 0,
+          sedativeFallScore: 0,
+          serotonergicCount: 0,
+          duplicateCount: 0,
+          activeIngredients: -1,
+        },
+        guardsStartOmission: true,
+        withdrawal: { mode: 'direct' },
+      },
     ]
 
     const html = renderToStaticMarkup(
@@ -555,6 +572,8 @@ describe('PharmaReportPanel Contract', () => {
     expect(html).toContain('Descenso gradual')
     expect(html).toContain('Ibuprofeno')
     expect(html).toContain('Retiro directo')
+    expect(html).toContain('Enalapril')
+    expect(html).toContain('Protege START')
     expect(html).toContain('data-testid="pharma-simulate-toggle-diazepam"')
     expect(html).toContain('En simulación')
     expect(html).toContain('data-testid="pharma-simulate-toggle-ibuprofeno"')

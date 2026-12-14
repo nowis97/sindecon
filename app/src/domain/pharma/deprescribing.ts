@@ -223,7 +223,11 @@ export function rankDeprescribingCandidates(
       reasons.push(`Reduce ${-sim.deltas.criticalHighAlerts} alerta(s) crítica/alta`)
     }
 
-    if (resolvedCascades.length > 0 && !criticalResolved.some((a) => a.id === resolvedCascades[0].id)) {
+    if (
+      resolvedCascades.length > 0 &&
+      !criticalResolved.some((a) => a.id === resolvedCascades[0].id) &&
+      !highResolved.some((a) => a.id === resolvedCascades[0].id)
+    ) {
       reasons.push(`Elimina cascada de riesgo: ${resolvedCascades[0].title}`)
     }
     if (duplicateReduced > 0) {
@@ -250,6 +254,8 @@ export function rankDeprescribingCandidates(
     }
     if (reasons.length === 0 && sim.deltas.totalAlerts < 0) {
       reasons.push(`Reduce ${-sim.deltas.totalAlerts} alerta(s) clínica(s)`)
+    } else if (reasons.length === 0 && alertDeltaScore > 0) {
+      reasons.push('Reduce la severidad neta de alertas clínicas')
     }
 
     const drug = catalogIndex.drugsById.get(drugId)

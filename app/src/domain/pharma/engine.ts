@@ -156,6 +156,9 @@ function evaluateMultiDrugRule(
   systemicDrugs: readonly DrugEntry[],
   conditionSet: ReadonlySet<string>,
 ): ClinicalAlert | null {
+  if (rule.requiredTargets.length === 0) {
+    return null
+  }
   if (
     rule.requireConditionPresent &&
     rule.requireConditionPresent.length > 0 &&
@@ -574,18 +577,27 @@ export function evaluatePatientRegimen(
 
   for (const [prefix, members] of drugsByLevel4.entries()) {
     if (members.length < 2) continue
-    const memberIds = members.map((m) => m.id)
-    const alreadyCovered = memberIds.every((idA, i) =>
-      memberIds.slice(i + 1).every((idB) => matchedPairInAtc.has(canonicalPairKey(idA, idB))),
+    const matchingExceptions = catalogIndex.catalog.duplicationExceptions.filter((ex) =>
+      prefix.startsWith(ex.atcPrefix.toUpperCase()),
     )
-    if (alreadyCovered) continue
+    const unexemptedMemberIds = new Set<string>()
+    for (let i = 0; i < members.length; i += 1) {
+      for (let j = i + 1; j < members.length; j += 1) {
+        const memberA = members[i]
+        const memberB = members[j]
+        if (matchedPairInAtc.has(canonicalPairKey(memberA.id, memberB.id))) continue
+        const pairExempted = matchingExceptions.some((ex) =>
+          isAtcExceptionSatisfied(ex, [memberA, memberB], conditionSet),
+        )
+        if (pairExempted) continue
+        unexemptedMemberIds.add(memberA.id)
+        unexemptedMemberIds.add(memberB.id)
+      }
+    }
+    if (unexemptedMemberIds.size < 2) continue
 
-    const exempted = catalogIndex.catalog.duplicationExceptions.some(
-      (ex) =>
-        prefix.startsWith(ex.atcPrefix.toUpperCase()) &&
-        isAtcExceptionSatisfied(ex, members, conditionSet),
-    )
-    if (exempted) continue
+    const unexemptedMembers = members.filter((m) => unexemptedMemberIds.has(m.id))
+    const memberIds = unexemptedMembers.map((m) => m.id)
 
     duplicateAtcGroups.push(prefix)
     alerts.push({
@@ -594,7 +606,7 @@ export function evaluatePatientRegimen(
       severity: 'moderate',
       title: `Posible duplicidad en subgrupo ATC ${prefix}`,
       involvedDrugIds: memberIds,
-      clinicalRisk: `Coexistencia de ${members.map((m) => m.inn).join(' + ')} en el mismo subgrupo ATC nivel 4.`,
+      clinicalRisk: `Coexistencia de ${unexemptedMembers.map((m) => m.inn).join(' + ')} en el mismo subgrupo ATC nivel 4.`,
       recommendedAction: 'Confirmar si la combinación responde a protocolo o corresponde duplicidad.',
       source: 'WHO ATC',
     })

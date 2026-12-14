@@ -150,4 +150,25 @@ describe('deprescribing simulator & candidate ranking', () => {
       expect(candidate.reasons.length).toBeGreaterThan(0)
     }
   })
+
+  it('evita repetir el título de una cascada de severidad alta en candidate.reasons', () => {
+    const patient: PatientContext = {
+      medications: [{ drugId: 'metoclopramida' }, { drugId: 'levodopa' }],
+      conditions: ['parkinson'],
+      clinicalFlags: {},
+    }
+    const base = evaluatePatientRegimen(patient, index)
+    const cascadeAlert = base.alerts.find(
+      (a) => a.id === 'cascade-dopamine-antagonist-antiparkinsonian',
+    )
+    expect(cascadeAlert?.severity).toBe('high')
+
+    const top = rankDeprescribingCandidates(patient, index, base)
+    const metoclopramida = top.find((c) => c.drugId === 'metoclopramida')
+    expect(metoclopramida).toBeDefined()
+    const cascadeTitleMatches = metoclopramida!.reasons.filter((r) =>
+      r.includes(cascadeAlert!.title),
+    )
+    expect(cascadeTitleMatches).toHaveLength(1)
+  })
 })

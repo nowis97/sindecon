@@ -45,8 +45,20 @@ describe('polypharmacy profiles & cumulative burdens', () => {
       makeExtendedStub('hidroxizina', 'Hidroxizina', ['N05BB01'])
     expect(resolveEffectiveAcbScore(hydroxyzine)).toEqual({ score: 3, inferredFromAtc: true })
 
-    const mirabegron = makeExtendedStub('mirabegron', 'Mirabegrón', ['G04BD12'])
+    const mirabegron =
+      extIndex.drugsById.get('mirabegron') ??
+      makeExtendedStub('mirabegron', 'Mirabegrón', ['G04BD12'])
     expect(resolveEffectiveAcbScore(mirabegron)).toEqual({ score: 0, inferredFromAtc: false })
+
+    const vibegron =
+      extIndex.drugsById.get('vibegron') ??
+      makeExtendedStub('vibegron', 'Vibegrón', ['G04BD15'])
+    expect(resolveEffectiveAcbScore(vibegron)).toEqual({ score: 0, inferredFromAtc: false })
+
+    const orfenadrina =
+      extIndex.drugsById.get('orfenadrina-citrato') ??
+      makeExtendedStub('orfenadrina-citrato', 'Orfenadrina (citrato)', ['M03BC01'])
+    expect(resolveEffectiveAcbScore(orfenadrina)).toEqual({ score: 3, inferredFromAtc: true })
 
     const coreHigher = {
       ...makeExtendedStub('clozapina', 'Clozapina', ['N05AH02']),
@@ -135,6 +147,40 @@ describe('polypharmacy profiles & cumulative burdens', () => {
     expect(resolveWithdrawalProfile(atorvastatina).mode).toBe('direct')
     expect(resolveWithdrawalProfile(litio).mode).toBe('direct')
   })
+
+  it('evalúa peso FRID y tapering para gabapentinoides Core WHO ATC 2023 (N02BF01/N02BF02) y clonazepam Core (N03AE01)', () => {
+    const coreIndex = createCatalogIndex(CORE_PHARMA_CATALOG)
+    const gabapentina = coreIndex.drugsById.get('gabapentina')!
+    const pregabalina = coreIndex.drugsById.get('pregabalina')!
+    const clonazepam = coreIndex.drugsById.get('clonazepam')!
+
+    expect(gabapentina.atcCodes).toEqual(['N02BF01'])
+    expect(pregabalina.atcCodes).toEqual(['N02BF02'])
+    expect(clonazepam.atcCodes).toEqual(['N03AE01'])
+
+    expect(resolveSedativeFallWeight(gabapentina)).toBe(1)
+    expect(resolveSedativeFallWeight(pregabalina)).toBe(1)
+
+    const gabapentinoidsBurden = evaluateSedativeFallBurden(
+      [gabapentina, pregabalina],
+      72,
+      new Set(),
+    )
+    expect(gabapentinoidsBurden.score).toBe(2)
+    expect(gabapentinoidsBurden.alert?.category).toBe('fall_risk_burden')
+    expect(gabapentinoidsBurden.alert?.severity).toBe('high')
+
+    expect(resolveWithdrawalProfile(gabapentina).mode).toBe('taper')
+    expect(resolveWithdrawalProfile(pregabalina).mode).toBe('taper')
+    expect(resolveWithdrawalProfile(clonazepam).mode).toBe('taper')
+
+    const legacyGaba = makeExtendedStub('legacy-gaba', 'Gabapentina legacy', ['N03AX12'])
+    const legacyPregab = makeExtendedStub('legacy-pregab', 'Pregabalina legacy', ['N03AX16'])
+    expect(resolveSedativeFallWeight(legacyGaba)).toBe(1)
+    expect(resolveSedativeFallWeight(legacyPregab)).toBe(1)
+    expect(resolveWithdrawalProfile(legacyGaba).mode).toBe('taper')
+    expect(resolveWithdrawalProfile(legacyPregab).mode).toBe('taper')
+  })
 })
 
 describe('evaluatePatientRegimen v5 integration', () => {
@@ -175,6 +221,121 @@ describe('evaluatePatientRegimen v5 integration', () => {
     )
     expect(dualSaba.alerts.some((a) => a.id === 'atc-dup-group-saba-inhaled')).toBe(true)
     expect(dualSaba.polypharmacySummary.duplicateAtcGroups).toContain('SABA inhalados')
+
+    const oneSabaTwoLabas = evaluatePatientRegimen(
+      {
+        conditions: ['asthma'],
+        clinicalFlags: {},
+        medications: [
+          { drugId: 'salbutamol' },
+          { drugId: 'salmeterol' },
+          { drugId: 'formoterol' },
+        ],
+      },
+      fullCatalogIndex,
+    )
+    const oneSabaTwoLabasDupAlerts = oneSabaTwoLabas.alerts.filter(
+      (a) => a.category === 'atc_duplication',
+    )
+    expect(oneSabaTwoLabasDupAlerts.map((a) => a.id)).toEqual(['atc-dup-group-laba-inhaled'])
+    expect(oneSabaTwoLabas.polypharmacySummary.duplicateAtcGroups).toEqual(['LABA inhalados'])
+
+    const twoSabasOneLaba = evaluatePatientRegimen(
+      {
+        conditions: ['asthma'],
+        clinicalFlags: {},
+        medications: [
+          { drugId: 'salbutamol' },
+          { drugId: 'terbutalina' },
+          { drugId: 'salmeterol' },
+        ],
+      },
+      fullCatalogIndex,
+    )
+    expect(
+      twoSabasOneLaba.alerts.filter((a) => a.category === 'atc_duplication').map((a) => a.id),
+    ).toEqual(['atc-dup-group-saba-inhaled'])
+    expect(twoSabasOneLaba.polypharmacySummary.duplicateAtcGroups).toEqual(['SABA inhalados'])
+
+    const catalogWithUncategorizedR03ac = createCatalogIndex({
+      ...CORE_PHARMA_CATALOG,
+      drugs: [
+        ...CORE_PHARMA_CATALOG.drugs,
+        makeExtendedStub('r03ac-otro', 'Agonista R03AC no clasificado', ['R03AC99']),
+      ],
+    })
+    const sabaPlusFormoterol = evaluatePatientRegimen(
+      {
+        conditions: ['asthma'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'salbutamol' }, { drugId: 'formoterol' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(sabaPlusFormoterol.alerts.some((a) => a.category === 'atc_duplication')).toBe(false)
+    expect(sabaPlusFormoterol.polypharmacySummary.duplicateAtcGroups).toEqual([])
+
+    const catalogWithoutR03acGroups = createCatalogIndex({
+      ...fullCatalogIndex.catalog,
+      duplicationGroups: fullCatalogIndex.catalog.duplicationGroups.filter(
+        (g) => g.id !== 'saba-inhaled' && g.id !== 'laba-inhaled',
+      ),
+    })
+    const fallbackL4Only = evaluatePatientRegimen(
+      {
+        conditions: ['asthma'],
+        clinicalFlags: {},
+        medications: [
+          { drugId: 'salbutamol' },
+          { drugId: 'salmeterol' },
+          { drugId: 'formoterol' },
+        ],
+      },
+      catalogWithoutR03acGroups,
+    )
+    const fallbackL4Alert = fallbackL4Only.alerts.find((a) => a.id === 'atc-dup-l4-R03AC')
+    expect(fallbackL4Alert).toBeDefined()
+    expect(fallbackL4Alert?.involvedDrugIds.sort()).toEqual(['formoterol', 'salmeterol'])
+
+    const uncategorizedPlusSaba = evaluatePatientRegimen(
+      {
+        conditions: ['asthma'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'r03ac-otro' }, { drugId: 'salbutamol' }],
+      },
+      catalogWithUncategorizedR03ac,
+    )
+    expect(
+      uncategorizedPlusSaba.alerts.some((a) => a.id === 'atc-dup-l4-R03AC'),
+    ).toBe(true)
+    expect(uncategorizedPlusSaba.polypharmacySummary.duplicateAtcGroups).toContain('R03AC')
+  })
+
+  it('no dispara alertas para multiDrugRules con requiredTargets vacío', () => {
+    const emptyTargetCatalog = createCatalogIndex({
+      ...CORE_PHARMA_CATALOG,
+      multiDrugRules: [
+        {
+          id: 'empty-targets-rule',
+          requiredTargets: [],
+          category: 'polypharmacy_criteria',
+          severity: 'high',
+          title: 'Regla mal formada sin objetivos',
+          clinicalRisk: 'No debe dispararse.',
+          recommendedAction: 'Ignorar.',
+          source: 'test',
+        },
+      ],
+    })
+    const report = evaluatePatientRegimen(
+      {
+        conditions: [],
+        clinicalFlags: {},
+        medications: [{ drugId: 'enalapril' }],
+      },
+      emptyTargetCatalog,
+    )
+    expect(report.alerts.some((a) => a.id === 'empty-targets-rule')).toBe(false)
   })
 
   it('detecta Triple Whammy y las cascadas multi-fármaco declarativas', () => {

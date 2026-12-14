@@ -1402,6 +1402,17 @@ export const CORE_DUPLICATION_EXCEPTIONS: AtcDuplicationException[] = [
     ],
     reason: 'Terapia combinada estándar de rescate (SABA) más mantención (LABA) sin duplicidad intra-subclase.',
   },
+  {
+    id: 'r03cc-saba-plus-laba',
+    atcPrefix: 'R03CC',
+    allowedSubgroupPairs: [
+      [
+        'R03CC02,R03CC03,R03CC04,R03CC05,R03CC06,R03CC07,R03CC08,R03CC09,R03CC10,R03CC11,R03CC14',
+        'R03CC12,R03CC13,R03CC15',
+      ],
+    ],
+    reason: 'Coexistencia de códigos ATC R03CC entre rescate (SABA) y mantención (LABA) sin duplicidad intra-subclase.',
+  },
 ]
 
 export const CORE_MULTI_DRUG_RULES: MultiDrugPatternRule[] = [
