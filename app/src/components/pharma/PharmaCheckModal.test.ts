@@ -677,6 +677,77 @@ describe('PharmaReportPanel Contract', () => {
     expect(html).toContain('data-testid="pharma-apply-simulation"')
     expect(html).toContain('data-testid="pharma-reset-simulation"')
   })
+
+  it('renderiza pharma-deprescribing-summary con candidatos y toggle incluso cuando hasOpportunities es false (p. ej. Triple Whammy con <5 fármacos)', () => {
+    const tripleWhammyReport: EvaluationReport = {
+      alerts: [
+        {
+          id: 'cascade-triple-whammy',
+          category: 'ddi',
+          severity: 'critical',
+          title: 'Triple Whammy: IECA/ARA-II + Diurético + AINE',
+          involvedDrugIds: ['enalapril', 'furosemida', 'ibuprofeno'],
+          clinicalRisk: 'Riesgo elevado de lesión renal aguda.',
+          recommendedAction: 'Suspender AINE y considerar alternativa analgésica.',
+          source: 'core',
+        },
+      ],
+      polypharmacySummary: {
+        activeIngredientCount: 3,
+        scheduledIngredientCount: 3,
+        prnOnlyIngredientCount: 0,
+        isPolypharmacy: false,
+        isHyperPolypharmacy: false,
+        acbTotalScore: 1,
+        sedativeFallScore: 0,
+        serotonergicCount: 0,
+        duplicateAtcGroups: [],
+      },
+      indicationAudit: {
+        coveredDrugs: [],
+        drugsWithoutDocumentedIndication: [],
+        missingStartTherapies: [],
+      },
+      coverageWarnings: [],
+    }
+
+    const candidates: DeprescribingCandidate[] = [
+      {
+        drugId: 'ibuprofeno',
+        inn: 'Ibuprofeno',
+        score: 62,
+        reasons: ['Elimina alerta crítica: Triple Whammy: IECA/ARA-II + Diurético + AINE'],
+        deltas: {
+          totalAlerts: -1,
+          criticalHighAlerts: -1,
+          acbScore: 0,
+          sedativeFallScore: 0,
+          serotonergicCount: 0,
+          duplicateCount: 0,
+          activeIngredients: -1,
+        },
+        guardsStartOmission: false,
+        withdrawal: { mode: 'direct' },
+      },
+    ]
+
+    const html = renderToStaticMarkup(
+      createElement(PharmaReportPanel, {
+        catalogIndex,
+        report: tripleWhammyReport,
+        uncoveredRules: [],
+        unresolvedQueries: [],
+        deprescribingCandidates: candidates,
+        onToggleSimulateDrop: () => {},
+      }),
+    )
+
+    expect(html).toContain('data-testid="pharma-deprescribing-summary"')
+    expect(html).toContain('Opciones priorizadas según alertas activas o auditoría de indicaciones.')
+    expect(html).toContain('Ibuprofeno')
+    expect(html).toContain('Retiro directo')
+    expect(html).toContain('data-testid="pharma-simulate-toggle-ibuprofeno"')
+  })
 })
 
 describe('PharmaMedicationPicker Contract', () => {

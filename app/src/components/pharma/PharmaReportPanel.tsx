@@ -247,6 +247,30 @@ export function PharmaReportPanel({
     )
   }
 
+  const deprescribingSummaryParts = [
+    deprescribing?.isPolypharmacy ? 'Polifarmacia activa (≥5 principios)' : null,
+    deprescribing && deprescribing.duplicateCount > 0
+      ? `${deprescribing.duplicateCount} ${deprescribing.duplicateCount === 1 ? 'duplicidad' : 'duplicidades'}`
+      : null,
+    deprescribing && deprescribing.beersStoppCount > 0
+      ? `${deprescribing.beersStoppCount} ${deprescribing.beersStoppCount === 1 ? 'criterio Beers/STOPP' : 'criterios Beers/STOPP'}`
+      : null,
+    deprescribing && deprescribing.acbTotalScore >= 2
+      ? `Carga ACB ${deprescribing.acbTotalScore}`
+      : null,
+    deprescribing && deprescribing.sedativeFallScore >= 2
+      ? `Caídas/FRIDs ${deprescribing.sedativeFallScore}`
+      : null,
+    hasSerotonergicAlert && deprescribing && deprescribing.serotonergicCount >= 2
+      ? `Serotonina ${deprescribing.serotonergicCount}`
+      : null,
+  ].filter((part): part is string => Boolean(part))
+
+  const deprescribingSummaryText =
+    deprescribingSummaryParts.length > 0
+      ? deprescribingSummaryParts.join(' · ')
+      : 'Opciones priorizadas según alertas activas o auditoría de indicaciones.'
+
   return (
     <section className="flex flex-col gap-4" data-testid="pharma-report">
       <div className="flex flex-wrap items-center gap-2">
@@ -295,7 +319,7 @@ export function PharmaReportPanel({
         ))}
       </div>
 
-      {deprescribing?.hasOpportunities && (
+      {(deprescribing?.hasOpportunities || topCandidates.length > 0) && (
         <div
           className="rounded-xl border border-[var(--cl-warn-border)] bg-[var(--cl-warn-soft)] p-3"
           data-testid="pharma-deprescribing-summary"
@@ -304,26 +328,7 @@ export function PharmaReportPanel({
             Oportunidades de desprescripción
           </h4>
           <p className="mt-1 text-[11px] text-[var(--ch-text-secondary)]">
-            {[
-              deprescribing.isPolypharmacy ? 'Polifarmacia activa (≥5 principios)' : null,
-              deprescribing.duplicateCount > 0
-                ? `${deprescribing.duplicateCount} ${deprescribing.duplicateCount === 1 ? 'duplicidad' : 'duplicidades'}`
-                : null,
-              deprescribing.beersStoppCount > 0
-                ? `${deprescribing.beersStoppCount} ${deprescribing.beersStoppCount === 1 ? 'criterio Beers/STOPP' : 'criterios Beers/STOPP'}`
-                : null,
-              deprescribing.acbTotalScore >= 2
-                ? `Carga ACB ${deprescribing.acbTotalScore}`
-                : null,
-              deprescribing.sedativeFallScore >= 2
-                ? `Caídas/FRIDs ${deprescribing.sedativeFallScore}`
-                : null,
-              hasSerotonergicAlert && deprescribing.serotonergicCount >= 2
-                ? `Serotonina ${deprescribing.serotonergicCount}`
-                : null,
-            ]
-              .filter((part): part is string => Boolean(part))
-              .join(' · ')}
+            {deprescribingSummaryText}
           </p>
 
           {topCandidates.length > 0 && (
