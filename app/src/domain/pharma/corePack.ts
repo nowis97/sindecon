@@ -9,6 +9,7 @@ import {
   CORE_DOSE_RULES,
   CORE_DUPLICATION_EXCEPTIONS,
   CORE_DUPLICATION_GROUPS,
+  CORE_MULTI_DRUG_RULES,
   CORE_PAIR_RULES,
   CORE_START_RULES,
 } from './packs/rules'
@@ -64,6 +65,7 @@ const BASE_CORE_CATALOG: KnowledgeCatalog = {
   conditionRules: CORE_CONDITION_RULES,
   doseRules: CORE_DOSE_RULES,
   startRules: CORE_START_RULES,
+  multiDrugRules: CORE_MULTI_DRUG_RULES,
   duplicationGroups: CORE_DUPLICATION_GROUPS,
   duplicationExceptions: CORE_DUPLICATION_EXCEPTIONS,
 }

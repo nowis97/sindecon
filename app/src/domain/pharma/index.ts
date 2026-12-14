@@ -24,6 +24,7 @@ export type {
   KnowledgeCatalog,
   KnowledgeSource,
   MedicationRoute,
+  MultiDrugPatternRule,
   PatientContext,
   PatientMedicationInput,
   Provenance,
@@ -77,6 +78,16 @@ export {
   type MissingFlag,
   type UncoveredRule,
 } from './coverage'
+
+export {
+  evaluateSedativeFallBurden,
+  evaluateSerotonergicBurden,
+  resolveEffectiveAcbScore,
+  resolveSedativeFallWeight,
+  resolveWithdrawalProfile,
+  type EffectiveAcbResult,
+  type WithdrawalProfile,
+} from './polypharmacy'
 
 export {
   PHARMA_CONDITION_OPTIONS,

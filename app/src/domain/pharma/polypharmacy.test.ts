@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { createCatalogIndex } from './catalog'
+import { createCatalogIndex, mergeCatalogWithIngested } from './catalog'
+import { CORE_PHARMA_CATALOG } from './corePack'
+import { summarizeDeprescribing } from './coverage'
+import { evaluatePatientRegimen } from './engine'
 import { EXTENDED_PHARMA_DRUGS } from './packs/extendedCatalog'
 import {
   evaluateSedativeFallBurden,
@@ -131,5 +134,277 @@ describe('polypharmacy profiles & cumulative burdens', () => {
     expect(resolveWithdrawalProfile(sertralina).mode).toBe('taper')
     expect(resolveWithdrawalProfile(atorvastatina).mode).toBe('direct')
     expect(resolveWithdrawalProfile(litio).mode).toBe('direct')
+  })
+})
+
+describe('evaluatePatientRegimen v5 integration', () => {
+  const fullCatalogIndex = createCatalogIndex(
+    mergeCatalogWithIngested(CORE_PHARMA_CATALOG, EXTENDED_PHARMA_DRUGS),
+  )
+
+  it('separa SABA vs LABA en R03AC sin falsa duplicidad SABA+LABA y detecta duplicidad intra-subclase', () => {
+    const sabaPlusLaba = evaluatePatientRegimen(
+      {
+        conditions: ['asthma'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'salbutamol' }, { drugId: 'salmeterol' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(sabaPlusLaba.alerts.some((a) => a.category === 'atc_duplication')).toBe(false)
+    expect(sabaPlusLaba.polypharmacySummary.duplicateAtcGroups).toEqual([])
+
+    const dualLaba = evaluatePatientRegimen(
+      {
+        conditions: ['asthma'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'salmeterol' }, { drugId: 'formoterol' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(dualLaba.alerts.some((a) => a.id === 'atc-dup-group-laba-inhaled')).toBe(true)
+    expect(dualLaba.polypharmacySummary.duplicateAtcGroups).toContain('LABA inhalados')
+
+    const dualSaba = evaluatePatientRegimen(
+      {
+        conditions: ['asthma'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'salbutamol' }, { drugId: 'terbutalina' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(dualSaba.alerts.some((a) => a.id === 'atc-dup-group-saba-inhaled')).toBe(true)
+    expect(dualSaba.polypharmacySummary.duplicateAtcGroups).toContain('SABA inhalados')
+  })
+
+  it('detecta Triple Whammy y las cascadas multi-fármaco declarativas', () => {
+    const tripleWhammy = evaluatePatientRegimen(
+      {
+        conditions: ['htn', 'pain'],
+        clinicalFlags: {},
+        medications: [
+          { drugId: 'enalapril' },
+          { drugId: 'furosemida' },
+          { drugId: 'ibuprofeno' },
+        ],
+      },
+      fullCatalogIndex,
+    )
+    const twAlert = tripleWhammy.alerts.find((a) => a.id === 'cascade-triple-whammy')
+    expect(twAlert).toBeDefined()
+    expect(twAlert?.severity).toBe('critical')
+    expect(twAlert?.category).toBe('ddi')
+    expect(twAlert?.involvedDrugIds.sort()).toEqual(['enalapril', 'furosemida', 'ibuprofeno'])
+
+    const metoclopramidaLevodopa = evaluatePatientRegimen(
+      {
+        conditions: [],
+        clinicalFlags: {},
+        medications: [{ drugId: 'metoclopramida' }, { drugId: 'levodopa' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(
+      metoclopramidaLevodopa.alerts.some(
+        (a) =>
+          a.id === 'cascade-dopamine-antagonist-antiparkinsonian' &&
+          a.severity === 'high' &&
+          a.category === 'polypharmacy_criteria',
+      ),
+    ).toBe(true)
+
+    const haloperidolLevodopa = evaluatePatientRegimen(
+      {
+        conditions: [],
+        clinicalFlags: {},
+        medications: [{ drugId: 'haloperidol' }, { drugId: 'levodopa' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(
+      haloperidolLevodopa.alerts.some(
+        (a) => a.id === 'cascade-dopamine-antagonist-antiparkinsonian',
+      ),
+    ).toBe(true)
+
+    const litioLevodopa = evaluatePatientRegimen(
+      {
+        conditions: [],
+        clinicalFlags: {},
+        medications: [{ drugId: 'litio' }, { drugId: 'levodopa' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(
+      litioLevodopa.alerts.some((a) => a.id === 'cascade-dopamine-antagonist-antiparkinsonian'),
+    ).toBe(false)
+
+    const ccbLoopNoHf = evaluatePatientRegimen(
+      {
+        conditions: ['htn'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'amlodipino' }, { drugId: 'furosemida' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(
+      ccbLoopNoHf.alerts.some(
+        (a) =>
+          a.id === 'cascade-dhp-ccb-loop-diuretic' &&
+          a.severity === 'moderate' &&
+          a.category === 'polypharmacy_criteria',
+      ),
+    ).toBe(true)
+
+    const ccbLoopWithHeartFailure = evaluatePatientRegimen(
+      {
+        conditions: ['htn', 'heart_failure'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'amlodipino' }, { drugId: 'furosemida' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(
+      ccbLoopWithHeartFailure.alerts.some((a) => a.id === 'cascade-dhp-ccb-loop-diuretic'),
+    ).toBe(false)
+
+    const acbCholinesterase = evaluatePatientRegimen(
+      {
+        conditions: ['dementia'],
+        clinicalFlags: { ageYears: 76 },
+        medications: [{ drugId: 'oxibutinina' }, { drugId: 'donepezilo' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(
+      acbCholinesterase.alerts.some(
+        (a) =>
+          a.id === 'cascade-anticholinergic-cholinesterase' &&
+          a.severity === 'high' &&
+          a.category === 'polypharmacy_criteria',
+      ),
+    ).toBe(true)
+
+    const diureticAntigout = evaluatePatientRegimen(
+      {
+        conditions: ['htn'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'hidroclorotiazida' }, { drugId: 'alopurinol' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(
+      diureticAntigout.alerts.some(
+        (a) =>
+          a.id === 'cascade-diuretic-antigout' &&
+          a.severity === 'info' &&
+          a.category === 'polypharmacy_criteria',
+      ),
+    ).toBe(true)
+  })
+
+  it('desglosa principios activos pautados vs solo SOS/PRN manteniendo activeIngredientCount', () => {
+    const report = evaluatePatientRegimen(
+      {
+        conditions: ['htn', 'pain'],
+        clinicalFlags: {},
+        medications: [
+          { drugId: 'enalapril', isPrn: false },
+          { drugId: 'atorvastatina' },
+          { drugId: 'paracetamol', isPrn: true },
+          { drugId: 'ibuprofeno', isPrn: true },
+          { drugId: 'salbutamol', isPrn: true },
+        ],
+      },
+      fullCatalogIndex,
+    )
+
+    expect(report.polypharmacySummary.activeIngredientCount).toBe(5)
+    expect(report.polypharmacySummary.scheduledIngredientCount).toBe(2)
+    expect(report.polypharmacySummary.prnOnlyIngredientCount).toBe(3)
+    expect(report.polypharmacySummary.isPolypharmacy).toBe(true)
+  })
+
+  it('integra ACB inferido, FRIDs y carga serotoninérgica en evaluatePatientRegimen y summarizeDeprescribing', () => {
+    const inferredAcb = evaluatePatientRegimen(
+      {
+        conditions: ['dementia'],
+        clinicalFlags: { ageYears: 72 },
+        medications: [{ drugId: 'oxibutinina' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(inferredAcb.polypharmacySummary.acbTotalScore).toBe(3)
+    const acbAlert = inferredAcb.alerts.find((a) => a.id === 'acb-cumulative-burden')
+    expect(acbAlert?.clinicalRisk).toContain('incluye puntuación estimada por clase WHO ATC')
+
+    const fridReport = evaluatePatientRegimen(
+      {
+        conditions: ['anxiety', 'pain'],
+        clinicalFlags: { ageYears: 72 },
+        medications: [{ drugId: 'diazepam' }, { drugId: 'tramadol' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(fridReport.polypharmacySummary.sedativeFallScore).toBe(3)
+    expect(
+      fridReport.alerts.some(
+        (a) => a.id === 'fall-risk-cumulative-burden' && a.severity === 'high',
+      ),
+    ).toBe(true)
+    expect(summarizeDeprescribing(fridReport)).toMatchObject({
+      sedativeFallScore: 3,
+      hasOpportunities: true,
+    })
+
+    const tramadolSsri = evaluatePatientRegimen(
+      {
+        conditions: ['pain', 'depression'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'sertralina' }, { drugId: 'tramadol' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(tramadolSsri.polypharmacySummary.serotonergicCount).toBe(2)
+    expect(tramadolSsri.alerts.some((a) => a.id === 'ddi-tramadol-ssri')).toBe(true)
+    expect(tramadolSsri.alerts.some((a) => a.id === 'serotonergic-cumulative-burden')).toBe(false)
+
+    const ssriLinezolid = evaluatePatientRegimen(
+      {
+        conditions: ['depression'],
+        clinicalFlags: {},
+        medications: [{ drugId: 'sertralina' }, { drugId: 'linezolida' }],
+      },
+      fullCatalogIndex,
+    )
+    expect(ssriLinezolid.polypharmacySummary.serotonergicCount).toBe(2)
+    expect(
+      ssriLinezolid.alerts.some(
+        (a) => a.id === 'serotonergic-cumulative-burden' && a.severity === 'critical',
+      ),
+    ).toBe(true)
+    expect(summarizeDeprescribing(ssriLinezolid)).toMatchObject({
+      serotonergicCount: 2,
+      hasOpportunities: true,
+    })
+
+    const tripleSerotonin = evaluatePatientRegimen(
+      {
+        conditions: ['pain', 'depression'],
+        clinicalFlags: {},
+        medications: [
+          { drugId: 'sertralina' },
+          { drugId: 'tramadol' },
+          { drugId: 'trazodona' },
+        ],
+      },
+      fullCatalogIndex,
+    )
+    expect(tripleSerotonin.polypharmacySummary.serotonergicCount).toBe(3)
+    expect(
+      tripleSerotonin.alerts.some(
+        (a) => a.id === 'serotonergic-cumulative-burden' && a.severity === 'critical',
+      ),
+    ).toBe(true)
   })
 })

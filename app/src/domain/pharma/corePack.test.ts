@@ -57,6 +57,7 @@ describe('CORE_PHARMA_CATALOG', () => {
         'incretins',
         'dhp-ccb',
         'muscle-relaxants',
+        'saba-inhaled',
         'laba-inhaled',
         'lama-inhaled',
       ]),
@@ -64,7 +65,8 @@ describe('CORE_PHARMA_CATALOG', () => {
     expect(CORE_PHARMA_CATALOG.version).toBe('3.0.0-core')
     expect(CORE_PHARMA_CATALOG.drugs.length).toBeGreaterThanOrEqual(65)
     expect(CORE_PHARMA_CATALOG.combinations.length).toBeGreaterThanOrEqual(10)
-    expect(CORE_PHARMA_CATALOG.duplicationExceptions.length).toBeGreaterThanOrEqual(2)
+    expect(CORE_PHARMA_CATALOG.duplicationExceptions.length).toBeGreaterThanOrEqual(4)
+    expect(CORE_PHARMA_CATALOG.multiDrugRules?.length).toBe(5)
   })
 
   it('evaluates end-to-end HIV Biktarvy/Prezcobix + comorbidities scenarios cleanly', () => {
@@ -256,6 +258,7 @@ describe('CORE_PHARMA_CATALOG', () => {
       ...CORE_PHARMA_CATALOG.pairRules.map((r) => r.id),
       ...CORE_PHARMA_CATALOG.conditionRules.map((r) => r.id),
       ...CORE_PHARMA_CATALOG.startRules.map((r) => r.id),
+      ...(CORE_PHARMA_CATALOG.multiDrugRules ?? []).map((r) => r.id),
     ]
     expect(new Set(ruleIds).size).toBe(ruleIds.length)
 
@@ -265,11 +268,17 @@ describe('CORE_PHARMA_CATALOG', () => {
         r.excludeTarget ? [r.target, r.excludeTarget] : [r.target],
       ),
       ...CORE_PHARMA_CATALOG.startRules.flatMap((r) => r.expectedAnyOf),
+      ...(CORE_PHARMA_CATALOG.multiDrugRules ?? []).flatMap((r) =>
+        r.requiredTargets.flatMap((slot) => [
+          ...(slot.anyOfTargets ?? [slot.target]),
+          ...(slot.excludeTarget ? [slot.excludeTarget] : []),
+        ]),
+      ),
     ]
     for (const target of targets) {
       if ('drugId' in target) {
         expect(drugIds.has(target.drugId)).toBe(true)
-      } else {
+      } else if (target.atcPrefix !== '') {
         expect(allAtc.some((code) => code.startsWith(target.atcPrefix.toUpperCase()))).toBe(true)
       }
     }

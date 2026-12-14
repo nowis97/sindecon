@@ -4,6 +4,7 @@ import type {
   ConditionRiskRule,
   DoseCheckRule,
   DrugPairRule,
+  MultiDrugPatternRule,
   StartRule,
 } from '../types'
 
@@ -1332,9 +1333,28 @@ export const CORE_DUPLICATION_GROUPS: AtcDuplicationGroup[] = [
     atcPrefixes: ['M03B'],
   },
   {
+    id: 'saba-inhaled',
+    label: 'SABA inhalados',
+    atcPrefixes: [
+      'R03AC02',
+      'R03AC03',
+      'R03AC04',
+      'R03AC05',
+      'R03AC06',
+      'R03AC07',
+      'R03AC08',
+      'R03AC09',
+      'R03AC10',
+      'R03AC11',
+      'R03AC15',
+      'R03AC16',
+      'R03AC17',
+    ],
+  },
+  {
     id: 'laba-inhaled',
     label: 'LABA inhalados',
-    atcPrefixes: ['R03AC'],
+    atcPrefixes: ['R03AC12', 'R03AC13', 'R03AC14', 'R03AC18', 'R03AC19', 'R03AC20'],
   },
   {
     id: 'lama-inhaled',
@@ -1370,5 +1390,103 @@ export const CORE_DUPLICATION_EXCEPTIONS: AtcDuplicationException[] = [
     requiredPatientCondition: 'acs',
     allowedDrugIds: ['acido-acetilsalicilico', 'clopidogrel', 'prasugrel', 'ticagrelor'],
     reason: 'Doble antiagregación plaquetaria estándar indicada en síndrome coronario agudo.',
+  },
+  {
+    id: 'r03ac-saba-plus-laba',
+    atcPrefix: 'R03AC',
+    allowedSubgroupPairs: [
+      [
+        'R03AC02,R03AC03,R03AC04,R03AC05,R03AC06,R03AC07,R03AC08,R03AC09,R03AC10,R03AC11,R03AC15,R03AC16,R03AC17',
+        'R03AC12,R03AC13,R03AC14,R03AC18,R03AC19,R03AC20',
+      ],
+    ],
+    reason: 'Terapia combinada estándar de rescate (SABA) más mantención (LABA) sin duplicidad intra-subclase.',
+  },
+]
+
+export const CORE_MULTI_DRUG_RULES: MultiDrugPatternRule[] = [
+  {
+    id: 'cascade-triple-whammy',
+    requiredTargets: [
+      { target: { atcPrefix: 'C09' } },
+      { target: { atcPrefix: 'C03' } },
+      { target: { atcPrefix: 'M01A' } },
+    ],
+    category: 'ddi',
+    severity: 'critical',
+    title: 'Triple Whammy: IECA/ARA-II + Diurético + AINE sistémico',
+    clinicalRisk:
+      'La combinación simultánea de bloqueo del SRAA, diurético y AINE sistémico compromete la autorregulación glomerular (vasoconstricción aferente y dilatación eferente) con alto riesgo de injuria renal aguda e hiperkalemia.',
+    recommendedAction:
+      'Suspender el AINE sistémico (preferir analgesia alternativa como paracetamol) y controlar creatinina y electrolitos plasmáticos.',
+    source: 'STOPP/START v3 / FDA / Triple Whammy',
+  },
+  {
+    id: 'cascade-dopamine-antagonist-antiparkinsonian',
+    requiredTargets: [
+      {
+        target: { atcPrefix: 'A03FA' },
+        anyOfTargets: [{ atcPrefix: 'A03FA' }, { atcPrefix: 'N05A' }],
+        excludeTarget: { atcPrefix: 'N05AN' },
+      },
+      { target: { atcPrefix: 'N04B' } },
+    ],
+    category: 'polypharmacy_criteria',
+    severity: 'high',
+    title: 'Cascada de prescripción: Antagonista dopaminérgico + Antiparkinsoniano',
+    clinicalRisk:
+      'El uso concomitante de antipsicóticos o procinéticos bloqueadores D2 (metoclopramida/domperidona) antagoniza la terapia dopaminérgica (levodopa/agonistas) y empeora el parkinsonismo.',
+    recommendedAction:
+      'Evitar metoclopramida y antipsicóticos típicos; si requiere antiemético elegir domperidona solo en uso breve o evaluar alternativa no antidopaminérgica (p. ej. quetiapina/clozapina si es psicosis en Parkinson).',
+    source: 'STOPP/START v3 / AGS Beers 2023',
+  },
+  {
+    id: 'cascade-dhp-ccb-loop-diuretic',
+    requiredTargets: [
+      { target: { atcPrefix: 'C08CA' } },
+      { target: { atcPrefix: 'C03CA' } },
+    ],
+    excludeIfConditionPresent: ['heart_failure', 'hf'],
+    category: 'polypharmacy_criteria',
+    severity: 'moderate',
+    title: 'Posible cascada: BCC dihidropiridínico + Diurético de asa',
+    clinicalRisk:
+      'Los antagonistas de calcio dihidropiridínicos (amlodipino/nifedipino) provocan edema maleolar vasodilatador que frecuentemente motiva la prescripción en cascada de diuréticos de asa sin insuficiencia cardíaca subyacente.',
+    recommendedAction:
+      'Confirmar si el diurético responde a sobrecarga de volumen real; si el edema es secundario al BCC DHP, considerar reducir dosis o cambiar a IECA/ARA-II y retirar el diurético.',
+    source: 'STOPP/START v3 / Prescribing Cascades',
+  },
+  {
+    id: 'cascade-anticholinergic-cholinesterase',
+    requiredTargets: [
+      { target: { atcPrefix: '' }, minEffectiveAcb: 2 },
+      { target: { atcPrefix: 'N06DA' } },
+    ],
+    category: 'polypharmacy_criteria',
+    severity: 'high',
+    title: 'Cascada / Antagonismo: Fármaco con alta carga anticolinérgica + Inhibidor de colinesterasa',
+    clinicalRisk:
+      'Fármacos con carga ACB >= 2 antagonizan directamente el efecto procognitivo de los inhibidores de acetilcolinesterasa (donepezilo, rivastigmina, galantamina) y precipitan deterioro cognitivo y delirium.',
+    recommendedAction:
+      'Suspender o sustituir el agente anticolinérgico (p. ej. oxibutinina, tricíclico o antihistamínico 1.ª gen) por alternativa sin actividad antimuscarínica.',
+    source: 'AGS Beers 2023 / STOPP v3',
+  },
+  {
+    id: 'cascade-diuretic-antigout',
+    requiredTargets: [
+      {
+        target: { atcPrefix: 'C03AA' },
+        anyOfTargets: [{ atcPrefix: 'C03AA' }, { atcPrefix: 'C03BA' }, { atcPrefix: 'C03CA' }],
+      },
+      { target: { atcPrefix: 'M04A' } },
+    ],
+    category: 'polypharmacy_criteria',
+    severity: 'info',
+    title: 'Posible cascada: Diurético tiazídico o de asa + Antigotoso',
+    clinicalRisk:
+      'Los diuréticos tiazídicos y de asa disminuyen la excreción renal de ácido úrico, pudiendo desencadenar hiperuricemia/gota tratada posteriormente con alopurinol o colchicina.',
+    recommendedAction:
+      'Evaluar si el diurético puede sustituirse (p. ej. losartán posee efecto uricosúrico en HTA) cuando no sea imprescindible.',
+    source: 'STOPP/START v3 / Prescribing Cascades',
   },
 ]

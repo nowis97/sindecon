@@ -146,6 +146,7 @@ export interface MultiDrugPatternRule {
   id: string
   requiredTargets: Array<{
     target: RuleTarget
+    anyOfTargets?: RuleTarget[]
     excludeTarget?: RuleTarget
     minEffectiveAcb?: 1 | 2 | 3
     minCount?: number
