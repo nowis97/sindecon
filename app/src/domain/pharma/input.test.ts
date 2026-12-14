@@ -425,6 +425,42 @@ describe('formatClinicalSummary', () => {
     expect(summary).toContain('duplicidad')
     expect(summary).toContain('Beers/STOPP')
     expect(summary).toContain('ACB')
+    expect(summary).toContain('FRIDs/Caídas')
+  })
+
+  it('includes scheduled/PRN breakdown and serotonergic burden in clinical summary when present', () => {
+    const sertralina = index.drugsById.get('sertralina')!
+    const tramadol = index.drugsById.get('tramadol')!
+    const ondansetron = index.drugsById.get('ondansetron')!
+    const medications = [
+      { drugId: 'sertralina', doseText: '50 mg', frequency: 'c/24h' },
+      { drugId: 'tramadol', doseText: '50 mg', isPrn: true },
+      { drugId: 'ondansetron', doseText: '4 mg', isPrn: true },
+    ]
+    const patient = buildPatientContext({
+      medications,
+      conditionCodes: ['depression'],
+      ageYears: '68',
+      eGfr: '75',
+      qtcMs: '',
+      pregnant: '',
+      breastfeeding: '',
+      childPugh: '',
+    })
+    const report = evaluatePatientRegimen(patient, index)
+
+    const summary = formatClinicalSummary({
+      resolvedDrugs: [sertralina, tramadol, ondansetron],
+      medications,
+      conditionLabels: ['Depresión'],
+      report,
+      uncoveredRules: [],
+      unresolvedQueries: [],
+    })
+
+    expect(summary).toContain('(1 pautados · 2 SOS)')
+    expect(summary).toContain('FRIDs/Caídas 2')
+    expect(summary).toContain('Serotonina 3')
   })
 
   it('includes route, dosage, frequency, PRN, and linked condition labels when medications are passed', () => {

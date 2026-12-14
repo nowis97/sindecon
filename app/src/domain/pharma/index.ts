@@ -90,6 +90,14 @@ export {
 } from './polypharmacy'
 
 export {
+  formatDeprescribingPlan,
+  rankDeprescribingCandidates,
+  simulateDeprescribingImpact,
+  type DeprescribingCandidate,
+  type DeprescribingSimulation,
+} from './deprescribing'
+
+export {
   PHARMA_CONDITION_OPTIONS,
   type PharmaConditionOption,
 } from './conditions'
