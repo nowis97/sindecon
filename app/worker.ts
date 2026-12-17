@@ -8,9 +8,13 @@ import { onRequest as handleFidoChallenge } from './functions/api/auth/fido/chal
 import { onRequest as handleFidoEnroll } from './functions/api/auth/fido/enroll'
 import { onRequest as handleFidoVerify } from './functions/api/auth/fido/verify'
 import { onRequest as handleDecks } from './functions/api/decks'
-import { jsonResponse, type CfPagesContext, type OAuthEnv } from './functions/api/oauth/_shared'
+import {
+  onRequest as handleSpecialMcqs,
+  type SpecialMcqsEnv,
+} from './functions/api/special-mcqs'
+import { jsonResponse, type CfPagesContext } from './functions/api/oauth/_shared'
 
-export interface WorkerEnv extends OAuthEnv {
+export interface WorkerEnv extends SpecialMcqsEnv {
   ASSETS?: {
     fetch(request: Request | string): Promise<Response>
   }
@@ -41,6 +45,10 @@ export default {
 
     if (pathname === '/api/decks' || pathname.startsWith('/api/decks/')) {
       return await handleDecks({ request, env })
+    }
+
+    if (pathname === '/api/special-mcqs' || pathname.startsWith('/api/special-mcqs/')) {
+      return await handleSpecialMcqs({ request, env })
     }
 
     if (pathname.startsWith('/api/')) {
