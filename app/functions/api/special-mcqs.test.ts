@@ -146,6 +146,10 @@ function createMockDb(questions: McqRow[]) {
             const cnt = Array.from(dailyViews).filter((k) => k.startsWith(prefix)).length
             return { cnt } as unknown as T
           }
+          if (sql.includes('SELECT 1 AS ok FROM special_daily_views')) {
+            const [dayKey, email, qid] = binds as [string, string, number]
+            return (dailyViews.has(`${dayKey}:${email}:${qid}`) ? { ok: 1 } : null) as T | null
+          }
           if (sql.includes('SELECT correct_option, explanation_correct, option_explanations_json')) {
             const qid = Number(binds[0])
             const q = questions.find((item) => item.id === qid) ?? null
@@ -156,8 +160,25 @@ function createMockDb(questions: McqRow[]) {
 
         const run = async () => {
           if (sql.includes('INSERT OR IGNORE INTO special_daily_views')) {
-            const [dayKey, email, qid] = binds as [string, string, number]
-            dailyViews.add(`${dayKey}:${email}:${qid}`)
+            if (sql.includes('WHERE (SELECT COUNT(*) FROM special_daily_views')) {
+              const [dayKey, email, qid, , countDayKey, countEmail, limit] = binds as [
+                string,
+                string,
+                number,
+                string,
+                string,
+                string,
+                number,
+              ]
+              const prefix = `${countDayKey}:${countEmail}:`
+              const cnt = Array.from(dailyViews).filter((k) => k.startsWith(prefix)).length
+              if (cnt < Number(limit)) {
+                dailyViews.add(`${dayKey}:${email}:${qid}`)
+              }
+            } else {
+              const [dayKey, email, qid] = binds as [string, string, number]
+              dailyViews.add(`${dayKey}:${email}:${qid}`)
+            }
           } else if (sql.includes('INSERT INTO special_attempts')) {
             const [email, qid, chosen, isCorrect, firstAt, lastAt] = binds as [
               string,
@@ -598,6 +619,139 @@ describe('API protegida /api/special-mcqs/*', () => {
       }),
     )
     expect(withPass.status).toBe(200)
+
+    // Si Turnstile se verifica y luego sale 404 (subárea inexistente / sin casos hoy), conserva Set-Cookie
+    const notFoundAfterTs = await onRequest(
+      makeCtx('/api/special-mcqs/next', {
+        method: 'POST',
+        cookie,
+        db,
+        allowlist: ALLOWED,
+        turnstileSecret: 'ts-secret',
+        body: { subAreaId: 999, turnstileToken: 'ok-token' },
+      }),
+      { fetchFn: fakeFetch },
+    )
+    expect(notFoundAfterTs.status).toBe(404)
+    expect(notFoundAfterTs.headers.get('Set-Cookie') ?? '').toContain('sindecon_special_ts=')
+
+    const noTodayAfterTs = await onRequest(
+      makeCtx('/api/special-mcqs/next', {
+        method: 'POST',
+        cookie,
+        db,
+        allowlist: ALLOWED,
+        turnstileSecret: 'ts-secret',
+        body: { subAreaId: 2, reviewTodayOnly: true, turnstileToken: 'ok-token' },
+      }),
+      { fetchFn: fakeFetch },
+    )
+    expect(noTodayAfterTs.status).toBe(404)
+    expect(noTodayAfterTs.headers.get('Set-Cookie') ?? '').toContain('sindecon_special_ts=')
+
+    // Si Turnstile se verifica cuando la cuota diaria ya está llena (429), conserva Set-Cookie
+    const quotaDb = createMockDb(makeSampleQuestions(25))
+    for (let i = 0; i < DAILY_SPECIAL_QUOTA; i += 1) {
+      await onRequest(
+        makeCtx('/api/special-mcqs/next', {
+          method: 'POST',
+          cookie,
+          db: quotaDb.db,
+          allowlist: ALLOWED,
+          body: { subAreaId: 1, excludeIds: Array.from({ length: i }, (_, j) => 1000 + j) },
+        }),
+      )
+    }
+    const quota429AfterTs = await onRequest(
+      makeCtx('/api/special-mcqs/next', {
+        method: 'POST',
+        cookie,
+        db: quotaDb.db,
+        allowlist: ALLOWED,
+        turnstileSecret: 'ts-secret',
+        body: { subAreaId: 2, turnstileToken: 'ok-token' },
+      }),
+      { fetchFn: fakeFetch },
+    )
+    expect(quota429AfterTs.status).toBe(429)
+    expect(((await quota429AfterTs.json()) as { error: string }).error).toBe('daily_quota_reached')
+    expect(quota429AfterTs.headers.get('Set-Cookie') ?? '').toContain('sindecon_special_ts=')
+  })
+
+  it('enforce atomicidad de cuota ante ráfaga concurrente (25 POST /next paralelos -> 20 OK, 5 429)', async () => {
+    const questions = Array.from({ length: 25 }, (_, i) => ({
+      id: 2000 + i,
+      area_id: 1,
+      area: 'Medicina interna',
+      sub_area_id: 1,
+      sub_area: 'Cardiología',
+      question_title: `Caso concurrente ${i}`,
+      vignette: `Paciente ${i} con cuadro clínico.`,
+      options_json: JSON.stringify(['A', 'B', 'C', 'D', 'E']),
+      correct_option: 'a',
+      explanation_correct: `Explicación ${i}`,
+      option_explanations_json: JSON.stringify({ a: '1', b: '2', c: '3', d: '4', e: '5' }),
+    }))
+    const { db: baseDb, dailyViews } = createMockDb(questions)
+    const cookie = await authCookie()
+    const allIds = questions.map((q) => q.id)
+
+    // Barrera que alinea las 25 lecturas de candidatos para forzar la ventana TOCTOU real
+    let arrived = 0
+    let releaseBarrier!: () => void
+    const barrier = new Promise<void>((resolve) => {
+      releaseBarrier = resolve
+    })
+    const syncDb: DecksDb = {
+      prepare(sql: string) {
+        const stmt = baseDb.prepare(sql)
+        if (!sql.includes('WHERE m.sub_area_id = ?')) return stmt
+        return {
+          bind: (...values: unknown[]) => {
+            const bound = stmt.bind(...values)
+            return {
+              ...bound,
+              all: async <T = Record<string, unknown>>() => {
+                const res = await bound.all<T>()
+                arrived += 1
+                if (arrived === 25) releaseBarrier()
+                await barrier
+                return res
+              },
+            }
+          },
+          all: stmt.all,
+        }
+      },
+    }
+
+    const responses = await Promise.all(
+      allIds.map((targetId) =>
+        onRequest(
+          makeCtx('/api/special-mcqs/next', {
+            method: 'POST',
+            cookie,
+            db: syncDb,
+            allowlist: ALLOWED,
+            body: {
+              subAreaId: 1,
+              excludeIds: allIds.filter((id) => id !== targetId),
+            },
+          }),
+        ),
+      ),
+    )
+
+    const statuses = responses.map((r) => r.status)
+    const okCount = statuses.filter((s) => s === 200).length
+    const rate429 = responses.filter((r) => r.status === 429)
+    expect(okCount).toBe(20)
+    expect(rate429).toHaveLength(5)
+    expect(dailyViews.size).toBe(20)
+    for (const res of rate429) {
+      const payload = (await res.json()) as { error: string }
+      expect(payload.error).toBe('daily_quota_reached')
+    }
   })
 
   it('valida métodos HTTP, CSRF Origin, payloads JSON, rate limit y rutas desconocidas', async () => {

@@ -291,11 +291,19 @@ async function handleNext(
     }
   }
 
+  const reply = (data: unknown, status = 200) =>
+    jsonResponse(
+      data,
+      status,
+      newTurnstileCookie ? { 'Set-Cookie': newTurnstileCookie } : undefined,
+    )
+
   const dayKey = getChileDayKey(nowMs)
   const usedToday = await getUsedToday(db, dayKey, email)
   const reviewTodayOnly = body.reviewTodayOnly === true
   const excludeList = Array.isArray(body.excludeIds)
     ? body.excludeIds
+        .slice(-100)
         .filter((x): x is number => typeof x === 'number' && Number.isInteger(x))
         .slice(-50)
     : []
@@ -322,14 +330,14 @@ async function handleNext(
 
   const allInSubarea = candidatesRes.results
   if (allInSubarea.length === 0) {
-    return jsonResponse({ error: 'subarea_not_found' }, 404)
+    return reply({ error: 'subarea_not_found' }, 404)
   }
 
   let chosen: CandidateRow | undefined
   if (reviewTodayOnly) {
     const todayAll = allInSubarea.filter((c) => c.viewed_today === 1)
     if (todayAll.length === 0) {
-      return jsonResponse(
+      return reply(
         { error: 'no_today_cases_in_subarea', quota: buildQuota(usedToday, dayKey) },
         404,
       )
@@ -344,10 +352,7 @@ async function handleNext(
       )[0]
     }
   } else if (usedToday >= DAILY_SPECIAL_QUOTA) {
-    return jsonResponse(
-      { error: 'daily_quota_reached', quota: buildQuota(usedToday, dayKey) },
-      429,
-    )
+    return reply({ error: 'daily_quota_reached', quota: buildQuota(usedToday, dayKey) }, 429)
   } else {
     const freshOrReplay = allInSubarea.filter((c) => !excludeSet.has(c.id))
     const poolBase = freshOrReplay.length > 0 ? freshOrReplay : allInSubarea
@@ -364,7 +369,7 @@ async function handleNext(
   }
 
   if (!chosen) {
-    return jsonResponse({ error: 'not_found' }, 404)
+    return reply({ error: 'not_found' }, 404)
   }
 
   let updatedUsed = usedToday
@@ -372,13 +377,30 @@ async function handleNext(
     const nowIso = new Date(nowMs).toISOString()
     await execWrite(
       db,
-      'INSERT OR IGNORE INTO special_daily_views (day_key, user_email, question_id, viewed_at) VALUES (?, ?, ?, ?)',
+      `INSERT OR IGNORE INTO special_daily_views (day_key, user_email, question_id, viewed_at)
+       SELECT ?, ?, ?, ?
+        WHERE (SELECT COUNT(*) FROM special_daily_views WHERE day_key = ? AND user_email = ?) < ?`,
       dayKey,
       email,
       chosen.id,
       nowIso,
+      dayKey,
+      email,
+      DAILY_SPECIAL_QUOTA,
     )
-    updatedUsed += 1
+    const [persisted, actualUsed] = await Promise.all([
+      db
+        .prepare(
+          'SELECT 1 AS ok FROM special_daily_views WHERE day_key = ? AND user_email = ? AND question_id = ?',
+        )
+        .bind(dayKey, email, chosen.id)
+        .first<{ ok: number }>(),
+      getUsedToday(db, dayKey, email),
+    ])
+    if (!persisted) {
+      return reply({ error: 'daily_quota_reached', quota: buildQuota(actualUsed, dayKey) }, 429)
+    }
+    updatedUsed = actualUsed
   }
 
   const attemptToken = await signAttemptToken(
@@ -387,8 +409,7 @@ async function handleNext(
   )
   const answeredCount = allInSubarea.filter((c) => c.answered === 1).length
 
-  const headers: HeadersInit = newTurnstileCookie ? { 'Set-Cookie': newTurnstileCookie } : {}
-  return jsonResponse(
+  return reply(
     {
       case: {
         id: chosen.id,
@@ -404,7 +425,6 @@ async function handleNext(
       quota: buildQuota(updatedUsed, dayKey),
     },
     200,
-    headers,
   )
 }
 
