@@ -162,6 +162,8 @@ export interface DeprescribingSummary {
   duplicateCount: number
   beersStoppCount: number
   acbTotalScore: number
+  sedativeFallScore: number
+  serotonergicCount: number
   hasOpportunities: boolean
 }
 
@@ -176,6 +178,9 @@ export function summarizeDeprescribing(report: EvaluationReport): DeprescribingS
     (a) => a.category === 'polypharmacy_criteria',
   ).length
   const acbTotalScore = report.polypharmacySummary.acbTotalScore
+  const sedativeFallScore = report.polypharmacySummary.sedativeFallScore
+  const serotonergicCount = report.polypharmacySummary.serotonergicCount
+  const hasSerotonergicAlert = report.alerts.some((a) => a.category === 'serotonergic_burden')
   const isPolypharmacy = report.polypharmacySummary.isPolypharmacy
 
   return {
@@ -183,7 +188,14 @@ export function summarizeDeprescribing(report: EvaluationReport): DeprescribingS
     duplicateCount,
     beersStoppCount,
     acbTotalScore,
+    sedativeFallScore,
+    serotonergicCount,
     hasOpportunities:
-      isPolypharmacy || duplicateCount > 0 || beersStoppCount > 0 || acbTotalScore >= 2,
+      isPolypharmacy ||
+      duplicateCount > 0 ||
+      beersStoppCount > 0 ||
+      acbTotalScore >= 2 ||
+      sedativeFallScore >= 2 ||
+      hasSerotonergicAlert,
   }
 }

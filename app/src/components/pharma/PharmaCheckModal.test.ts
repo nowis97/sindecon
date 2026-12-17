@@ -9,6 +9,8 @@ import {
   resolveMedications,
 } from '../../domain/pharma'
 import type {
+  DeprescribingCandidate,
+  DeprescribingSimulation,
   DrugEntry,
   EvaluationReport,
   RawMedicationInput,
@@ -18,6 +20,7 @@ import type {
 import { DrugMonographPanel } from './DrugMonographPanel'
 import {
   PharmaCheckModal,
+  applySimulatedDrops,
   chooseAmbiguousInput,
   editUnresolvedInput,
   removeResolvedInput,
@@ -98,6 +101,22 @@ describe('removeResolvedInput', () => {
     const next = removeResolvedInput(prev, 'Inexistente', 'no-existe', catalogIndex)
 
     expect(next).toEqual(['Atorvastatina'])
+  })
+})
+
+describe('applySimulatedDrops', () => {
+  it('elimina fármacos simulados separando combinaciones a dosis fija y limpiando duplicados', () => {
+    const prev: RawMedicationInput[] = ['Truvada', 'Lipitor', 'Atorvastatina', 'Simvastatina']
+    const resolution = resolveMedications(prev, catalogIndex)
+
+    const next = applySimulatedDrops(
+      prev,
+      ['emtricitabina', 'atorvastatina'],
+      resolution.resolved,
+      catalogIndex,
+    )
+
+    expect(next).toEqual(['tenofovir-disoproxil', 'Simvastatina'])
   })
 })
 
@@ -244,9 +263,13 @@ describe('PharmaReportPanel Contract', () => {
       ],
       polypharmacySummary: {
         activeIngredientCount: 3,
+        scheduledIngredientCount: 3,
+        prnOnlyIngredientCount: 0,
         isPolypharmacy: false,
         isHyperPolypharmacy: false,
         acbTotalScore: 0,
+        sedativeFallScore: 0,
+        serotonergicCount: 0,
         duplicateAtcGroups: [],
       },
       indicationAudit: {
@@ -328,9 +351,13 @@ describe('PharmaReportPanel Contract', () => {
       ],
       polypharmacySummary: {
         activeIngredientCount: 5,
+        scheduledIngredientCount: 5,
+        prnOnlyIngredientCount: 0,
         isPolypharmacy: true,
         isHyperPolypharmacy: false,
         acbTotalScore: 3,
+        sedativeFallScore: 0,
+        serotonergicCount: 0,
         duplicateAtcGroups: ['Estatinas'],
       },
       indicationAudit: {
@@ -360,9 +387,13 @@ describe('PharmaReportPanel Contract', () => {
       alerts: [],
       polypharmacySummary: {
         activeIngredientCount: 2,
+        scheduledIngredientCount: 2,
+        prnOnlyIngredientCount: 0,
         isPolypharmacy: false,
         isHyperPolypharmacy: false,
         acbTotalScore: 1,
+        sedativeFallScore: 0,
+        serotonergicCount: 0,
         duplicateAtcGroups: [],
       },
       indicationAudit: {
@@ -383,6 +414,358 @@ describe('PharmaReportPanel Contract', () => {
     )
 
     expect(htmlClean).not.toContain('data-testid="pharma-deprescribing-summary"')
+  })
+
+  it('renderiza desglose pautados · SOS y pills Caídas/FRIDs y Serotonina cuando superan umbral', () => {
+    const burdenReport: EvaluationReport = {
+      alerts: [
+        {
+          id: 'serotonergic-cumulative-burden',
+          category: 'serotonergic_burden',
+          severity: 'high',
+          title: 'Carga serotoninérgica acumulada',
+          involvedDrugIds: ['fluoxetina', 'tramadol'],
+          clinicalRisk: 'Riesgo de toxicidad serotoninérgica.',
+          recommendedAction: 'Evaluar alternativa analgésica no serotoninérgica.',
+          source: 'core',
+        },
+      ],
+      polypharmacySummary: {
+        activeIngredientCount: 3,
+        scheduledIngredientCount: 2,
+        prnOnlyIngredientCount: 1,
+        isPolypharmacy: false,
+        isHyperPolypharmacy: false,
+        acbTotalScore: 1,
+        sedativeFallScore: 3,
+        serotonergicCount: 2,
+        duplicateAtcGroups: [],
+      },
+      indicationAudit: {
+        coveredDrugs: [],
+        drugsWithoutDocumentedIndication: [],
+        missingStartTherapies: [],
+      },
+      coverageWarnings: [],
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(PharmaReportPanel, {
+        catalogIndex,
+        report: burdenReport,
+        uncoveredRules: [],
+        unresolvedQueries: [],
+      }),
+    )
+
+    expect(html).toContain('3 principios activos (2 pautados · 1 SOS)')
+    expect(html).toContain('Caídas/FRIDs 3')
+    expect(html).toContain('Serotonina 2')
+    expect(html).toContain('data-testid="pharma-deprescribing-summary"')
+  })
+
+  it('renderiza Top 3 candidatos dentro de pharma-deprescribing-summary con badge de descenso y toggles de simulación', () => {
+    const baseReport: EvaluationReport = {
+      alerts: [
+        {
+          id: 'beers-diazepam',
+          category: 'polypharmacy_criteria',
+          severity: 'high',
+          title: 'Benzodiazepina en adulto mayor',
+          involvedDrugIds: ['diazepam'],
+          clinicalRisk: 'Riesgo de caídas y sedación prolongada.',
+          recommendedAction: 'Considerar descenso gradual.',
+          source: 'Beers 2023',
+        },
+      ],
+      polypharmacySummary: {
+        activeIngredientCount: 5,
+        scheduledIngredientCount: 5,
+        prnOnlyIngredientCount: 0,
+        isPolypharmacy: true,
+        isHyperPolypharmacy: false,
+        acbTotalScore: 2,
+        sedativeFallScore: 2,
+        serotonergicCount: 0,
+        duplicateAtcGroups: [],
+      },
+      indicationAudit: {
+        coveredDrugs: [],
+        drugsWithoutDocumentedIndication: [],
+        missingStartTherapies: [],
+      },
+      coverageWarnings: [],
+    }
+
+    const candidates: DeprescribingCandidate[] = [
+      {
+        drugId: 'diazepam',
+        inn: 'Diazepam',
+        score: 48,
+        reasons: ['Elimina alerta alta: Benzodiazepina en adulto mayor'],
+        deltas: {
+          totalAlerts: -2,
+          criticalHighAlerts: -1,
+          acbScore: -1,
+          sedativeFallScore: -2,
+          serotonergicCount: 0,
+          duplicateCount: 0,
+          activeIngredients: -1,
+        },
+        guardsStartOmission: false,
+        withdrawal: {
+          mode: 'taper',
+          taperingNote: 'Reducir 25 % cada 1–2 semanas.',
+          monitoringNote: 'Vigilar ansiedad de rebote o insomnio.',
+        },
+      },
+      {
+        drugId: 'ibuprofeno',
+        inn: 'Ibuprofeno',
+        score: 30,
+        reasons: ['Sin indicación documentada en el perfil'],
+        deltas: {
+          totalAlerts: -1,
+          criticalHighAlerts: -1,
+          acbScore: 0,
+          sedativeFallScore: 0,
+          serotonergicCount: 0,
+          duplicateCount: 0,
+          activeIngredients: -1,
+        },
+        guardsStartOmission: false,
+        withdrawal: { mode: 'direct' },
+      },
+      {
+        drugId: 'enalapril',
+        inn: 'Enalapril',
+        score: 10,
+        reasons: ['Esencial para condición documentada (activaría omisión START)'],
+        deltas: {
+          totalAlerts: 0,
+          criticalHighAlerts: 0,
+          acbScore: 0,
+          sedativeFallScore: 0,
+          serotonergicCount: 0,
+          duplicateCount: 0,
+          activeIngredients: -1,
+        },
+        guardsStartOmission: true,
+        withdrawal: { mode: 'direct' },
+      },
+    ]
+
+    const html = renderToStaticMarkup(
+      createElement(PharmaReportPanel, {
+        catalogIndex,
+        report: baseReport,
+        uncoveredRules: [],
+        unresolvedQueries: [],
+        deprescribingCandidates: candidates,
+        simulatedDropDrugIds: ['diazepam'],
+        onToggleSimulateDrop: () => {},
+      }),
+    )
+
+    expect(html).toContain('data-testid="pharma-deprescribing-summary"')
+    expect(html).toContain('Diazepam')
+    expect(html).toContain('Descenso gradual')
+    expect(html).toContain('Ibuprofeno')
+    expect(html).toContain('Retiro directo')
+    expect(html).toContain('Enalapril')
+    expect(html).toContain('Protege START')
+    expect(html).toContain('data-testid="pharma-simulate-toggle-diazepam"')
+    expect(html).toContain('En simulación')
+    expect(html).toContain('data-testid="pharma-simulate-toggle-ibuprofeno"')
+    expect(html).toContain('Simular retiro')
+  })
+
+  it('renderiza pharma-simulation-banner con métricas Antes → Después, nota de tapering, advertencia START y botones de acción', () => {
+    const baseReport: EvaluationReport = {
+      alerts: [
+        {
+          id: 'beers-diazepam',
+          category: 'polypharmacy_criteria',
+          severity: 'high',
+          title: 'Benzodiazepina en adulto mayor',
+          involvedDrugIds: ['diazepam'],
+          clinicalRisk: 'Riesgo de caídas.',
+          recommendedAction: 'Descenso gradual.',
+          source: 'Beers 2023',
+        },
+        {
+          id: 'fall-risk-cumulative-burden',
+          category: 'fall_risk_burden',
+          severity: 'high',
+          title: 'Carga sedante / riesgo de caídas elevada',
+          involvedDrugIds: ['diazepam'],
+          clinicalRisk: 'Riesgo de caídas.',
+          recommendedAction: 'Reducir FRIDs.',
+          source: 'core',
+        },
+      ],
+      polypharmacySummary: {
+        activeIngredientCount: 4,
+        scheduledIngredientCount: 4,
+        prnOnlyIngredientCount: 0,
+        isPolypharmacy: false,
+        isHyperPolypharmacy: false,
+        acbTotalScore: 3,
+        sedativeFallScore: 4,
+        serotonergicCount: 0,
+        duplicateAtcGroups: [],
+      },
+      indicationAudit: {
+        coveredDrugs: [],
+        drugsWithoutDocumentedIndication: [],
+        missingStartTherapies: [],
+      },
+      coverageWarnings: [],
+    }
+
+    const simulatedReport: EvaluationReport = {
+      alerts: [],
+      polypharmacySummary: {
+        activeIngredientCount: 3,
+        scheduledIngredientCount: 3,
+        prnOnlyIngredientCount: 0,
+        isPolypharmacy: false,
+        isHyperPolypharmacy: false,
+        acbTotalScore: 2,
+        sedativeFallScore: 2,
+        serotonergicCount: 0,
+        duplicateAtcGroups: [],
+      },
+      indicationAudit: {
+        coveredDrugs: [],
+        drugsWithoutDocumentedIndication: [],
+        missingStartTherapies: [
+          {
+            ruleId: 'start-hf-acei',
+            conditionCode: 'heart_failure',
+            title: 'IECA/ARA-II en insuficiencia cardíaca',
+            rationale: 'Reduce mortalidad en IC con FEVI reducida.',
+          },
+        ],
+      },
+      coverageWarnings: [],
+    }
+
+    const simulation: DeprescribingSimulation = {
+      excludedDrugIds: ['diazepam'],
+      baseReport,
+      simulatedReport,
+      resolvedAlerts: baseReport.alerts,
+      newlyTriggeredStartRules: simulatedReport.indicationAudit.missingStartTherapies,
+      newlyTriggeredAlerts: [],
+      deltas: {
+        totalAlerts: -2,
+        criticalHighAlerts: -2,
+        acbScore: -1,
+        sedativeFallScore: -2,
+        serotonergicCount: 0,
+        duplicateCount: 0,
+        activeIngredients: -1,
+      },
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(PharmaReportPanel, {
+        catalogIndex,
+        report: baseReport,
+        uncoveredRules: [],
+        unresolvedQueries: [],
+        simulatedDropDrugIds: ['diazepam'],
+        simulation,
+        onToggleSimulateDrop: () => {},
+        onResetSimulation: () => {},
+        onApplySimulation: () => {},
+        onCopyDeprescribingPlan: () => {},
+      }),
+    )
+
+    expect(html).toContain('data-testid="pharma-simulation-banner"')
+    expect(html).toContain('Alertas: 2 → 0')
+    expect(html).toContain('Críticas/Altas: 2 → 0')
+    expect(html).toContain('ACB: 3 → 2')
+    expect(html).toContain('Caídas/FRIDs: 4 → 2')
+    expect(html).toContain('Descenso gradual')
+    expect(html).toContain('START')
+    expect(html).toContain('IECA/ARA-II en insuficiencia cardíaca')
+    expect(html).toContain('data-testid="pharma-copy-deprescribing-plan"')
+    expect(html).toContain('data-testid="pharma-apply-simulation"')
+    expect(html).toContain('data-testid="pharma-reset-simulation"')
+  })
+
+  it('renderiza pharma-deprescribing-summary con candidatos y toggle incluso cuando hasOpportunities es false (p. ej. Triple Whammy con <5 fármacos)', () => {
+    const tripleWhammyReport: EvaluationReport = {
+      alerts: [
+        {
+          id: 'cascade-triple-whammy',
+          category: 'ddi',
+          severity: 'critical',
+          title: 'Triple Whammy: IECA/ARA-II + Diurético + AINE',
+          involvedDrugIds: ['enalapril', 'furosemida', 'ibuprofeno'],
+          clinicalRisk: 'Riesgo elevado de lesión renal aguda.',
+          recommendedAction: 'Suspender AINE y considerar alternativa analgésica.',
+          source: 'core',
+        },
+      ],
+      polypharmacySummary: {
+        activeIngredientCount: 3,
+        scheduledIngredientCount: 3,
+        prnOnlyIngredientCount: 0,
+        isPolypharmacy: false,
+        isHyperPolypharmacy: false,
+        acbTotalScore: 1,
+        sedativeFallScore: 0,
+        serotonergicCount: 0,
+        duplicateAtcGroups: [],
+      },
+      indicationAudit: {
+        coveredDrugs: [],
+        drugsWithoutDocumentedIndication: [],
+        missingStartTherapies: [],
+      },
+      coverageWarnings: [],
+    }
+
+    const candidates: DeprescribingCandidate[] = [
+      {
+        drugId: 'ibuprofeno',
+        inn: 'Ibuprofeno',
+        score: 62,
+        reasons: ['Elimina alerta crítica: Triple Whammy: IECA/ARA-II + Diurético + AINE'],
+        deltas: {
+          totalAlerts: -1,
+          criticalHighAlerts: -1,
+          acbScore: 0,
+          sedativeFallScore: 0,
+          serotonergicCount: 0,
+          duplicateCount: 0,
+          activeIngredients: -1,
+        },
+        guardsStartOmission: false,
+        withdrawal: { mode: 'direct' },
+      },
+    ]
+
+    const html = renderToStaticMarkup(
+      createElement(PharmaReportPanel, {
+        catalogIndex,
+        report: tripleWhammyReport,
+        uncoveredRules: [],
+        unresolvedQueries: [],
+        deprescribingCandidates: candidates,
+        onToggleSimulateDrop: () => {},
+      }),
+    )
+
+    expect(html).toContain('data-testid="pharma-deprescribing-summary"')
+    expect(html).toContain('Opciones priorizadas según alertas activas o auditoría de indicaciones.')
+    expect(html).toContain('Ibuprofeno')
+    expect(html).toContain('Retiro directo')
+    expect(html).toContain('data-testid="pharma-simulate-toggle-ibuprofeno"')
   })
 })
 

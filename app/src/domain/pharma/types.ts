@@ -138,7 +138,27 @@ export interface AtcDuplicationException {
   atcPrefix: string
   requiredPatientCondition?: string
   allowedDrugIds?: string[]
+  allowedSubgroupPairs?: Array<[string, string]>
   reason: string
+}
+
+export interface MultiDrugPatternRule {
+  id: string
+  requiredTargets: Array<{
+    target: RuleTarget
+    anyOfTargets?: RuleTarget[]
+    excludeTarget?: RuleTarget
+    minEffectiveAcb?: 1 | 2 | 3
+    minCount?: number
+  }>
+  excludeIfConditionPresent?: string[]
+  requireConditionPresent?: string[]
+  category: 'condition_risk' | 'polypharmacy_criteria' | 'ddi'
+  severity: AlertSeverity
+  title: string
+  clinicalRisk: string
+  recommendedAction: string
+  source: string
 }
 
 export interface KnowledgeCatalog {
@@ -149,6 +169,7 @@ export interface KnowledgeCatalog {
   conditionRules: ConditionRiskRule[]
   doseRules?: DoseCheckRule[]
   startRules: StartRule[]
+  multiDrugRules?: MultiDrugPatternRule[]
   duplicationGroups: AtcDuplicationGroup[]
   duplicationExceptions: AtcDuplicationException[]
 }
@@ -198,6 +219,8 @@ export type AlertCategory =
   | 'condition_risk'
   | 'dose_ceiling'
   | 'anticholinergic_burden'
+  | 'fall_risk_burden'
+  | 'serotonergic_burden'
   | 'polypharmacy_criteria'
   | 'indication_gap'
   | 'omission_start'
@@ -218,9 +241,13 @@ export interface EvaluationReport {
   alerts: ClinicalAlert[]
   polypharmacySummary: {
     activeIngredientCount: number
+    scheduledIngredientCount: number
+    prnOnlyIngredientCount: number
     isPolypharmacy: boolean
     isHyperPolypharmacy: boolean
     acbTotalScore: number
+    sedativeFallScore: number
+    serotonergicCount: number
     duplicateAtcGroups: string[]
   }
   indicationAudit: {

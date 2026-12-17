@@ -1,6 +1,11 @@
 import { matchesRuleTarget, type CatalogIndex } from './catalog'
 import { classifyDrugCoverage, matchesConditionRuleTarget } from './coverage'
 import { formatDoseAmountMg, isNonSystemicRoute, parseMedicationDosage } from './dosage'
+import {
+  evaluateSedativeFallBurden,
+  evaluateSerotonergicBurden,
+  resolveEffectiveAcbScore,
+} from './polypharmacy'
 import type {
   AlertSeverity,
   AtcDuplicationException,
@@ -12,8 +17,10 @@ import type {
   DrugEntry,
   DrugPairRule,
   EvaluationReport,
+  MultiDrugPatternRule,
   PatientContext,
   PatientMedicationInput,
+  RuleTarget,
 } from './types'
 
 const SEVERITY_ORDER: Record<AlertSeverity, number> = {
@@ -44,9 +51,16 @@ function isNonSystemicOnly(items: readonly PatientMedicationInput[]): boolean {
   return items.length > 0 && items.every((item) => isNonSystemicRoute(item.route))
 }
 
+function drugMatchesAnyPrefix(drug: DrugEntry, prefixes: readonly string[]): boolean {
+  return drug.atcCodes.some((code) => {
+    const upper = code.trim().toUpperCase()
+    return prefixes.some((prefix) => upper.startsWith(prefix))
+  })
+}
+
 function isAtcExceptionSatisfied(
   exception: AtcDuplicationException,
-  drugIdsInGroup: readonly string[],
+  drugsInGroup: readonly DrugEntry[],
   patientConditions: ReadonlySet<string>,
 ): boolean {
   if (
@@ -55,11 +69,133 @@ function isAtcExceptionSatisfied(
   ) {
     return false
   }
-  if (!exception.allowedDrugIds || exception.allowedDrugIds.length === 0) {
+  if (exception.allowedDrugIds && exception.allowedDrugIds.length > 0) {
+    const allowed = new Set(exception.allowedDrugIds)
+    if (!drugsInGroup.every((d) => allowed.has(d.id))) {
+      return false
+    }
+  }
+  if (exception.allowedSubgroupPairs && exception.allowedSubgroupPairs.length > 0) {
+    const matchesPair = exception.allowedSubgroupPairs.some(([rawA, rawB]) => {
+      const prefixesA = rawA
+        .split(',')
+        .map((p) => p.trim().toUpperCase())
+        .filter(Boolean)
+      const prefixesB = rawB
+        .split(',')
+        .map((p) => p.trim().toUpperCase())
+        .filter(Boolean)
+      let countA = 0
+      let countB = 0
+      for (const drug of drugsInGroup) {
+        const inA = drugMatchesAnyPrefix(drug, prefixesA)
+        const inB = drugMatchesAnyPrefix(drug, prefixesB)
+        if (!inA && !inB) return false
+        if (inA) countA += 1
+        if (inB) countB += 1
+      }
+      return countA === 1 && countB === 1
+    })
+    if (!matchesPair) {
+      return false
+    }
+  }
+  return true
+}
+
+function matchesSlotTarget(drug: DrugEntry, target: RuleTarget): boolean {
+  if ('atcPrefix' in target && target.atcPrefix === '') {
     return true
   }
-  const allowed = new Set(exception.allowedDrugIds)
-  return drugIdsInGroup.every((id) => allowed.has(id))
+  return matchesRuleTarget(drug, target)
+}
+
+function matchesMultiDrugSlot(
+  drug: DrugEntry,
+  slot: MultiDrugPatternRule['requiredTargets'][number],
+): boolean {
+  const targets =
+    slot.anyOfTargets && slot.anyOfTargets.length > 0 ? slot.anyOfTargets : [slot.target]
+  if (!targets.some((target) => matchesSlotTarget(drug, target))) {
+    return false
+  }
+  if (slot.excludeTarget && matchesRuleTarget(drug, slot.excludeTarget)) {
+    return false
+  }
+  if (typeof slot.minEffectiveAcb === 'number') {
+    if (resolveEffectiveAcbScore(drug).score < slot.minEffectiveAcb) {
+      return false
+    }
+  }
+  return true
+}
+
+function findDistinctSlotAssignment(
+  slotCandidates: readonly DrugEntry[][],
+  slotIndex: number,
+  usedDrugIds: Set<string>,
+  assigned: string[],
+): string[] | null {
+  if (slotIndex === slotCandidates.length) {
+    return [...assigned]
+  }
+  for (const candidate of slotCandidates[slotIndex]) {
+    if (usedDrugIds.has(candidate.id)) continue
+    usedDrugIds.add(candidate.id)
+    assigned.push(candidate.id)
+    const result = findDistinctSlotAssignment(slotCandidates, slotIndex + 1, usedDrugIds, assigned)
+    if (result) return result
+    assigned.pop()
+    usedDrugIds.delete(candidate.id)
+  }
+  return null
+}
+
+function evaluateMultiDrugRule(
+  rule: MultiDrugPatternRule,
+  systemicDrugs: readonly DrugEntry[],
+  conditionSet: ReadonlySet<string>,
+): ClinicalAlert | null {
+  if (rule.requiredTargets.length === 0) {
+    return null
+  }
+  if (
+    rule.requireConditionPresent &&
+    rule.requireConditionPresent.length > 0 &&
+    !rule.requireConditionPresent.some((c) => conditionSet.has(c))
+  ) {
+    return null
+  }
+  if (
+    rule.excludeIfConditionPresent &&
+    rule.excludeIfConditionPresent.some((c) => conditionSet.has(c))
+  ) {
+    return null
+  }
+
+  const slotCandidates: DrugEntry[][] = []
+  for (const slot of rule.requiredTargets) {
+    const minCount = slot.minCount ?? 1
+    const candidates = systemicDrugs.filter((drug) => matchesMultiDrugSlot(drug, slot))
+    if (candidates.length < minCount) return null
+    for (let i = 0; i < minCount; i += 1) {
+      slotCandidates.push(candidates)
+    }
+  }
+
+  const matchedDrugIds = findDistinctSlotAssignment(slotCandidates, 0, new Set(), [])
+  if (!matchedDrugIds) return null
+
+  return {
+    id: rule.id,
+    category: rule.category,
+    severity: rule.severity,
+    title: rule.title,
+    involvedDrugIds: matchedDrugIds,
+    clinicalRisk: rule.clinicalRisk,
+    recommendedAction: rule.recommendedAction,
+    source: rule.source,
+  }
 }
 
 function evaluateCypPair(
@@ -401,7 +537,7 @@ export function evaluatePatientRegimen(
           const pUpper = p.toUpperCase()
           const exUpper = ex.atcPrefix.toUpperCase()
           return pUpper.startsWith(exUpper) || exUpper.startsWith(pUpper)
-        }) && isAtcExceptionSatisfied(ex, memberIds, conditionSet),
+        }) && isAtcExceptionSatisfied(ex, members, conditionSet),
     )
     if (exempted) continue
 
@@ -441,18 +577,27 @@ export function evaluatePatientRegimen(
 
   for (const [prefix, members] of drugsByLevel4.entries()) {
     if (members.length < 2) continue
-    const memberIds = members.map((m) => m.id)
-    const alreadyCovered = memberIds.every((idA, i) =>
-      memberIds.slice(i + 1).every((idB) => matchedPairInAtc.has(canonicalPairKey(idA, idB))),
+    const matchingExceptions = catalogIndex.catalog.duplicationExceptions.filter((ex) =>
+      prefix.startsWith(ex.atcPrefix.toUpperCase()),
     )
-    if (alreadyCovered) continue
+    const unexemptedMemberIds = new Set<string>()
+    for (let i = 0; i < members.length; i += 1) {
+      for (let j = i + 1; j < members.length; j += 1) {
+        const memberA = members[i]
+        const memberB = members[j]
+        if (matchedPairInAtc.has(canonicalPairKey(memberA.id, memberB.id))) continue
+        const pairExempted = matchingExceptions.some((ex) =>
+          isAtcExceptionSatisfied(ex, [memberA, memberB], conditionSet),
+        )
+        if (pairExempted) continue
+        unexemptedMemberIds.add(memberA.id)
+        unexemptedMemberIds.add(memberB.id)
+      }
+    }
+    if (unexemptedMemberIds.size < 2) continue
 
-    const exempted = catalogIndex.catalog.duplicationExceptions.some(
-      (ex) =>
-        prefix.startsWith(ex.atcPrefix.toUpperCase()) &&
-        isAtcExceptionSatisfied(ex, memberIds, conditionSet),
-    )
-    if (exempted) continue
+    const unexemptedMembers = members.filter((m) => unexemptedMemberIds.has(m.id))
+    const memberIds = unexemptedMembers.map((m) => m.id)
 
     duplicateAtcGroups.push(prefix)
     alerts.push({
@@ -461,34 +606,55 @@ export function evaluatePatientRegimen(
       severity: 'moderate',
       title: `Posible duplicidad en subgrupo ATC ${prefix}`,
       involvedDrugIds: memberIds,
-      clinicalRisk: `Coexistencia de ${members.map((m) => m.inn).join(' + ')} en el mismo subgrupo ATC nivel 4.`,
+      clinicalRisk: `Coexistencia de ${unexemptedMembers.map((m) => m.inn).join(' + ')} en el mismo subgrupo ATC nivel 4.`,
       recommendedAction: 'Confirmar si la combinación responde a protocolo o corresponde duplicidad.',
       source: 'WHO ATC',
     })
   }
 
-  const acbTotalScore = systemicDrugs.reduce((acc, drug) => acc + drug.acbScore, 0)
+  let acbTotalScore = 0
+  let hasInferredAcb = false
+  const acbContributors: string[] = []
+  for (const drug of systemicDrugs) {
+    const { score, inferredFromAtc } = resolveEffectiveAcbScore(drug)
+    if (score > 0) {
+      acbTotalScore += score
+      acbContributors.push(drug.id)
+      if (inferredFromAtc) {
+        hasInferredAcb = true
+      }
+    }
+  }
   const isOlderAdult =
     typeof patient.clinicalFlags.ageYears === 'number' && patient.clinicalFlags.ageYears >= 65
   if (acbTotalScore >= 2) {
     const severity: AlertSeverity = acbTotalScore >= 3 || isOlderAdult ? 'high' : 'moderate'
-    const acbContributors = systemicDrugs.filter((d) => d.acbScore > 0).map((d) => d.id)
+    const inferredNote = hasInferredAcb ? ' (incluye puntuación estimada por clase WHO ATC)' : ''
     alerts.push({
       id: 'acb-cumulative-burden',
       category: 'anticholinergic_burden',
       severity,
       title: `Carga anticolinérgica acumulada elevada (ACB = ${acbTotalScore})`,
       involvedDrugIds: acbContributors,
-      clinicalRisk:
-        'Una carga ACB >= 2 (y especialmente >= 3 en adultos mayores) aumenta el riesgo de delirium, caídas y deterioro cognitivo.',
+      clinicalRisk: `Una carga ACB >= 2 (y especialmente >= 3 en adultos mayores) aumenta el riesgo de delirium, caídas y deterioro cognitivo${inferredNote}.`,
       recommendedAction: 'Reemplazar fármacos con puntaje ACB 2–3 por alternativas de menor carga anticolinérgica.',
       source: 'Anticholinergic Cognitive Burden (ACB) Scale',
     })
   }
 
+  const sedativeFallResult = evaluateSedativeFallBurden(
+    systemicDrugs,
+    patient.clinicalFlags.ageYears,
+    conditionSet,
+  )
+  if (sedativeFallResult.alert) {
+    alerts.push(sedativeFallResult.alert)
+  }
+
   // 3. Interacciones (pares explícitos + supresión booster PK + CYP450 + QT + dosis + condiciones)
   const suppressedCypPairs = new Set<string>()
   const explicitAlertPairs = new Set<string>()
+  const explicitSerotonergicAlertPairs = new Set<string>()
 
   for (let i = 0; i < activeDrugs.length; i += 1) {
     for (let j = i + 1; j < activeDrugs.length; j += 1) {
@@ -512,6 +678,13 @@ export function evaluatePatientRegimen(
         }
 
         explicitAlertPairs.add(pairKey)
+        if (
+          /seroton/i.test(rule.id) ||
+          /seroton/i.test(rule.mechanism) ||
+          /seroton/i.test(rule.clinicalRisk)
+        ) {
+          explicitSerotonergicAlertPairs.add(pairKey)
+        }
         alerts.push({
           id: rule.id,
           category: 'ddi',
@@ -531,6 +704,21 @@ export function evaluatePatientRegimen(
           alerts.push(cypAlert)
         }
       }
+    }
+  }
+
+  const serotonergicResult = evaluateSerotonergicBurden(
+    systemicDrugs,
+    explicitSerotonergicAlertPairs,
+  )
+  if (serotonergicResult.alert) {
+    alerts.push(serotonergicResult.alert)
+  }
+
+  for (const multiRule of catalogIndex.catalog.multiDrugRules ?? []) {
+    const multiAlert = evaluateMultiDrugRule(multiRule, systemicDrugs, conditionSet)
+    if (multiAlert) {
+      alerts.push(multiAlert)
     }
   }
 
@@ -717,14 +905,27 @@ export function evaluatePatientRegimen(
   })
 
   const activeIngredientCount = inputsByDrugId.size
+  let scheduledIngredientCount = 0
+  let prnOnlyIngredientCount = 0
+  for (const entries of inputsByDrugId.values()) {
+    if (entries.some((entry) => !entry.isPrn)) {
+      scheduledIngredientCount += 1
+    } else {
+      prnOnlyIngredientCount += 1
+    }
+  }
 
   return {
     alerts: sortedAlerts,
     polypharmacySummary: {
       activeIngredientCount,
+      scheduledIngredientCount,
+      prnOnlyIngredientCount,
       isPolypharmacy: activeIngredientCount >= 5,
       isHyperPolypharmacy: activeIngredientCount >= 10,
       acbTotalScore,
+      sedativeFallScore: sedativeFallResult.score,
+      serotonergicCount: serotonergicResult.count,
       duplicateAtcGroups,
     },
     indicationAudit: {

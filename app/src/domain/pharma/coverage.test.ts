@@ -258,9 +258,13 @@ describe('summarizeDeprescribing', () => {
       alerts: [],
       polypharmacySummary: {
         activeIngredientCount: 2,
+        scheduledIngredientCount: 2,
+        prnOnlyIngredientCount: 0,
         isPolypharmacy: false,
         isHyperPolypharmacy: false,
         acbTotalScore: 0,
+        sedativeFallScore: 0,
+        serotonergicCount: 0,
         duplicateAtcGroups: [],
       },
       indicationAudit: {
@@ -273,17 +277,31 @@ describe('summarizeDeprescribing', () => {
     }
   }
 
-  it('returns hasOpportunities=false for clean regimens under 5 drugs without duplicates, Beers/STOPP, or ACB >= 2', () => {
+  it('returns hasOpportunities=false for clean regimens under 5 drugs without duplicates, Beers/STOPP, ACB >= 2, FRIDs >= 2, or serotonergic alert', () => {
     expect(summarizeDeprescribing(baseReport())).toEqual({
       isPolypharmacy: false,
       duplicateCount: 0,
       beersStoppCount: 0,
       acbTotalScore: 0,
+      sedativeFallScore: 0,
+      serotonergicCount: 0,
       hasOpportunities: false,
     })
+
+    // serotonergicCount === 2 sin alerta serotonergic_burden no activa oportunidades por sí solo
+    expect(
+      summarizeDeprescribing(
+        baseReport({
+          polypharmacySummary: {
+            ...baseReport().polypharmacySummary,
+            serotonergicCount: 2,
+          },
+        }),
+      ).hasOpportunities,
+    ).toBe(false)
   })
 
-  it('counts ATC and exact duplications, polypharmacy_criteria alerts, and ACB burden', () => {
+  it('counts ATC and exact duplications, polypharmacy_criteria alerts, ACB burden, FRIDs, and serotonergic burden', () => {
     const summary = summarizeDeprescribing(
       baseReport({
         alerts: [
@@ -310,9 +328,13 @@ describe('summarizeDeprescribing', () => {
         ],
         polypharmacySummary: {
           activeIngredientCount: 5,
+          scheduledIngredientCount: 5,
+          prnOnlyIngredientCount: 0,
           isPolypharmacy: true,
           isHyperPolypharmacy: false,
           acbTotalScore: 3,
+          sedativeFallScore: 0,
+          serotonergicCount: 0,
           duplicateAtcGroups: ['AINEs (M01A)'],
         },
       }),
@@ -323,6 +345,58 @@ describe('summarizeDeprescribing', () => {
       duplicateCount: 2,
       beersStoppCount: 1,
       acbTotalScore: 3,
+      sedativeFallScore: 0,
+      serotonergicCount: 0,
+      hasOpportunities: true,
+    })
+
+    expect(
+      summarizeDeprescribing(
+        baseReport({
+          polypharmacySummary: {
+            ...baseReport().polypharmacySummary,
+            sedativeFallScore: 2,
+          },
+        }),
+      ),
+    ).toEqual({
+      isPolypharmacy: false,
+      duplicateCount: 0,
+      beersStoppCount: 0,
+      acbTotalScore: 0,
+      sedativeFallScore: 2,
+      serotonergicCount: 0,
+      hasOpportunities: true,
+    })
+
+    expect(
+      summarizeDeprescribing(
+        baseReport({
+          alerts: [
+            {
+              id: 'serotonergic-cumulative-burden',
+              category: 'serotonergic_burden',
+              severity: 'critical',
+              title: 'Carga serotoninérgica acumulada (3 agentes)',
+              involvedDrugIds: ['sertralina', 'tramadol', 'trazodona'],
+              clinicalRisk: 'Toxicidad serotoninérgica',
+              recommendedAction: 'Simplificar',
+              source: 'WHO ATC',
+            },
+          ],
+          polypharmacySummary: {
+            ...baseReport().polypharmacySummary,
+            serotonergicCount: 3,
+          },
+        }),
+      ),
+    ).toEqual({
+      isPolypharmacy: false,
+      duplicateCount: 0,
+      beersStoppCount: 0,
+      acbTotalScore: 0,
+      sedativeFallScore: 0,
+      serotonergicCount: 3,
       hasOpportunities: true,
     })
   })

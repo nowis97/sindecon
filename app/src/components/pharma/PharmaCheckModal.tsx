@@ -9,7 +9,10 @@ import {
   describeUncoveredRules,
   evaluatePatientRegimen,
   formatClinicalSummary,
+  formatDeprescribingPlan,
+  rankDeprescribingCandidates,
   resolveMedications,
+  simulateDeprescribingImpact,
 } from '../../domain/pharma'
 import type {
   CatalogIndex,
@@ -19,6 +22,7 @@ import type {
   PharmaConditionOption,
   PharmaTriState,
   RawMedicationInput,
+  ResolutionResult,
 } from '../../domain/pharma'
 import { BaseModal, CLINICAL_FIELD_CLASS, PILL_BTN_SECONDARY } from '../common/DialogModal'
 import { DrugMonographPanel } from './DrugMonographPanel'
@@ -84,6 +88,42 @@ export function removeResolvedInput(
   }
 
   next.splice(idx, 1)
+  return next
+}
+
+/**
+ * Aplica al listado real de entradas el retiro simulado de los `dropDrugIds` seleccionados,
+ * dividiendo combinaciones a dosis fija para conservar componentes no simulados.
+ */
+// oxlint-disable-next-line react/only-export-components -- Pure session helpers exported for unit testing alongside the modal component
+export function applySimulatedDrops(
+  prev: readonly RawMedicationInput[],
+  dropDrugIds: readonly string[],
+  resolvedItems: ResolutionResult['resolved'],
+  index: CatalogIndex,
+): RawMedicationInput[] {
+  if (dropDrugIds.length === 0) return [...prev]
+
+  const rawQueryByDrugId = new Map<string, string>()
+  for (const item of resolvedItems) {
+    if (!rawQueryByDrugId.has(item.medication.drugId)) {
+      rawQueryByDrugId.set(item.medication.drugId, item.rawQuery)
+    }
+  }
+
+  let next = [...prev]
+  for (const drugId of dropDrugIds) {
+    const rawQuery = rawQueryByDrugId.get(drugId) ?? drugId
+    while (
+      resolveMedications(next, index).resolved.some((item) => item.medication.drugId === drugId)
+    ) {
+      const updated = removeResolvedInput(next, rawQuery, drugId, index)
+      if (updated.length === next.length && updated.every((entry, i) => entry === next[i])) {
+        break
+      }
+      next = updated
+    }
+  }
   return next
 }
 
@@ -248,6 +288,12 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
   const [isLoadingCatalog, setIsLoadingCatalog] = useState(true)
   const [summaryCopied, setSummaryCopied] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [simulationSelection, setSimulationSelection] = useState<{
+    drugIds: string[]
+    contextSignature: string
+  }>({ drugIds: [], contextSignature: '' })
+  const [deprescribingPlanCopied, setDeprescribingPlanCopied] = useState(false)
+  const deprescribingCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const ageInputRef = useRef<HTMLInputElement | null>(null)
   const egfrInputRef = useRef<HTMLInputElement | null>(null)
@@ -275,6 +321,7 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
     return () => {
       cancelled = true
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      if (deprescribingCopyTimerRef.current) clearTimeout(deprescribingCopyTimerRef.current)
     }
   }, [])
 
@@ -304,6 +351,27 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
   )
 
   const resolvedDrugIds = useMemo(() => medications.map((item) => item.drugId), [medications])
+
+  const patientContextSignature = useMemo(
+    () =>
+      JSON.stringify({
+        conditionCodes,
+        ageYears,
+        eGfr,
+        qtcMs,
+        pregnant,
+        breastfeeding,
+        childPugh,
+      }),
+    [conditionCodes, ageYears, eGfr, qtcMs, pregnant, breastfeeding, childPugh],
+  )
+
+  const simulatedDropDrugIds = useMemo(() => {
+    if (simulationSelection.contextSignature !== patientContextSignature) return []
+    if (simulationSelection.drugIds.length === 0) return []
+    const resolvedSet = new Set(resolvedDrugIds)
+    return simulationSelection.drugIds.filter((id) => resolvedSet.has(id))
+  }, [simulationSelection, patientContextSignature, resolvedDrugIds])
 
   const activeConditionOptions = useMemo<PharmaConditionOption[]>(
     () =>
@@ -341,6 +409,19 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
     [hasMedications, patient, catalogIndex],
   )
 
+  const deprescribingCandidates = useMemo(
+    () => (report ? rankDeprescribingCandidates(patient, catalogIndex, report) : []),
+    [report, patient, catalogIndex],
+  )
+
+  const simulation = useMemo(
+    () =>
+      report && simulatedDropDrugIds.length > 0
+        ? simulateDeprescribingImpact(patient, catalogIndex, simulatedDropDrugIds, report)
+        : null,
+    [report, patient, catalogIndex, simulatedDropDrugIds],
+  )
+
   const selectedMonographDrug = useMemo(
     () => (selectedMonographDrugId ? catalogIndex.drugsById.get(selectedMonographDrugId) ?? null : null),
     [selectedMonographDrugId, catalogIndex],
@@ -354,6 +435,11 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
 
   const handleRemoveResolved = (rawQuery: string, drugId: string) => {
     setRawInputs((prev) => removeResolvedInput(prev, rawQuery, drugId, catalogIndex))
+    setSimulationSelection((prev) => ({
+      contextSignature: prev.contextSignature,
+      drugIds: prev.drugIds.filter((id) => id !== drugId),
+    }))
+    setDeprescribingPlanCopied(false)
     if (selectedMonographDrugId === drugId) {
       setSelectedMonographDrugId(null)
     }
@@ -476,6 +562,59 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
     }
   }
 
+  const handleToggleSimulateDrop = (drugId: string) => {
+    setDeprescribingPlanCopied(false)
+    setSimulationSelection((prev) => {
+      const currentIds =
+        prev.contextSignature === patientContextSignature
+          ? prev.drugIds.filter((id) => resolvedDrugIds.includes(id))
+          : []
+      const nextIds = currentIds.includes(drugId)
+        ? currentIds.filter((id) => id !== drugId)
+        : [...currentIds, drugId]
+      return {
+        drugIds: nextIds,
+        contextSignature: patientContextSignature,
+      }
+    })
+  }
+
+  const handleResetSimulation = () => {
+    setDeprescribingPlanCopied(false)
+    setSimulationSelection({ drugIds: [], contextSignature: patientContextSignature })
+  }
+
+  const handleApplySimulation = () => {
+    if (simulatedDropDrugIds.length === 0) return
+    const droppedSet = new Set(simulatedDropDrugIds)
+    setRawInputs((prev) =>
+      applySimulatedDrops(prev, simulatedDropDrugIds, resolution.resolved, catalogIndex),
+    )
+    if (selectedMonographDrugId && droppedSet.has(selectedMonographDrugId)) {
+      setSelectedMonographDrugId(null)
+    }
+    setSimulationSelection({ drugIds: [], contextSignature: patientContextSignature })
+    setDeprescribingPlanCopied(false)
+  }
+
+  const handleCopyDeprescribingPlan = async () => {
+    if (!simulation || simulatedDropDrugIds.length === 0) return
+    const text = formatDeprescribingPlan({
+      excludedDrugIds: simulatedDropDrugIds,
+      simulation,
+      catalogIndex,
+    })
+
+    try {
+      await navigator.clipboard?.writeText(text)
+      setDeprescribingPlanCopied(true)
+      if (deprescribingCopyTimerRef.current) clearTimeout(deprescribingCopyTimerRef.current)
+      deprescribingCopyTimerRef.current = setTimeout(() => setDeprescribingPlanCopied(false), 2000)
+    } catch {
+      setLookupNotice('No se pudo copiar el plan de desprescripción al portapapeles.')
+    }
+  }
+
   const handleReset = () => {
     setSessionKey((k) => k + 1)
     setRawInputs([])
@@ -489,6 +628,8 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
     setSelectedMonographDrugId(null)
     setLookupNotice(null)
     setSummaryCopied(false)
+    setSimulationSelection({ drugIds: [], contextSignature: '' })
+    setDeprescribingPlanCopied(false)
   }
 
   return (
@@ -673,6 +814,14 @@ function PharmaCheckModalContent({ onClose }: { onClose: () => void }) {
           uncoveredRules={uncoveredRules}
           unresolvedQueries={resolution.unresolved}
           onFocusMissingFlag={handleFocusMissingFlag}
+          deprescribingCandidates={deprescribingCandidates}
+          simulatedDropDrugIds={simulatedDropDrugIds}
+          simulation={simulation}
+          onToggleSimulateDrop={handleToggleSimulateDrop}
+          onResetSimulation={handleResetSimulation}
+          onApplySimulation={handleApplySimulation}
+          onCopyDeprescribingPlan={() => void handleCopyDeprescribingPlan()}
+          deprescribingPlanCopied={deprescribingPlanCopied}
         />
       </div>
     </BaseModal>

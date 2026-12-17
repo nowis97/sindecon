@@ -366,8 +366,15 @@ export function formatClinicalSummary(parts: {
         })
       : uniqueDrugs
 
+  const { scheduledIngredientCount, prnOnlyIngredientCount } =
+    parts.report.polypharmacySummary
+  const prnBreakdown =
+    prnOnlyIngredientCount > 0
+      ? ` (${scheduledIngredientCount} pautados · ${prnOnlyIngredientCount} SOS)`
+      : ''
+
   lines.push(
-    `Esquema (${uniqueDrugs.length} principios activos): ${regimenEntries.join(', ') || 'ninguno'}`,
+    `Esquema (${uniqueDrugs.length} principios activos)${prnBreakdown}: ${regimenEntries.join(', ') || 'ninguno'}`,
   )
 
   if (parts.conditionLabels.length > 0) {
@@ -406,6 +413,15 @@ export function formatClinicalSummary(parts: {
     }
     if (deprescribing.acbTotalScore >= 2) {
       details.push(`ACB ${deprescribing.acbTotalScore}`)
+    }
+    if (deprescribing.sedativeFallScore >= 2) {
+      details.push(`FRIDs/Caídas ${deprescribing.sedativeFallScore}`)
+    }
+    if (
+      deprescribing.serotonergicCount >= 2 &&
+      parts.report.alerts.some((a) => a.category === 'serotonergic_burden')
+    ) {
+      details.push(`Serotonina ${deprescribing.serotonergicCount}`)
     }
     lines.push(`Oportunidades de desprescripción: ${details.join(', ')}.`)
   }
