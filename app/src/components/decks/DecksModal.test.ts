@@ -166,7 +166,7 @@ describe('specialDecksHelpers', () => {
     })
   })
 
-  it('evaluateTurnstileGate bloquea Practicar solo cuando turnstileRequired && !hasTurnstilePass && siteKey y falta token', () => {
+  it('evaluateTurnstileGate bloquea Practicar cuando turnstileRequired && !hasTurnstilePass y falta siteKey o token', () => {
     const baseCatalog: SpecialCatalogResponse = {
       areas: SAMPLE_AREAS,
       quota: SAMPLE_QUOTA,
@@ -201,7 +201,13 @@ describe('specialDecksHelpers', () => {
     expect(evaluateTurnstileGate(gatedCatalog, '   ', undefined)).toEqual({
       showWidget: false,
       missingSiteKey: true,
-      disabledPractice: false,
+      disabledPractice: true,
+    })
+
+    expect(evaluateTurnstileGate(gatedCatalog, '   ', 'ts-token-ok')).toEqual({
+      showWidget: false,
+      missingSiteKey: true,
+      disabledPractice: true,
     })
   })
 

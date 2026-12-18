@@ -69,14 +69,62 @@ describe('special MCQs security primitives', () => {
     expect(getChileDayKey(utcMs)).toBe('2026-12-17')
   })
 
-  it('verifyTurnstileToken consulta siteverify y respeta success booleano', async () => {
-    const okFetch = (async () =>
-      new Response(JSON.stringify({ success: true }), { status: 200 })) as unknown as typeof fetch
+  it('verifyTurnstileToken consulta siteverify, adjunta AbortSignal y respeta HTTP ok + success booleano', async () => {
+    let seenInit: RequestInit | undefined
+    const okFetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      seenInit = init
+      return new Response(JSON.stringify({ success: true }), { status: 200 })
+    }) as unknown as typeof fetch
     const failFetch = (async () =>
       new Response(JSON.stringify({ success: false }), { status: 200 })) as unknown as typeof fetch
+    const http500Fetch = (async () =>
+      new Response(JSON.stringify({ success: true }), { status: 500 })) as unknown as typeof fetch
 
     expect(await verifyTurnstileToken('tok', 'sec', '1.2.3.4', okFetch)).toBe(true)
+    expect(seenInit?.signal).toBeInstanceOf(AbortSignal)
     expect(await verifyTurnstileToken('tok', 'sec', '1.2.3.4', failFetch)).toBe(false)
+    expect(await verifyTurnstileToken('tok', 'sec', '1.2.3.4', http500Fetch)).toBe(false)
     expect(await verifyTurnstileToken('', 'sec', '1.2.3.4', okFetch)).toBe(false)
+  })
+
+  it('deriveSpecialHmacSecret lanza error si ambos secretos faltan o son espacios', () => {
+    expect(() => deriveSpecialHmacSecret({})).toThrow('Missing HMAC secret')
+    expect(() =>
+      deriveSpecialHmacSecret({ SPECIAL_TOKEN_SECRET: '   ', OAUTH_COOKIE_SECRET: '  ' }),
+    ).toThrow('Missing HMAC secret')
+    expect(
+      deriveSpecialHmacSecret({ SPECIAL_TOKEN_SECRET: ' explicit-sec ', OAUTH_COOKIE_SECRET: 'cookie' }),
+    ).toBe('explicit-sec')
+    expect(deriveSpecialHmacSecret({ OAUTH_COOKIE_SECRET: ' cookie-sec ' })).toBe(
+      'special-mcq-v1:cookie-sec',
+    )
+  })
+
+  it('normaliza sub en signAttemptToken y rechaza expectedEmail vacío en verifyAttemptToken / cookie Turnstile', async () => {
+    const secret = deriveSpecialHmacSecret({ OAUTH_COOKIE_SECRET: 'cookie-secret' })
+    const now = 1_700_000_000_000
+    const mixedToken = await signAttemptToken(
+      { sub: '  DOC@Eunacom.CL ', qid: 10145, iat: now, exp: now + 60_000 },
+      secret,
+    )
+
+    const verifiedLower = await verifyAttemptToken(mixedToken, secret, 'doc@eunacom.cl', now + 1000)
+    expect(verifiedLower?.sub).toBe('doc@eunacom.cl')
+    expect(
+      (await verifyAttemptToken(mixedToken, secret, '  DOC@Eunacom.CL ', now + 1000))?.qid,
+    ).toBe(10145)
+    expect(await verifyAttemptToken(mixedToken, secret, '', now + 1000)).toBeNull()
+    expect(await verifyAttemptToken(mixedToken, secret, '   ', now + 1000)).toBeNull()
+
+    const header = await createTurnstilePassCookie(
+      'DOC@Eunacom.CL',
+      secret,
+      'https://app.test/api/special-mcqs/next',
+      now,
+    )
+    const cookie = header.split(';')[0]!
+    const req = new Request('https://app.test/api/special-mcqs/next', { headers: { cookie } })
+    expect(await hasValidTurnstilePassCookie(req, secret, '', now + 1000)).toBe(false)
+    expect(await hasValidTurnstilePassCookie(req, secret, '   ', now + 1000)).toBe(false)
   })
 })

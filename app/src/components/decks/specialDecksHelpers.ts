@@ -95,7 +95,7 @@ export function evaluateTurnstileGate(
   const hasSiteKey = siteKey.trim().length > 0
   const showWidget = requiresVerification && hasSiteKey
   const missingSiteKey = requiresVerification && !hasSiteKey
-  const disabledPractice = showWidget && !turnstileToken
+  const disabledPractice = requiresVerification && (!hasSiteKey || !turnstileToken)
   return { showWidget, missingSiteKey, disabledPractice }
 }
 

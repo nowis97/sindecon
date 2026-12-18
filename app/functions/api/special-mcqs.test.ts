@@ -869,4 +869,84 @@ describe('API protegida /api/special-mcqs/*', () => {
     )
     expect(nextRes.status).toBe(200)
   })
+
+  it('devuelve 500 corrupt_question_data si options_json u option_explanations_json están corruptos en D1 sin consumir cuota ni registrar intento', async () => {
+    const badOptionsQ = makeSampleQuestions(1)[0]!
+    badOptionsQ.options_json = '{corrupt-json'
+    const badNextDb = createMockDb([badOptionsQ])
+    const cookie = await authCookie()
+
+    const badNextRes = await onRequest(
+      makeCtx('/api/special-mcqs/next', {
+        method: 'POST',
+        cookie,
+        db: badNextDb.db,
+        allowlist: ALLOWED,
+        body: { subAreaId: 1 },
+      }),
+    )
+    expect(badNextRes.status).toBe(500)
+    expect(((await badNextRes.json()) as { error: string }).error).toBe('corrupt_question_data')
+    expect(badNextDb.dailyViews.size).toBe(0)
+
+    const badExpQ = makeSampleQuestions(1)[0]!
+    badExpQ.option_explanations_json = '{corrupt-explanations'
+    const badAnsDb = createMockDb([badExpQ])
+    const okNext = await onRequest(
+      makeCtx('/api/special-mcqs/next', {
+        method: 'POST',
+        cookie,
+        db: badAnsDb.db,
+        allowlist: ALLOWED,
+        body: { subAreaId: 1 },
+      }),
+    )
+    expect(okNext.status).toBe(200)
+    const { attemptToken } = (await okNext.json()) as { attemptToken: string }
+
+    const badAnsRes = await onRequest(
+      makeCtx('/api/special-mcqs/answer', {
+        method: 'POST',
+        cookie,
+        db: badAnsDb.db,
+        allowlist: ALLOWED,
+        body: { attemptToken, chosenOption: 'c' },
+      }),
+    )
+    expect(badAnsRes.status).toBe(500)
+    expect(((await badAnsRes.json()) as { error: string }).error).toBe('corrupt_question_data')
+    expect(badAnsDb.attempts.size).toBe(0)
+  })
+
+  it('filtra excludeIds positivos y respeta hasta 100 IDs excluidos (MAX_SESSION_EXCLUDE_IDS)', async () => {
+    const questions = makeSampleQuestions(101).map((q, idx) => ({
+      ...q,
+      id: 3000 + idx,
+      sub_area_id: 1,
+      sub_area: 'Cardiología',
+    }))
+    const { db } = createMockDb(questions)
+    const cookie = await authCookie()
+
+    // Excluye los primeros 100 (3000..3099) + valores inválidos (-1, 0, 1.5, 'x') -> debe elegir 3100
+    const excludeIds = [
+      -1,
+      0,
+      1.5,
+      'x',
+      ...questions.slice(0, 100).map((q) => q.id),
+    ] as unknown as number[]
+
+    const res = await onRequest(
+      makeCtx('/api/special-mcqs/next', {
+        method: 'POST',
+        cookie,
+        db,
+        allowlist: ALLOWED,
+        body: { subAreaId: 1, excludeIds },
+      }),
+    )
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { case: { id: number } }).case.id).toBe(3100)
+  })
 })

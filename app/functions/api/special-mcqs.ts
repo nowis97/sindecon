@@ -20,6 +20,7 @@ import {
 } from './special/_security'
 
 export const DAILY_SPECIAL_QUOTA = 20
+const MAX_SESSION_EXCLUDE_IDS = 100
 const MINUTE_LIMIT = 60
 const ATTEMPT_TTL_MS = 30 * 60 * 1000
 const LETTERS = ['a', 'b', 'c', 'd', 'e'] as const
@@ -122,14 +123,29 @@ function buildQuota(usedToday: number, dayKey: string) {
   }
 }
 
-function toOptionMap(optionsJson: string): Record<Letter, string> {
-  const parsed = JSON.parse(optionsJson) as string[]
-  return {
-    a: parsed[0] ?? '',
-    b: parsed[1] ?? '',
-    c: parsed[2] ?? '',
-    d: parsed[3] ?? '',
-    e: parsed[4] ?? '',
+function toOptionMap(optionsJson: string): Record<Letter, string> | null {
+  try {
+    const parsed: unknown = JSON.parse(optionsJson)
+    if (!Array.isArray(parsed)) return null
+    return {
+      a: typeof parsed[0] === 'string' ? parsed[0] : '',
+      b: typeof parsed[1] === 'string' ? parsed[1] : '',
+      c: typeof parsed[2] === 'string' ? parsed[2] : '',
+      d: typeof parsed[3] === 'string' ? parsed[3] : '',
+      e: typeof parsed[4] === 'string' ? parsed[4] : '',
+    }
+  } catch {
+    return null
+  }
+}
+
+function toOptionExplanationsMap(explanationsJson: string): Record<Letter, string> | null {
+  try {
+    const parsed: unknown = JSON.parse(explanationsJson)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    return parsed as Record<Letter, string>
+  } catch {
+    return null
   }
 }
 
@@ -303,9 +319,8 @@ async function handleNext(
   const reviewTodayOnly = body.reviewTodayOnly === true
   const excludeList = Array.isArray(body.excludeIds)
     ? body.excludeIds
-        .slice(-100)
-        .filter((x): x is number => typeof x === 'number' && Number.isInteger(x))
-        .slice(-50)
+        .filter((x): x is number => typeof x === 'number' && Number.isInteger(x) && x > 0)
+        .slice(-MAX_SESSION_EXCLUDE_IDS)
     : []
   const excludeSet = new Set(excludeList)
 
@@ -372,6 +387,11 @@ async function handleNext(
     return reply({ error: 'not_found' }, 404)
   }
 
+  const options = toOptionMap(chosen.options_json)
+  if (!options) {
+    return reply({ error: 'corrupt_question_data' }, 500)
+  }
+
   let updatedUsed = usedToday
   if (chosen.viewed_today === 0) {
     const nowIso = new Date(nowMs).toISOString()
@@ -417,7 +437,7 @@ async function handleNext(
         subArea: chosen.sub_area,
         title: chosen.question_title,
         vignette: embedZeroWidthWatermark(chosen.vignette, email, dayKey),
-        options: toOptionMap(chosen.options_json),
+        options,
         watermarkLabel: `${email} · ${dayKey}`,
         subareaProgress: { answered: answeredCount, total: allInSubarea.length },
       },
@@ -467,6 +487,11 @@ async function handleAnswer(
     return jsonResponse({ error: 'question_not_found' }, 404)
   }
 
+  const optionExplanations = toOptionExplanationsMap(row.option_explanations_json)
+  if (!optionExplanations) {
+    return jsonResponse({ error: 'corrupt_question_data' }, 500)
+  }
+
   const correctOption = row.correct_option.trim().toLowerCase()
   const isCorrect = chosenRaw === correctOption
   const nowIso = new Date(nowMs).toISOString()
@@ -496,6 +521,6 @@ async function handleAnswer(
     chosenOption: chosenRaw,
     correctOption,
     explanationCorrect: embedZeroWidthWatermark(row.explanation_correct, email, dayKey),
-    optionExplanations: JSON.parse(row.option_explanations_json) as Record<Letter, string>,
+    optionExplanations,
   })
 }

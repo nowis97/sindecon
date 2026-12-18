@@ -58,7 +58,7 @@ type WindowWithTurnstile = Window & {
   turnstile?: TurnstileGlobal
 }
 
-const rawTurnstileSiteKey = import.meta.env?.VITE_TURNSTILE_SITE_KEY
+const rawTurnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY
 const TURNSTILE_SITE_KEY =
   typeof rawTurnstileSiteKey === 'string' ? rawTurnstileSiteKey.trim() : ''
 const TURNSTILE_SCRIPT_URL =
@@ -663,7 +663,7 @@ export const DecksModal: React.FC<DecksModalProps> = ({
                     data-testid="special-quota-chip"
                     className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-xs font-semibold ${
                       specialCatalog.quota.remainingToday === 0
-                        ? 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                        ? 'border-amber-500/40 bg-amber-500/12 text-[var(--cl-warn)]'
                         : 'border-[var(--ch-border-strong)] bg-[var(--ch-accent-soft)] text-[var(--ch-accent)]'
                     }`}
                   >
@@ -677,7 +677,7 @@ export const DecksModal: React.FC<DecksModalProps> = ({
               )}
 
               {specialCatalog && specialCatalog.quota.remainingToday === 0 && (
-                <p className="mt-2 mb-0 text-xs font-medium text-amber-700 dark:text-amber-300">
+                <p className="mt-2 mb-0 text-xs font-medium text-[var(--cl-warn)]">
                   Alcanzaste tu cuota de casos nuevos hoy. Puedes pulsar Practicar en cualquier
                   subárea para repasar los casos ya abiertos hoy.
                 </p>
@@ -717,7 +717,7 @@ export const DecksModal: React.FC<DecksModalProps> = ({
             ) : specialErrorCode === 'special_access_denied' ? (
               <div
                 data-testid="special-access-denied-banner"
-                className="flex items-start gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-800 dark:text-amber-200"
+                className="flex items-start gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-[var(--cl-warn)]"
               >
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
                 <div className="space-y-2">
@@ -740,7 +740,7 @@ export const DecksModal: React.FC<DecksModalProps> = ({
               specialError && (
                 <div
                   data-testid="special-error-banner"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-400/50 bg-red-500/10 p-3.5 text-xs text-red-700 dark:text-red-300"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-400/50 bg-red-500/10 p-3.5 text-xs text-[var(--cl-danger)]"
                 >
                   <p className="m-0">{specialError}</p>
                   <button
@@ -765,7 +765,7 @@ export const DecksModal: React.FC<DecksModalProps> = ({
                       : 'Completa la verificación anti-bot para habilitar Practicar'}
                   </span>
                   {turnstileToken && (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--cl-success)]">
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       Lista
                     </span>
@@ -777,7 +777,7 @@ export const DecksModal: React.FC<DecksModalProps> = ({
                   className="min-h-[65px]"
                 />
                 {turnstileLoadError && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-red-700 dark:text-red-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--cl-danger)]">
                     <span>{turnstileLoadError}</span>
                     <button
                       type="button"
@@ -795,7 +795,7 @@ export const DecksModal: React.FC<DecksModalProps> = ({
             )}
 
             {!specialLoading && turnstileGate.missingSiteKey && (
-              <p className="m-0 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+              <p className="m-0 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-[var(--cl-warn)]">
                 El servidor exige verificación anti-bot Turnstile, pero falta configurar{' '}
                 <code>VITE_TURNSTILE_SITE_KEY</code> en la compilación del cliente.
               </p>

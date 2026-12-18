@@ -100,7 +100,10 @@ export function deriveSpecialHmacSecret(env: {
 }): string {
   const explicit = env.SPECIAL_TOKEN_SECRET?.trim()
   if (explicit) return explicit
-  const base = env.OAUTH_COOKIE_SECRET?.trim() ?? ''
+  const base = env.OAUTH_COOKIE_SECRET?.trim()
+  if (!base) {
+    throw new Error('Missing HMAC secret')
+  }
   return `special-mcq-v1:${base}`
 }
 
@@ -240,6 +243,10 @@ export async function verifyTurnstileToken(
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
+      signal:
+        typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(5000)
+          : undefined,
     })
     if (!res.ok) return false
     const json = (await res.json()) as { success?: unknown }

@@ -58,7 +58,13 @@ describe('specialMcqsApi client', () => {
       name: 'SpecialApiError',
       status: 429,
       code: 'daily_quota_reached',
-      quota: { limit: 20, usedToday: 20, remainingToday: 0 },
+      quota: {
+        limit: 20,
+        usedToday: 20,
+        remainingToday: 0,
+        dayKey: '2026-12-17',
+        timeZone: 'America/Santiago',
+      },
     } satisfies Partial<SpecialApiError>)
   })
 
@@ -135,6 +141,14 @@ describe('specialMcqsApi client', () => {
       status: 403,
       code: 'turnstile_required',
       message: expect.stringMatching(/anti-bot/i),
+    })
+
+    await expect(
+      submitSpecialAnswer({ attemptToken: 'expired', chosenOption: 'a' }, makeFetch(403, 'invalid_attempt_token')),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: 'invalid_attempt_token',
+      message: expect.stringMatching(/expiró|inactividad/i),
     })
   })
 
@@ -227,5 +241,21 @@ describe('specialMcqsApi client', () => {
       throw new TypeError('Failed to fetch')
     }) as unknown as typeof fetch
     await expect(fetchSpecialCatalog(networkFailFetch)).rejects.toThrow('Failed to fetch')
+  })
+
+  it('rechaza payloads 200 OK que no sean un objeto JSON plano (array, null o primitivo)', async () => {
+    for (const payload of [[], null, 'ok', 42]) {
+      const mockFetch = (async () =>
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })) as unknown as typeof fetch
+
+      await expect(fetchSpecialCatalog(mockFetch)).rejects.toMatchObject({
+        name: 'SpecialApiError',
+        status: 200,
+        code: 'invalid_response',
+      } satisfies Partial<SpecialApiError>)
+    }
   })
 })

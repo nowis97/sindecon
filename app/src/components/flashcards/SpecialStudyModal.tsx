@@ -491,6 +491,7 @@ const SpecialStudySession: React.FC<SpecialStudySessionProps> = ({
   const [submitError, setSubmitError] = useState<SpecialStudyErrorState | null>(null)
 
   const requestSeqRef = useRef(0)
+  const submittingRef = useRef(false)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
 
   const applyCaseResponse = useCallback((res: SpecialNextResponse) => {
@@ -572,8 +573,9 @@ const SpecialStudySession: React.FC<SpecialStudySessionProps> = ({
     void fetchInitial()
     return () => {
       cancelled = true
+      requestSeqRef.current += 1
     }
-  }, [target, applyCaseResponse, applyCaseError])
+  }, [target.subAreaId, target.reviewTodayOnly, target.turnstileToken, applyCaseResponse, applyCaseError])
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -587,7 +589,8 @@ const SpecialStudySession: React.FC<SpecialStudySessionProps> = ({
 
   const handleSelectOption = useCallback(
     async (letter: McqLetter) => {
-      if (!attemptToken || answer || submitting || loading) return
+      if (!attemptToken || answer || submitting || submittingRef.current || loading) return
+      submittingRef.current = true
       const seq = requestSeqRef.current
       setSubmitting(true)
       setSubmittingOption(letter)
@@ -615,6 +618,7 @@ const SpecialStudySession: React.FC<SpecialStudySessionProps> = ({
           setSubmitError(mapped)
         }
       } finally {
+        submittingRef.current = false
         if (seq === requestSeqRef.current) {
           setSubmitting(false)
           setSubmittingOption(null)
@@ -625,18 +629,18 @@ const SpecialStudySession: React.FC<SpecialStudySessionProps> = ({
   )
 
   const handleNextCase = useCallback(() => {
-    if (loading || submitting) return
+    if (loading || submitting || submittingRef.current) return
     void loadNextCase(target, reviewTodayOnly, excludeIds)
   }, [target, loading, submitting, loadNextCase, reviewTodayOnly, excludeIds])
 
   const handleReviewToday = useCallback(() => {
-    if (loading || submitting) return
+    if (loading || submitting || submittingRef.current) return
     setReviewTodayOnly(true)
     void loadNextCase(target, true, excludeIds)
   }, [target, loading, submitting, loadNextCase, excludeIds])
 
   const handleRetry = useCallback(() => {
-    if (loading || submitting) return
+    if (loading || submitting || submittingRef.current) return
     void loadNextCase(target, reviewTodayOnly, excludeIds)
   }, [target, loading, submitting, loadNextCase, reviewTodayOnly, excludeIds])
 

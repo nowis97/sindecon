@@ -79,6 +79,9 @@ function errorMessageFor(status: number, code: string): string {
   if (code === 'turnstile_required') {
     return 'Completa la verificación anti-bot para continuar.'
   }
+  if (code === 'invalid_attempt_token') {
+    return 'Este caso expiró por inactividad. Carga otro caso para continuar.'
+  }
   if (code === 'daily_quota_reached') {
     return 'Alcanzaste tu cuota de 20 casos nuevos hoy. Puedes repasar los casos ya abiertos hoy.'
   }
@@ -107,9 +110,9 @@ async function requestJson<T>(
     )
   }
 
-  let json: { error?: string; quota?: SpecialQuota }
+  let parsed: unknown
   try {
-    json = (await res.json()) as { error?: string; quota?: SpecialQuota }
+    parsed = await res.json()
   } catch {
     throw new SpecialApiError(
       res.status,
@@ -118,11 +121,23 @@ async function requestJson<T>(
     )
   }
 
+  const obj =
+    parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as { error?: unknown; quota?: SpecialQuota })
+      : null
+
   if (!res.ok) {
-    const code = typeof json?.error === 'string' ? json.error : `http_${res.status}`
-    throw new SpecialApiError(res.status, code, errorMessageFor(res.status, code), json?.quota)
+    const code = typeof obj?.error === 'string' ? obj.error : `http_${res.status}`
+    throw new SpecialApiError(res.status, code, errorMessageFor(res.status, code), obj?.quota)
   }
-  return json as T
+  if (!obj) {
+    throw new SpecialApiError(
+      res.status,
+      'invalid_response',
+      errorMessageFor(res.status, 'invalid_response'),
+    )
+  }
+  return obj as T
 }
 
 export function fetchSpecialCatalog(fetchFn: typeof fetch = fetch): Promise<SpecialCatalogResponse> {
