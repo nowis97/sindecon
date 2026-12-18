@@ -34,7 +34,8 @@ import { UploadPdfModal } from './components/portability/UploadPdfModal'
 import type { BulkImportResult } from './db/bulkArticles'
 import type { SavedPdfArticleResult } from './db/pdfArticles'
 import { StudyModal } from './components/flashcards/StudyModal'
-import { DecksModal } from './components/decks/DecksModal'
+import { SpecialStudyModal } from './components/flashcards/SpecialStudyModal'
+import { DecksModal, type SpecialPracticeTarget } from './components/decks/DecksModal'
 import { PharmaCheckModal } from './components/pharma/PharmaCheckModal'
 import { ArticleFlashcardsModal } from './components/flashcards/ArticleFlashcardsModal'
 import {
@@ -231,6 +232,8 @@ function App() {
   // Estados de Flashcards y Repaso Activo SM-2
   const [isStudyModalOpen, setIsStudyModalOpen] = useState(false)
   const [isDecksModalOpen, setIsDecksModalOpen] = useState(false)
+  const [specialPracticeTarget, setSpecialPracticeTarget] = useState<SpecialPracticeTarget | null>(null)
+  const [specialCatalogRefreshKey, setSpecialCatalogRefreshKey] = useState(0)
   const [isPharmaModalOpen, setIsPharmaModalOpen] = useState(false)
   const [studyDeck, setStudyDeck] = useState<FlashcardRow[]>([])
   const [isArticleFlashcardsOpen, setIsArticleFlashcardsOpen] = useState(false)
@@ -1117,6 +1120,7 @@ function App() {
     setIsSecurityModalOpen(false)
     setIsCalendarModalOpen(false)
     setIsPharmaModalOpen(false)
+    setSpecialPracticeTarget(null)
     setCalendarFormState({ isOpen: false, event: null })
     logout()
   }, [logout])
@@ -1126,6 +1130,7 @@ function App() {
     setIsSecurityModalOpen(false)
     setIsCalendarModalOpen(false)
     setIsPharmaModalOpen(false)
+    setSpecialPracticeTarget(null)
     setCalendarFormState({ isOpen: false, event: null })
     await disconnectCalendar()
     await clearLocalCalendarData()
@@ -1789,6 +1794,26 @@ function App() {
         onDownloaded={refreshFlashcardCounts}
         onLogin={() => handleGoogleSignIn(false)}
         onStudyDeck={(cardIds) => void handleStartDeckStudy(cardIds)}
+        specialRefreshKey={specialCatalogRefreshKey}
+        onPracticeSpecialSubarea={(target) => {
+          setIsDecksModalOpen(false)
+          setSpecialPracticeTarget(target)
+        }}
+      />
+
+      {/* Modal efímero de Casos Especiales EUNACOM (1-a-1 sin persistencia local) */}
+      <SpecialStudyModal
+        target={specialPracticeTarget}
+        onClose={() => {
+          setSpecialPracticeTarget(null)
+          setSpecialCatalogRefreshKey((k) => k + 1)
+        }}
+        onBackToCatalog={() => {
+          setSpecialPracticeTarget(null)
+          setSpecialCatalogRefreshKey((k) => k + 1)
+          setIsDecksModalOpen(true)
+        }}
+        onLogin={() => handleGoogleSignIn(false)}
       />
 
       {/* Modal de Revisión Farmacoterapéutica (sesión, sin persistencia) */}
