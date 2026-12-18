@@ -316,6 +316,14 @@ describe('API protegida /api/special-mcqs/*', () => {
       makeCtx('/api/special-mcqs/catalog', { db, cookie: okCookie }),
     )
     expect(rMissing.status).toBe(403)
+
+    // Con SPECIAL_ALLOWED_EMAILS="*" cualquier usuario logueado accede, pero sin sesión sigue siendo 401
+    const rWildcardAnon = await onRequest(makeCtx('/api/special-mcqs/catalog', { db, allowlist: '*' }))
+    expect(rWildcardAnon.status).toBe(401)
+    const rWildcardAuth = await onRequest(
+      makeCtx('/api/special-mcqs/catalog', { db, cookie: badCookie, allowlist: '*' }),
+    )
+    expect(rWildcardAuth.status).toBe(200)
   })
 
   it('GET /catalog entrega conteo por área/subárea y cuota sin filtrar preguntas ni claves', async () => {

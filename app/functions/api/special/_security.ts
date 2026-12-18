@@ -36,11 +36,14 @@ export function parseAllowedEmails(raw?: string): Set<string> {
   )
 }
 
-/** Verifica si el correo está autorizado (fail-closed si la allowlist falta o está vacía). */
+/** Verifica si el correo está autorizado (fail-closed si falta o está vacía; `*` habilita a todo usuario logueado). */
 export function isEmailAllowed(email: string, rawAllowlist?: string): boolean {
   const allowed = parseAllowedEmails(rawAllowlist)
   if (allowed.size === 0) return false
-  return allowed.has(normalizeEmail(email))
+  const normalized = normalizeEmail(email)
+  if (!normalized) return false
+  if (allowed.has('*')) return true
+  return allowed.has(normalized)
 }
 
 /** Calcula la fecha calendario YYYY-MM-DD en zona horaria America/Santiago. */

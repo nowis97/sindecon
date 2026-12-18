@@ -13,11 +13,13 @@ import {
 } from './_security'
 
 describe('special MCQs security primitives', () => {
-  it('allowlist es fail-closed y normaliza mayúsculas/espacios', () => {
+  it('allowlist es fail-closed, normaliza mayúsculas/espacios y soporta comodín * para cualquier usuario autenticado', () => {
     expect(isEmailAllowed('user@test.cl', undefined)).toBe(false)
     expect(isEmailAllowed('user@test.cl', '   ')).toBe(false)
     expect(isEmailAllowed('other@test.cl', 'user@test.cl, admin@test.cl')).toBe(false)
     expect(isEmailAllowed('USER@Test.cl ', ' a@b.cl, user@test.cl ')).toBe(true)
+    expect(isEmailAllowed('cualquiera@gmail.com', '*')).toBe(true)
+    expect(isEmailAllowed('   ', '*')).toBe(false)
   })
 
   it('embebe y decodifica watermark Zero-Width sin alterar lectura visual', () => {
