@@ -10253,5 +10253,9 @@ select.dialog-input {
   }
 }
 
-
+@media print {
+  .special-mcq-protected {
+    display: none !important;
+  }
+}
 
