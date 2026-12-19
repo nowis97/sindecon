@@ -4,6 +4,15 @@ import type { NodeRow, ArticleRow, AssetRow } from './db'
 import { deduplicateSystemNodes } from './nodes'
 import { reconcileSearchChunks } from './searchIndex'
 import { mergeDatabase, type DbSnapshot, type MergeReport } from '../domain/merge'
+import { mergeClinicalByIdLww } from '../domain/clinical/merge'
+import {
+  sanitizeClinicalTemplate,
+  sanitizeClinicalEncounter,
+} from '../domain/clinical/validation'
+import type {
+  ClinicalEncounterRow,
+  ClinicalTemplateRow,
+} from '../domain/clinical/types'
 import { pathTo } from '../domain/tree'
 import {
   buildFrontmatter,
@@ -53,7 +62,7 @@ export function idFromPath(path: string): string {
 }
 
 /** Ensambla el zip de export (sin generar el blob final). */
-export async function buildExportZip(): Promise<JSZip> {
+export async function buildExportZip(options?: { clinicalOwnerId?: string }): Promise<JSZip> {
   const nodes = await db.nodes.toArray()
   const articles = await db.articles.toArray()
   const assets = await db.assets.toArray()
@@ -91,6 +100,25 @@ export async function buildExportZip(): Promise<JSZip> {
   }
   if (Object.keys(mergedMarks).length > 0) {
     zip.file('_clinical_marks.json', JSON.stringify(mergedMarks, null, 2))
+  }
+
+  const clinicalOwnerId = options?.clinicalOwnerId?.trim().toLowerCase()
+  const clinicalTemplates = await db.clinical_templates
+    .filter(
+      (t) =>
+        !t.is_system &&
+        (!clinicalOwnerId || t.owner_id === clinicalOwnerId),
+    )
+    .toArray()
+  if (clinicalTemplates.length > 0) {
+    zip.file('_clinical_templates.json', JSON.stringify(clinicalTemplates, null, 2))
+  }
+
+  const clinicalEncounters = await db.clinical_encounters
+    .filter((e) => !clinicalOwnerId || e.owner_id === clinicalOwnerId)
+    .toArray()
+  if (clinicalEncounters.length > 0) {
+    zip.file('_clinical_encounters.json', JSON.stringify(clinicalEncounters, null, 2))
   }
 
   // assets → archivos; mapa para reescribir asset:// en el markdown
@@ -167,8 +195,8 @@ export async function buildExportZip(): Promise<JSZip> {
   return zip
 }
 
-export async function exportToZip(): Promise<Blob> {
-  const zip = await buildExportZip()
+export async function exportToZip(options?: { clinicalOwnerId?: string }): Promise<Blob> {
+  const zip = await buildExportZip(options)
   return zip.generateAsync({ type: 'blob' })
 }
 
@@ -176,7 +204,10 @@ export async function exportToZip(): Promise<Blob> {
 export async function importFromZip(
   data: Blob | ArrayBuffer | Uint8Array,
 ): Promise<MergeReport> {
-  const zip = await JSZip.loadAsync(data)
+  // JSZip omite la lectura de Blob cuando FileReader no existe (p. ej. Node/Vitest).
+  const zipInput =
+    typeof Blob !== 'undefined' && data instanceof Blob ? await data.arrayBuffer() : data
+  const zip = await JSZip.loadAsync(zipInput)
 
   const manifestFile = zip.file('_manifest.json')
   if (!manifestFile) throw new Error('No es un export válido (falta _manifest.json)')
@@ -349,6 +380,56 @@ export async function importFromZip(
       }
     } catch (e) {
       console.warn('No se pudieron restaurar las marcas clínicas del zip:', e)
+    }
+  }
+
+  // 8) Plantillas clínicas de atención opcionales (merge LWW + tombstones, protege maestras).
+  const clinicalTemplatesFile = zip.file('_clinical_templates.json')
+  if (clinicalTemplatesFile) {
+    try {
+      const parsed = JSON.parse(await clinicalTemplatesFile.async('string'))
+      if (Array.isArray(parsed)) {
+        const incoming: ClinicalTemplateRow[] = []
+        for (const raw of parsed) {
+          const clean = sanitizeClinicalTemplate(raw)
+          if (clean) incoming.push(clean)
+          else console.warn('Plantilla clínica inválida omitida en importación ZIP.')
+        }
+        if (incoming.length > 0) {
+          await db.transaction('rw', [db.clinical_templates], async () => {
+            const localRows = await db.clinical_templates.toArray()
+            const merged = mergeClinicalByIdLww(localRows, incoming, { protectSystem: true })
+            await db.clinical_templates.bulkPut(merged)
+          })
+        }
+      }
+    } catch (e) {
+      console.warn('No se pudieron restaurar las plantillas clínicas del zip:', e)
+    }
+  }
+
+  // 9) Atenciones clínicas opcionales (merge LWW + tombstones).
+  const clinicalEncountersFile = zip.file('_clinical_encounters.json')
+  if (clinicalEncountersFile) {
+    try {
+      const parsed = JSON.parse(await clinicalEncountersFile.async('string'))
+      if (Array.isArray(parsed)) {
+        const incoming: ClinicalEncounterRow[] = []
+        for (const raw of parsed) {
+          const clean = sanitizeClinicalEncounter(raw)
+          if (clean) incoming.push(clean)
+          else console.warn('Atención clínica inválida omitida en importación ZIP.')
+        }
+        if (incoming.length > 0) {
+          await db.transaction('rw', [db.clinical_encounters], async () => {
+            const localRows = await db.clinical_encounters.toArray()
+            const merged = mergeClinicalByIdLww(localRows, incoming)
+            await db.clinical_encounters.bulkPut(merged)
+          })
+        }
+      }
+    } catch (e) {
+      console.warn('No se pudieron restaurar las atenciones clínicas del zip:', e)
     }
   }
 

@@ -160,20 +160,28 @@ export function getSyncStatusDetails(input: {
 }
 
 /**
- * Obtiene el timestamp más reciente entre las entidades sincronizables (nodos y flashcards).
+ * Obtiene el timestamp más reciente entre las entidades sincronizables
+ * (nodos, flashcards y registros clínicos propios).
  */
-export async function getLocalMaxTimestamp(): Promise<number> {
-  const [nodes, flashcards] = await Promise.all([
+export async function getLocalMaxTimestamp(options?: {
+  clinicalOwnerId?: string
+}): Promise<number> {
+  const clinicalOwnerId = options?.clinicalOwnerId?.trim().toLowerCase()
+  const [nodes, flashcards, clinicalTemplates, clinicalEncounters] = await Promise.all([
     db.nodes.toArray(),
     db.flashcards.toArray(),
+    db.clinical_templates
+      .filter((t) => !t.is_system && (!clinicalOwnerId || t.owner_id === clinicalOwnerId))
+      .toArray(),
+    db.clinical_encounters
+      .filter((e) => !clinicalOwnerId || e.owner_id === clinicalOwnerId)
+      .toArray(),
   ])
   let max = 0
-  for (const n of nodes) {
-    if (n.updated_at > max) max = n.updated_at
-  }
-  for (const fc of flashcards) {
-    if (fc.updated_at > max) max = fc.updated_at
-  }
+  for (const n of nodes) if (n.updated_at > max) max = n.updated_at
+  for (const fc of flashcards) if (fc.updated_at > max) max = fc.updated_at
+  for (const t of clinicalTemplates) if (t.updated_at > max) max = t.updated_at
+  for (const e of clinicalEncounters) if (e.updated_at > max) max = e.updated_at
   return max
 }
 
@@ -259,6 +267,7 @@ export async function syncAiConfigWithDrive(token: string): Promise<{ synced: bo
 export async function performGoogleDriveSync(
   token: string,
   onProgress?: SyncProgressCallback,
+  options?: { clinicalOwnerId?: string },
 ): Promise<SyncEngineResult> {
   if (!navigator.onLine) {
     return {
@@ -279,7 +288,7 @@ export async function performGoogleDriveSync(
 
   const deviceId = getDeviceId()
   const lastSync = getLastSyncTime()
-  const localMax = await getLocalMaxTimestamp()
+  const localMax = await getLocalMaxTimestamp(options)
   const nodeCount = await db.nodes.count()
 
   // 1. Buscar archivos remotos en Google Drive
@@ -294,7 +303,7 @@ export async function performGoogleDriveSync(
       message: 'Preparando y comprimiendo notas locales…',
     })
 
-    const zipBlob = await exportToZip()
+    const zipBlob = await exportToZip(options)
     const now = Math.max(Date.now(), localMax)
 
     onProgress?.({
@@ -405,7 +414,7 @@ export async function performGoogleDriveSync(
         message: 'Preparando versión fusionada…',
       })
 
-      const mergedZip = await exportToZip()
+      const mergedZip = await exportToZip(options)
       const now = Date.now()
 
       onProgress?.({
@@ -498,7 +507,7 @@ export async function performGoogleDriveSync(
       message: 'Preparando y comprimiendo notas locales…',
     })
 
-    const zipBlob = await exportToZip()
+    const zipBlob = await exportToZip(options)
     const now = Math.max(Date.now(), localMax)
 
     onProgress?.({
