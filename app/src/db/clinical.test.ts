@@ -136,4 +136,60 @@ describe('db/clinical', () => {
     await softDeleteClinicalEncounter(enc.id, 'doc1@cl.cl')
     expect(await listVisibleClinicalEncounters('doc1@cl.cl')).toHaveLength(0)
   })
+
+  it('limpia default_notes al actualizar una plantilla con notas vacías u omitidas', async () => {
+    const tpl = await createClinicalTemplate('doc1@cl.cl', {
+      title: 'Con notas',
+      encounter_type: 'acute',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+      default_notes: 'Indicaciones iniciales',
+    })
+    expect(tpl.default_notes).toBe('Indicaciones iniciales')
+
+    const clearedWithEmpty = await updateClinicalTemplate(tpl.id, 'doc1@cl.cl', {
+      title: 'Con notas',
+      encounter_type: 'acute',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+      default_notes: '   ',
+    })
+    expect(clearedWithEmpty.default_notes).toBeUndefined()
+    const storedAfterEmpty = await db.clinical_templates.get(tpl.id)
+    expect(storedAfterEmpty?.default_notes).toBeUndefined()
+
+    await updateClinicalTemplate(tpl.id, 'doc1@cl.cl', {
+      title: 'Con notas',
+      encounter_type: 'acute',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+      default_notes: 'Nuevas notas',
+    })
+
+    const clearedWithOmitted = await updateClinicalTemplate(tpl.id, 'doc1@cl.cl', {
+      title: 'Con notas',
+      encounter_type: 'acute',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+    })
+    expect(clearedWithOmitted.default_notes).toBeUndefined()
+    const storedAfterOmitted = await db.clinical_templates.get(tpl.id)
+    expect(storedAfterOmitted?.default_notes).toBeUndefined()
+  })
 })

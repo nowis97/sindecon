@@ -143,8 +143,10 @@ export async function updateClinicalTemplate(
   }
   const checked = validateClinicalTemplateDraft(draft)
   if (!checked.ok) throw new Error(checked.error)
+  const rest: ClinicalTemplateRow = { ...existing }
+  delete rest.default_notes
   const updated: ClinicalTemplateRow = {
-    ...existing,
+    ...rest,
     ...checked.value,
     updated_at: Date.now(),
   }
