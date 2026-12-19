@@ -90,8 +90,8 @@ export function ClinicalTemplateEditorModal({
   onSave,
   onClose,
 }: ClinicalTemplateEditorModalProps) {
-  const initial = buildInitialDraftState(mode, initialTemplate)
-  const isClone = initial.isClone
+  const [initial] = useState(() => buildInitialDraftState(mode, initialTemplate))
+  const isClone = mode === 'clone' || Boolean(initialTemplate?.is_system)
 
   const [title, setTitle] = useState(initial.title)
   const [description, setDescription] = useState(initial.description)
@@ -181,7 +181,10 @@ export function ClinicalTemplateEditorModal({
   return (
     <BaseModal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={() => {
+        if (!saving) onClose()
+      }}
+      closeOnBackdrop={!saving}
       title={heading}
       subtitle="Define el orden de anamnesis, signos vitales, examen segmentario y exámenes base."
       icon={<FilePlus2 className="h-5 w-5" />}

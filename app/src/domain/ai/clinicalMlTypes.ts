@@ -15,9 +15,15 @@ export interface RawNerEntity {
   end?: number
 }
 
+export interface ZeroShotResult {
+  sequence: string
+  labels: string[]
+  scores: number[]
+}
+
 export interface ClinicalMlProgress {
   stage: 'downloading' | 'loading' | 'inferring' | 'complete' | 'error'
-  model: 'embeddings' | 'ner'
+  model: 'embeddings' | 'ner' | 'zero_shot'
   text: string
   progress: number
 }
@@ -25,6 +31,11 @@ export interface ClinicalMlProgress {
 export interface ClinicalMlBackend {
   embed(texts: string[], prefix: 'query: ' | 'passage: '): Promise<number[][]>
   ner(sentences: string[]): Promise<ClinicalNerEntity[][]>
+  classifyZeroShot?(
+    texts: string[],
+    candidateLabels: string[],
+    options?: { hypothesisTemplate?: string; multiLabel?: boolean },
+  ): Promise<ZeroShotResult[]>
 }
 
 export type WorkerRequestMessage =
@@ -43,12 +54,22 @@ export type WorkerRequestMessage =
     }
   | {
       id: number
+      type: 'ZERO_SHOT_BATCH'
+      texts: string[]
+      candidateLabels: string[]
+      hypothesisTemplate?: string
+      multiLabel?: boolean
+      modelId: string
+    }
+  | {
+      id: number
       type: 'DISPOSE'
     }
 
 export type WorkerResponseMessage =
   | { id: number; ok: true; type: 'EMBED_BATCH'; vectors: number[][] }
   | { id: number; ok: true; type: 'NER_BATCH'; entities: ClinicalNerEntity[][] }
+  | { id: number; ok: true; type: 'ZERO_SHOT_BATCH'; results: ZeroShotResult[] }
   | { id: number; ok: true; type: 'DISPOSE' }
   | { id: number; ok: false; error: string }
   | { id: -1; type: 'PROGRESS'; progress: ClinicalMlProgress }

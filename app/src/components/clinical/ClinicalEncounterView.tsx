@@ -14,11 +14,13 @@ import {
   PILL_BTN_PRIMARY,
   PILL_BTN_SECONDARY,
 } from '../common/DialogModal'
+import { applyAnamnesisProposal } from '../../domain/clinical/anamnesis/applyProposal'
 import { formatEncounterNote } from '../../domain/clinical/formatNote'
 import {
   ENCOUNTER_TYPE_LABELS,
   type ClinicalEncounterRow,
 } from '../../domain/clinical/types'
+import { AnamnesisOrderModal } from './AnamnesisOrderModal'
 import { ClinicalNoteCopyModal } from './ClinicalNoteCopyModal'
 
 export interface ClinicalEncounterViewProps {
@@ -49,6 +51,7 @@ export function ClinicalEncounterView({
   const [dxInput, setDxInput] = useState('')
   const [examInput, setExamInput] = useState('')
   const [fallbackCopyText, setFallbackCopyText] = useState<string | null>(null)
+  const [isOrderModalOpen, setIsOrderModalOpen] = useState(false)
 
   const latestDraftRef = useRef<ClinicalEncounterRow>(draft)
   const dirtyRef = useRef(false)
@@ -194,16 +197,18 @@ export function ClinicalEncounterView({
   }
 
   const handleFillAllNormal = () => {
-    updateDraft((prev) => {
-      const nextExam = { ...prev.physical_exam_data }
-      for (const seg of prev.sections_snapshot.physical_exam_segments) {
-        if (!seg.enabled || !seg.normal_text) continue
-        if (!(nextExam[seg.key] ?? '').trim()) {
-          nextExam[seg.key] = seg.normal_text
-        }
+    const prev = latestDraftRef.current
+    let changed = false
+    const nextExam = { ...prev.physical_exam_data }
+    for (const seg of prev.sections_snapshot.physical_exam_segments) {
+      if (!seg.enabled || !seg.normal_text) continue
+      if (!(nextExam[seg.key] ?? '').trim()) {
+        nextExam[seg.key] = seg.normal_text
+        changed = true
       }
-      return { ...prev, physical_exam_data: nextExam }
-    })
+    }
+    if (!changed) return
+    scheduleSave({ ...prev, physical_exam_data: nextExam })
   }
 
   const addDiagnosis = () => {
@@ -340,9 +345,21 @@ export function ClinicalEncounterView({
           <h2 className="m-0 font-display text-base font-bold text-[var(--cl-fg)]">Anamnesis</h2>
 
           <div className="flex flex-col gap-1.5 rounded-xl border border-dashed border-[var(--cl-accent-border)] bg-[var(--cl-accent-soft)]/50 p-3">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--cl-diagnostic)]">
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Notas rápidas / relato desordenado (ordenamiento IA/ML en próximo módulo)</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--cl-diagnostic)]">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Notas rápidas / relato desordenado (100% local en tu navegador)</span>
+              </div>
+              <button
+                type="button"
+                data-testid="encounter-order-anamnesis-btn"
+                disabled={!draft.anamnesis_raw_text.trim()}
+                onClick={() => setIsOrderModalOpen(true)}
+                className={PILL_BTN_SECONDARY}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Ordenar anamnesis
+              </button>
             </div>
             <textarea
               data-testid="encounter-raw-anamnesis"
@@ -608,6 +625,26 @@ export function ClinicalEncounterView({
         isOpen={fallbackCopyText !== null}
         noteText={fallbackCopyText ?? ''}
         onClose={() => setFallbackCopyText(null)}
+      />
+
+      <AnamnesisOrderModal
+        isOpen={isOrderModalOpen}
+        rawText={draft.anamnesis_raw_text}
+        sections={draft.sections_snapshot.anamnesis_sections}
+        encounterType={draft.encounter_type}
+        currentData={draft.anamnesis_sections_data}
+        onApply={(proposals) => {
+          updateDraft((prev) => ({
+            ...prev,
+            anamnesis_sections_data: applyAnamnesisProposal(
+              prev.anamnesis_sections_data,
+              prev.sections_snapshot.anamnesis_sections,
+              proposals,
+            ),
+          }))
+          onNotify?.('Anamnesis ordenada aplicada. El relato original se conserva intacto.')
+        }}
+        onClose={() => setIsOrderModalOpen(false)}
       />
     </div>
   )

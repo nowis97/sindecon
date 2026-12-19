@@ -3,6 +3,7 @@ import {
   alignNerEntitiesToSentence,
   type ClinicalNerEntity,
   type RawNerEntity,
+  type ZeroShotResult,
   type WorkerRequestMessage,
   type WorkerResponseMessage,
 } from '../domain/ai/clinicalMlTypes'
@@ -32,10 +33,10 @@ function configureOrtWasmPaths(device: 'webgpu' | 'wasm'): void {
 
 configureOrtWasmPaths('wasm')
 
-type ActiveKind = 'embeddings' | 'ner' | null
+type ActiveKind = 'embeddings' | 'ner' | 'zero_shot' | null
 
 interface DisposablePipeline {
-  (input: unknown, options?: unknown): Promise<unknown>
+  (input: unknown, ...args: unknown[]): Promise<unknown>
   dispose?: () => Promise<void>
 }
 
@@ -60,7 +61,7 @@ async function resolveDevice(): Promise<'webgpu' | 'wasm'> {
 }
 
 function postProgress(
-  model: 'embeddings' | 'ner',
+  model: 'embeddings' | 'ner' | 'zero_shot',
   stage: 'downloading' | 'loading' | 'inferring' | 'complete',
   text: string,
   progress: number,
@@ -96,7 +97,7 @@ function isMissingModelFileError(err: unknown): boolean {
 }
 
 async function loadPipelineWithFallback(
-  kind: 'embeddings' | 'ner',
+  kind: 'embeddings' | 'ner' | 'zero_shot',
   modelId: string,
 ): Promise<DisposablePipeline> {
   if (activeKind === kind && activeModelId === modelId && activePipeline) {
@@ -104,8 +105,18 @@ async function loadPipelineWithFallback(
   }
   await releasePipeline()
 
-  const task = kind === 'embeddings' ? 'feature-extraction' : 'token-classification'
-  const label = kind === 'embeddings' ? 'embeddings (e5-small)' : 'NER clínico'
+  const task =
+    kind === 'embeddings'
+      ? 'feature-extraction'
+      : kind === 'ner'
+        ? 'token-classification'
+        : 'zero-shot-classification'
+  const label =
+    kind === 'embeddings'
+      ? 'embeddings (e5-small)'
+      : kind === 'ner'
+        ? 'NER clínico'
+        : 'Zero-Shot NLI (mDeBERTa-v3)'
   const preferredDevice = await resolveDevice()
   const devices: ReadonlyArray<'webgpu' | 'wasm'> =
     preferredDevice === 'webgpu' ? ['webgpu', 'wasm'] : ['wasm']
@@ -205,8 +216,46 @@ async function handleMessage(event: MessageEvent<WorkerRequestMessage>): Promise
       }
       postProgress('ner', 'complete', 'Entidades clínicas detectadas.', 1)
       workerScope.postMessage({ id: msg.id, ok: true, type: 'NER_BATCH', entities })
+      return
+    }
+
+    if (msg.type === 'ZERO_SHOT_BATCH') {
+      if (msg.texts.length === 0 || msg.candidateLabels.length === 0) {
+        workerScope.postMessage({ id: msg.id, ok: true, type: 'ZERO_SHOT_BATCH', results: [] })
+        return
+      }
+      const pipe = await loadPipelineWithFallback('zero_shot', msg.modelId)
+      const results: ZeroShotResult[] = []
+      const batchSize = 4
+      for (let i = 0; i < msg.texts.length; i += batchSize) {
+        const chunk = msg.texts.slice(i, i + batchSize)
+        const progressRatio = i / msg.texts.length
+        postProgress(
+          'zero_shot',
+          'inferring',
+          `Clasificando relato (${Math.min(i + batchSize, msg.texts.length)}/${msg.texts.length})…`,
+          progressRatio,
+        )
+        const raw = await pipe(chunk, msg.candidateLabels, {
+          multi_label: msg.multiLabel ?? false,
+          ...(msg.hypothesisTemplate ? { hypothesis_template: msg.hypothesisTemplate } : {}),
+        })
+        const items = Array.isArray(raw) ? raw : [raw]
+        for (const item of items) {
+          const entry = item as Partial<ZeroShotResult>
+          results.push({
+            sequence: typeof entry.sequence === 'string' ? entry.sequence : '',
+            labels: Array.isArray(entry.labels) ? entry.labels : [],
+            scores: Array.isArray(entry.scores) ? entry.scores : [],
+          })
+        }
+      }
+      postProgress('zero_shot', 'complete', 'Clasificación Zero-Shot completada.', 1)
+      workerScope.postMessage({ id: msg.id, ok: true, type: 'ZERO_SHOT_BATCH', results })
+      return
     }
   } catch (err) {
+    await releasePipeline()
     const message = err instanceof Error ? err.message : 'Error ejecutando modelo ONNX local.'
     workerScope.postMessage({ id: msg.id, ok: false, error: message })
   }

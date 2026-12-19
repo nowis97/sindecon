@@ -3,8 +3,10 @@ import {
   createWorkerClinicalMlBackend,
   disposeClinicalMlWorker,
   hasClinicalMlModelsCached,
+  hasZeroShotModelCached,
   clearClinicalMlCache,
   EMBEDDING_MODEL_ID,
+  ZERO_SHOT_MODEL_ID,
 } from './clinicalMlClient'
 import {
   alignNerEntitiesToSentence,
@@ -558,5 +560,240 @@ describe('clinicalMl.worker', () => {
       ok: true,
       type: 'DISPOSE',
     })
+  })
+
+  it('ejecuta ZERO_SHOT_BATCH en lotes de 4 con fallback int8->q8 y normaliza respuesta única o arreglo', async () => {
+    const pipeCalls: Array<{ input: unknown; labels: unknown; options: unknown }> = []
+    const { dispatch, pipelineMock } = await loadWorkerHarness({
+      hasWebGpu: false,
+      hasSuspending: false,
+      pipelineImpl: async (_task, _modelId, opts) => {
+        if (opts.dtype === 'int8') {
+          const err = new Error('Could not locate file: model_int8.onnx')
+          err.name = 'ModelFileNotFoundError'
+          throw err
+        }
+        const pipe = async (input: unknown, labels: unknown, options: unknown) => {
+          pipeCalls.push({ input, labels, options })
+          const chunk = input as string[]
+          if (chunk.length === 1) {
+            return { sequence: chunk[0], labels: ['Fármacos', 'Motivo'], scores: [0.91, 0.09] }
+          }
+          return chunk.map((seq) => ({
+            sequence: seq,
+            labels: ['Motivo', 'Fármacos'],
+            scores: [0.8, 0.2],
+          }))
+        }
+        return Object.assign(pipe, { dispose: vi.fn(async () => {}) })
+      },
+    })
+
+    const emptyMsgs = await dispatch({
+      id: 30,
+      type: 'ZERO_SHOT_BATCH',
+      texts: [],
+      candidateLabels: ['Motivo'],
+      modelId: ZERO_SHOT_MODEL_ID,
+    })
+    expect(emptyMsgs[emptyMsgs.length - 1]).toEqual({
+      id: 30,
+      ok: true,
+      type: 'ZERO_SHOT_BATCH',
+      results: [],
+    })
+    expect(pipelineMock).not.toHaveBeenCalled()
+
+    const msgs = await dispatch({
+      id: 31,
+      type: 'ZERO_SHOT_BATCH',
+      texts: ['uno', 'dos', 'tres', 'cuatro', 'cinco'],
+      candidateLabels: ['Motivo', 'Fármacos'],
+      hypothesisTemplate: 'Esta frase clínica corresponde a {}.',
+      multiLabel: true,
+      modelId: ZERO_SHOT_MODEL_ID,
+    })
+
+    expect(pipelineMock).toHaveBeenNthCalledWith(
+      1,
+      'zero-shot-classification',
+      ZERO_SHOT_MODEL_ID,
+      expect.objectContaining({ device: 'wasm', dtype: 'int8' }),
+    )
+    expect(pipelineMock).toHaveBeenNthCalledWith(
+      2,
+      'zero-shot-classification',
+      ZERO_SHOT_MODEL_ID,
+      expect.objectContaining({ device: 'wasm', dtype: 'q8' }),
+    )
+    expect(pipeCalls).toEqual([
+      {
+        input: ['uno', 'dos', 'tres', 'cuatro'],
+        labels: ['Motivo', 'Fármacos'],
+        options: {
+          multi_label: true,
+          hypothesis_template: 'Esta frase clínica corresponde a {}.',
+        },
+      },
+      {
+        input: ['cinco'],
+        labels: ['Motivo', 'Fármacos'],
+        options: {
+          multi_label: true,
+          hypothesis_template: 'Esta frase clínica corresponde a {}.',
+        },
+      },
+    ])
+
+    const progressMsgs = msgs.filter((m) => m.id === -1 && 'type' in m && m.type === 'PROGRESS')
+    expect(progressMsgs.some((m) => 'progress' in m && m.progress.model === 'zero_shot' && m.progress.stage === 'inferring')).toBe(true)
+    expect(progressMsgs.some((m) => 'progress' in m && m.progress.model === 'zero_shot' && m.progress.stage === 'complete')).toBe(true)
+
+    expect(msgs[msgs.length - 1]).toEqual({
+      id: 31,
+      ok: true,
+      type: 'ZERO_SHOT_BATCH',
+      results: [
+        { sequence: 'uno', labels: ['Motivo', 'Fármacos'], scores: [0.8, 0.2] },
+        { sequence: 'dos', labels: ['Motivo', 'Fármacos'], scores: [0.8, 0.2] },
+        { sequence: 'tres', labels: ['Motivo', 'Fármacos'], scores: [0.8, 0.2] },
+        { sequence: 'cuatro', labels: ['Motivo', 'Fármacos'], scores: [0.8, 0.2] },
+        { sequence: 'cinco', labels: ['Fármacos', 'Motivo'], scores: [0.91, 0.09] },
+      ],
+    })
+  })
+
+  it('libera y descarta el pipeline activo cuando falla la inferencia para recrearlo en el siguiente intento', async () => {
+    const failedDispose = vi.fn(async () => {})
+    let createCount = 0
+
+    const { dispatch, pipelineMock } = await loadWorkerHarness({
+      hasWebGpu: false,
+      hasSuspending: false,
+      pipelineImpl: async () => {
+        createCount += 1
+        if (createCount === 1) {
+          const brokenPipe = async () => {
+            throw new Error('WebGPU device lost')
+          }
+          return Object.assign(brokenPipe, { dispose: failedDispose })
+        }
+        const okPipe = async () => ({
+          tolist: () => [[0.3, 0.7]],
+        })
+        return Object.assign(okPipe, { dispose: vi.fn(async () => {}) })
+      },
+    })
+
+    const failMsgs = await dispatch({
+      id: 40,
+      type: 'EMBED_BATCH',
+      texts: ['Tos'],
+      prefix: 'query: ',
+      modelId: EMBEDDING_MODEL_ID,
+    })
+    expect(failMsgs[failMsgs.length - 1]).toEqual({
+      id: 40,
+      ok: false,
+      error: 'WebGPU device lost',
+    })
+    expect(failedDispose).toHaveBeenCalledTimes(1)
+
+    const retryMsgs = await dispatch({
+      id: 41,
+      type: 'EMBED_BATCH',
+      texts: ['Tos'],
+      prefix: 'query: ',
+      modelId: EMBEDDING_MODEL_ID,
+    })
+    expect(pipelineMock).toHaveBeenCalledTimes(2)
+    expect(retryMsgs[retryMsgs.length - 1]).toEqual({
+      id: 41,
+      ok: true,
+      type: 'EMBED_BATCH',
+      vectors: [[0.3, 0.7]],
+    })
+  })
+})
+
+describe('clinicalMlClient zero-shot support', () => {
+  afterEach(async () => {
+    await disposeClinicalMlWorker()
+    vi.unstubAllGlobals()
+  })
+
+  it('envía ZERO_SHOT_BATCH con ZERO_SHOT_MODEL_ID y devuelve resultados', async () => {
+    let sentPayload: unknown = null
+    const fakeWorker = {
+      onmessage: null as ((ev: MessageEvent) => void) | null,
+      onerror: null as ((ev: ErrorEvent) => void) | null,
+      postMessage(payload: { id: number; type: string }) {
+        sentPayload = payload
+        queueMicrotask(() => {
+          fakeWorker.onmessage?.({
+            data: {
+              id: payload.id,
+              ok: true,
+              type: 'ZERO_SHOT_BATCH',
+              results: [
+                { sequence: 'Toma losartán', labels: ['Fármacos', 'Motivo'], scores: [0.92, 0.08] },
+              ],
+            },
+          } as MessageEvent)
+        })
+      },
+      terminate() {},
+    } as unknown as Worker
+
+    const backend = createWorkerClinicalMlBackend({ workerFactory: () => fakeWorker })
+    const results = await backend.classifyZeroShot!(
+      ['Toma losartán'],
+      ['Fármacos', 'Motivo'],
+      { hypothesisTemplate: 'Esta frase clínica corresponde a {}.', multiLabel: false },
+    )
+
+    expect(results[0].labels[0]).toBe('Fármacos')
+    expect(sentPayload).toMatchObject({
+      type: 'ZERO_SHOT_BATCH',
+      modelId: ZERO_SHOT_MODEL_ID,
+      hypothesisTemplate: 'Esta frase clínica corresponde a {}.',
+      multiLabel: false,
+    })
+    await disposeClinicalMlWorker()
+  })
+
+  it('cubre ZERO_SHOT_MODEL_ID en hasZeroShotModelCached, hasClinicalMlModelsCached y clearClinicalMlCache', async () => {
+    const deleted: string[] = []
+    const zeroShotOnnxUrl = `https://huggingface.co/${ZERO_SHOT_MODEL_ID}/resolve/main/onnx/model_quantized.onnx`
+    const zeroShotConfigUrl = `https://huggingface.co/${ZERO_SHOT_MODEL_ID}/resolve/main/config.json`
+    const embedUrl = `https://huggingface.co/${EMBEDDING_MODEL_ID}/resolve/main/onnx/model_quantized.onnx`
+    const unrelatedUrl = 'https://huggingface.co/otro/modelo/resolve/main/onnx/model.onnx'
+
+    let currentKeys = [zeroShotConfigUrl, unrelatedUrl]
+    const fakeCache = {
+      keys: async () => currentKeys.map((url) => new Request(url)),
+      delete: async (req: Request) => {
+        deleted.push(req.url)
+        return true
+      },
+    }
+    vi.stubGlobal('caches', {
+      has: async () => true,
+      open: async () => fakeCache,
+    })
+
+    expect(await hasZeroShotModelCached()).toBe(false)
+    expect(await hasClinicalMlModelsCached('nowis97/roberta-es-clinical-trials-ner-onnx')).toBe(false)
+
+    currentKeys = [zeroShotOnnxUrl, zeroShotConfigUrl, unrelatedUrl]
+    expect(await hasZeroShotModelCached()).toBe(true)
+    expect(await hasClinicalMlModelsCached('nowis97/roberta-es-clinical-trials-ner-onnx')).toBe(true)
+
+    currentKeys = [zeroShotOnnxUrl, zeroShotConfigUrl, embedUrl, unrelatedUrl]
+    await clearClinicalMlCache('nowis97/roberta-es-clinical-trials-ner-onnx')
+    expect(deleted).toEqual([zeroShotOnnxUrl, zeroShotConfigUrl, embedUrl])
+
+    vi.stubGlobal('caches', undefined)
+    expect(await hasZeroShotModelCached()).toBe(false)
   })
 })

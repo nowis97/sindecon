@@ -287,9 +287,11 @@ export function useGoogleSync(options?: { clinicalOwnerId?: string }) {
       clearIdleTimer()
       setSyncState('syncing')
       setSyncProgress({ phase: 'checking', percent: 5, message: 'Iniciando sincronización…' })
-      const res = await performGoogleDriveSync(activeToken, (p) => setSyncProgress(p), {
-        clinicalOwnerId,
-      })
+      const res = await performGoogleDriveSync(
+        activeToken,
+        (p) => setSyncProgress(p),
+        clinicalOwnerId?.trim() ? { clinicalOwnerId } : undefined,
+      )
       setLastSyncedTime(getLastSyncTime())
       setLastCheckedTime(res.checkedAt ?? getLastCheckTime())
       idleTimerRef.current = setTimeout(() => {

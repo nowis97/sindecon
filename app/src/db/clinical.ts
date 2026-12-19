@@ -250,14 +250,18 @@ export async function createEncounterFromTemplate(
 export async function saveClinicalEncounter(
   encounter: ClinicalEncounterRow,
 ): Promise<ClinicalEncounterRow> {
+  const normalizedOwner = normalizeOwnerId(encounter.owner_id)
   return db.transaction('rw', db.clinical_encounters, async () => {
     const existing = await db.clinical_encounters.get(encounter.id)
     if (existing && existing.deleted_at !== null) {
       return existing
     }
+    if (existing && existing.owner_id !== normalizedOwner) {
+      throw new Error('No tienes permiso para modificar esta atención.')
+    }
     const updated: ClinicalEncounterRow = {
       ...encounter,
-      owner_id: normalizeOwnerId(encounter.owner_id),
+      owner_id: normalizedOwner,
       updated_at: Date.now(),
     }
     await db.clinical_encounters.put(updated)
@@ -267,15 +271,17 @@ export async function saveClinicalEncounter(
 
 export async function softDeleteClinicalEncounter(id: string, ownerId: string): Promise<void> {
   const normalized = normalizeOwnerId(ownerId)
-  const existing = await db.clinical_encounters.get(id)
-  if (!existing || existing.deleted_at !== null) return
-  if (existing.owner_id !== normalized) {
-    throw new Error('No tienes permiso para eliminar esta atención.')
-  }
-  const now = Date.now()
-  await db.clinical_encounters.put({
-    ...existing,
-    deleted_at: now,
-    updated_at: now,
+  await db.transaction('rw', db.clinical_encounters, async () => {
+    const existing = await db.clinical_encounters.get(id)
+    if (!existing || existing.deleted_at !== null) return
+    if (existing.owner_id !== normalized) {
+      throw new Error('No tienes permiso para eliminar esta atención.')
+    }
+    const now = Date.now()
+    await db.clinical_encounters.put({
+      ...existing,
+      deleted_at: now,
+      updated_at: now,
+    })
   })
 }
