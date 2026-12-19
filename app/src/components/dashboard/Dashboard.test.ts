@@ -275,4 +275,36 @@ describe('Dashboard Component Contract', () => {
       }),
     ).toBe(false)
   })
+
+  it('renderiza ModeSwitcher en cabecera y oculta Mazos en modo Laboral manteniendo Fármacos', () => {
+    const html = renderToStaticMarkup(
+      createElement(ClinicalStationHeader, {
+        left: createElement('div', null, 'Laboral'),
+        appMode: 'work',
+        onChangeAppMode: () => {},
+        onOpenDecks: () => {},
+        onOpenPharmaCheck: () => {},
+      }),
+    )
+    expect(html).toContain('data-testid="mode-switch-work"')
+    expect(html).not.toContain('data-testid="header-decks-btn"')
+    expect(html).toContain('data-testid="header-pharma-btn"')
+  })
+
+  it('reenvía appMode y onChangeAppMode a la cabecera compartida', () => {
+    const html = renderToStaticMarkup(
+      createElement(Dashboard, {
+        nodes: [],
+        templates: [],
+        onSelectArticle: () => {},
+        onOpenQuickCapture: () => {},
+        onCreateNode: () => {},
+        onCreateFromTemplate: () => {},
+        appMode: 'study',
+        onChangeAppMode: () => {},
+      }),
+    )
+    expect(html).toContain('data-testid="mode-switch-study"')
+    expect(html).toContain('data-testid="mode-switch-work"')
+  })
 })

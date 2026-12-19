@@ -59,6 +59,7 @@ import {
 import { shouldShowDashboardEmptyRepoState } from '../../domain/search'
 import { ConceptSearchResults } from '../search/ConceptSearchResults'
 import type { Theme } from '../../hooks/useTheme'
+import type { AppMode } from '../../hooks/useAppMode'
 import type { SyncProgress, SyncState } from '../../pwa/syncEngine'
 import {
   ClinicalBottomDock,
@@ -88,6 +89,8 @@ export interface DashboardProps {
   onOpenPharmaCheck?: () => void
   onOpenAiSettings?: () => void
   // Extensiones de estación clínica completa
+  appMode?: AppMode
+  onChangeAppMode?: (mode: AppMode) => void
   userName?: string
   theme?: Theme
   onToggleTheme?: () => void
@@ -166,6 +169,8 @@ export function Dashboard({
   onOpenDecks,
   onOpenPharmaCheck,
   onOpenAiSettings,
+  appMode,
+  onChangeAppMode,
   userName = 'Médico de Guardia',
   theme = 'light',
   onToggleTheme,
@@ -464,6 +469,8 @@ export function Dashboard({
           ariaLabel="Cabecera de estación clínica"
           theme={theme}
           userName={userName}
+          appMode={appMode}
+          onChangeAppMode={onChangeAppMode}
           canInstallPwa={canInstallPwa}
           onInstallPwa={onInstallPwa}
           onToggleTheme={onToggleTheme}

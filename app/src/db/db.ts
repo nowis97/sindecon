@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import type { CombinationProduct, DrugEntry } from '../domain/pharma'
+import type { ClinicalEncounterRow, ClinicalTemplateRow } from '../domain/clinical/types'
 
 // Modelo según design.md D4.
 // Ojo: `parent_id` usa null para raíces. IndexedDB NO indexa null,
@@ -200,6 +201,8 @@ export class KbDatabase extends Dexie {
   search_chunks!: Table<SearchChunkRow, string>
   pharma_drugs!: Table<DrugEntry, string>
   pharma_combinations!: Table<CombinationProduct, string>
+  clinical_templates!: Table<ClinicalTemplateRow, string>
+  clinical_encounters!: Table<ClinicalEncounterRow, string>
 
   constructor(name = 'cuaderno-medico') {
     super(name)
@@ -229,6 +232,10 @@ export class KbDatabase extends Dexie {
     this.version(7).stores({
       pharma_drugs: 'id, inn, *atcCodes',
       pharma_combinations: 'id, displayName',
+    })
+    this.version(8).stores({
+      clinical_templates: 'id, owner_id, encounter_type, updated_at',
+      clinical_encounters: 'id, owner_id, template_id, status, updated_at',
     })
   }
 }

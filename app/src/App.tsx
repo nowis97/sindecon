@@ -9,6 +9,7 @@ import {
 import { useBacklinks } from './hooks/useBacklinks'
 import type { SearchNavigationTarget } from './hooks/useSearch'
 import { useTheme } from './hooks/useTheme'
+import { useAppMode } from './hooks/useAppMode'
 import { useFavorites } from './hooks/useFavorites'
 import { useAuth } from './hooks/useAuth'
 import { LoginView } from './components/auth/LoginView'
@@ -63,6 +64,8 @@ import { BulkExportPdfModal, type BulkExportPdfOptions } from './components/port
 import { UpdateToast } from './components/pwa/UpdateToast'
 import { CommandPalette } from './components/search/CommandPalette'
 import { Dashboard } from './components/dashboard/Dashboard'
+import { ClinicalWorkstation } from './components/clinical/ClinicalWorkstation'
+import { MedicalErrorBoundary } from './components/common/MedicalErrorBoundary'
 import {
   PromptDialog,
   ConfirmDialog,
@@ -88,6 +91,8 @@ import {
   fillTitlePlaceholder,
   seedTemplatesIfNeeded,
 } from './db/templates'
+import { seedClinicalTemplatesIfNeeded } from './db/clinical'
+import { resolveClinicalOwnerId } from './domain/clinical/types'
 import {
   preloadMermaidInArticles,
   waitForPrintReady,
@@ -133,21 +138,8 @@ function App() {
   const templates = useTemplates()
   const { theme, toggleTheme } = useTheme()
   const { favoriteIds, isFavorite, toggleFavorite } = useFavorites()
-  const {
-    isConnected: isGoogleConnected,
-    isSessionExpired: isGoogleSessionExpired,
-    hasPendingChanges: googleHasPendingChanges,
-    syncState: googleSyncState,
-    syncProgress: googleSyncProgress,
-    lastSyncedAt: googleLastSyncedAt,
-    lastCheckedAt: googleLastCheckedAt,
-    errorMessage: googleErrorMessage,
-    userEmail: googleUserEmail,
-    connectWithToken: connectGoogleToken,
-    disconnect: disconnectGoogle,
-    triggerSync: triggerGoogleSync,
-    initiateOAuthLogin: initiateGoogleOAuth,
-  } = useGoogleSync()
+  const { mode: appMode, setMode: setAppMode } = useAppMode()
+  const [activeEncounterId, setActiveEncounterId] = useState<string | null>(null)
   const {
     user,
     isAuthenticated,
@@ -170,6 +162,32 @@ function App() {
     resetLocalTerminalSecurity,
     logout,
   } = useAuth()
+  const clinicalOwnerId = useMemo(
+    () => resolveClinicalOwnerId(user, securityProfile),
+    [user, securityProfile],
+  )
+  const prevClinicalOwnerIdRef = useRef(clinicalOwnerId)
+  useEffect(() => {
+    if (prevClinicalOwnerIdRef.current !== clinicalOwnerId) {
+      prevClinicalOwnerIdRef.current = clinicalOwnerId
+      setActiveEncounterId(null)
+    }
+  }, [clinicalOwnerId])
+  const {
+    isConnected: isGoogleConnected,
+    isSessionExpired: isGoogleSessionExpired,
+    hasPendingChanges: googleHasPendingChanges,
+    syncState: googleSyncState,
+    syncProgress: googleSyncProgress,
+    lastSyncedAt: googleLastSyncedAt,
+    lastCheckedAt: googleLastCheckedAt,
+    errorMessage: googleErrorMessage,
+    userEmail: googleUserEmail,
+    connectWithToken: connectGoogleToken,
+    disconnect: disconnectGoogle,
+    triggerSync: triggerGoogleSync,
+    initiateOAuthLogin: initiateGoogleOAuth,
+  } = useGoogleSync({ clinicalOwnerId })
   const { ownerEmail, ownerName, ownerAvatarUrl } = securityProfile
   const calendar = useGoogleCalendar({ fallbackEmail: ownerEmail })
   const {
@@ -371,6 +389,7 @@ function App() {
     void (async () => {
       await ensurePersistentStorage()
       await seedTemplatesIfNeeded()
+      await seedClinicalTemplatesIfNeeded()
       await ensureInboxFolder()
       await deduplicateSystemNodes()
       try {
@@ -772,6 +791,7 @@ function App() {
   }, [selectedId])
 
   const navigateToNode = (id: string | null, target?: SearchNavigationTarget) => {
+    setAppMode('study')
     setSelectedId(id)
     if (id && target) {
       setPendingSearchTarget({
@@ -1126,6 +1146,7 @@ function App() {
   }, [logout])
 
   const handleResetTerminal = useCallback(async () => {
+    setActiveEncounterId(null)
     setGoogleLoginError(null)
     setIsSecurityModalOpen(false)
     setIsCalendarModalOpen(false)
@@ -1229,8 +1250,46 @@ function App() {
   return (
     <div className="app-container">
       <div className="layout desktop-sidebar-collapsed">
-        <main className={`content ${isPdfArticle ? 'content-pdf-active' : 'content-dashboard-home'}`}>
-          {selected ? (
+        <main className={`content ${appMode !== 'work' && isPdfArticle ? 'content-pdf-active' : 'content-dashboard-home'}`}>
+          {appMode === 'work' ? (
+            <div
+              className="clinical-home min-h-dvh w-full font-sans antialiased transition-colors duration-150"
+              data-home-theme={theme}
+            >
+              <MedicalErrorBoundary>
+                <ClinicalWorkstation
+                  key={clinicalOwnerId}
+                  ownerId={clinicalOwnerId}
+                  activeEncounterId={activeEncounterId}
+                  onChangeActiveEncounterId={setActiveEncounterId}
+                  appMode={appMode}
+                  onChangeAppMode={setAppMode}
+                  userName={user?.name}
+                  theme={theme}
+                  onToggleTheme={toggleTheme}
+                  onOpenPharmaCheck={() => setIsPharmaModalOpen(true)}
+                  onOpenSecuritySettings={() => setIsSecurityModalOpen(true)}
+                  onLockTerminal={handleLockTerminal}
+                  canInstallPwa={canInstallPwa}
+                  onInstallPwa={triggerInstallPwa}
+                  isGoogleConnected={isGoogleConnected}
+                  isGoogleSessionExpired={isGoogleSessionExpired}
+                  googleHasPendingChanges={googleHasPendingChanges}
+                  googleSyncState={googleSyncState}
+                  googleSyncProgress={googleSyncProgress}
+                  googleLastSyncedAt={googleLastSyncedAt}
+                  onOpenGoogleDriveSync={() => setIsGoogleModalOpen(true)}
+                  onOpenCalendar={handleOpenCalendar}
+                  calendarEnabled={isCalendarEnabled}
+                  calendarOnline={isCalendarOnline}
+                  calendarPendingCount={calendarPendingCount}
+                  calendarSessionExpired={isCalendarSessionExpired}
+                  calendarNeedsConsent={needsCalendarConsent}
+                  onNotify={(msg) => setToastMessage(msg)}
+                />
+              </MedicalErrorBoundary>
+            </div>
+          ) : selected ? (
             <div className={selected.kind === 'folder' ? 'folder-main-view-wrapper' : `article-container ${isPdfArticle ? 'article-container-pdf' : ''}`}>
               {selected.kind === 'folder' ? (
                 <FolderExplorerView
@@ -1274,6 +1333,9 @@ function App() {
                   onCreateFromTemplate={(tplTitle, folderId) => handleOpenTemplatePrompt(tplTitle, folderId)}
                   onOpenStudy={(folderArticleIds) => void handleStartGeneralStudy(folderArticleIds)}
                   dueFlashcardsCount={dueFlashcardsCount}
+                  appMode={appMode}
+                  onChangeAppMode={setAppMode}
+                  onOpenPharmaCheck={() => setIsPharmaModalOpen(true)}
                   userName={user?.name}
                   theme={theme}
                   onToggleTheme={toggleTheme}
@@ -1372,6 +1434,8 @@ function App() {
               onOpenDecks={() => setIsDecksModalOpen(true)}
               onOpenPharmaCheck={() => setIsPharmaModalOpen(true)}
               onOpenAiSettings={() => setIsAiSettingsOpen(true)}
+              appMode={appMode}
+              onChangeAppMode={setAppMode}
               userName={user?.name}
               theme={theme}
               onToggleTheme={toggleTheme}
@@ -1443,7 +1507,9 @@ function App() {
         initialQuery={commandPaletteInitial.query}
         initialSpecialtyId={commandPaletteInitial.specialtyId}
         onSelectArticle={selectArticle}
-        onOpenCreatePrompt={(kind) => handleOpenCreatePrompt(kind)}
+        onOpenCreatePrompt={(kind) =>
+          handleOpenCreatePrompt(kind, appMode === 'work' ? null : targetFolderId)
+        }
         onOpenQuickCapture={() => setIsQuickCaptureOpen(true)}
         onOpenSmartImport={() => handleOpenSmartImport()}
         onOpenPharmaCheck={() => setIsPharmaModalOpen(true)}
@@ -1460,13 +1526,15 @@ function App() {
           setSmartImportFolderId(null)
         }}
         currentArticle={
-          smartImportFolderId !== null
+          appMode === 'work' || smartImportFolderId !== null
             ? null
             : selected?.kind === 'article'
               ? { id: selected.id, title: selected.title, body: currentBody }
               : null
         }
-        currentFolderId={smartImportFolderId ?? targetFolderId}
+        currentFolderId={
+          smartImportFolderId ?? (appMode === 'work' ? null : targetFolderId)
+        }
         nodes={nodes}
         onAppendToCurrentArticle={handleAppendToCurrentArticle}
         onReplaceCurrentArticle={handleReplaceCurrentArticle}

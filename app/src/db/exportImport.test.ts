@@ -5,6 +5,12 @@ import { createNode, deleteNodeCascade } from './nodes'
 import { saveArticle } from './articles'
 import { buildExportZip, importFromZip, EXPORT_FORMAT_VERSION } from './exportImport'
 import { listChildren } from './nodes'
+import {
+  seedClinicalTemplatesIfNeeded,
+  createClinicalTemplate,
+  createEncounterFromTemplate,
+  softDeleteClinicalTemplate,
+} from './clinical'
 
 async function clearDb() {
   await Promise.all([
@@ -296,6 +302,128 @@ describe('export/import portable', () => {
 
     const importedChunks = await db.search_chunks.where('node_id').equals(fa.id).toArray()
     expect(importedChunks.length).toBeGreaterThan(0)
+  })
+})
+
+describe('clinical templates & encounters ZIP portability', () => {
+  it('exporta solo plantillas no-sistema y atenciones filtrando por clinicalOwnerId, e ignora corruptos al importar', async () => {
+    await db.clinical_templates.clear()
+    await db.clinical_encounters.clear()
+    await seedClinicalTemplatesIfNeeded()
+
+    const tplA = await createClinicalTemplate('a@cl.cl', {
+      title: 'Tpl A',
+      encounter_type: 'acute',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+    })
+    const tplB = await createClinicalTemplate('b@cl.cl', {
+      title: 'Tpl B',
+      encounter_type: 'chronic',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+    })
+    const encA = await createEncounterFromTemplate(tplA, 'a@cl.cl')
+    await createEncounterFromTemplate(tplB, 'b@cl.cl')
+
+    const zip = await buildExportZip({ clinicalOwnerId: 'a@cl.cl' })
+    const rawTpls = JSON.parse(await zip.file('_clinical_templates.json')!.async('string'))
+    const rawEncs = JSON.parse(await zip.file('_clinical_encounters.json')!.async('string'))
+    expect(rawTpls.map((t: { id: string }) => t.id)).toEqual([tplA.id])
+    expect(rawEncs.map((e: { id: string }) => e.id)).toEqual([encA.id])
+
+    // Inyectar entrada corrupta + simular pérdida local y reimportar
+    rawTpls.push({ broken: true })
+    zip.file('_clinical_templates.json', JSON.stringify(rawTpls))
+    await db.clinical_templates.clear()
+    await db.clinical_encounters.clear()
+    await seedClinicalTemplatesIfNeeded()
+
+    const blob = await zip.generateAsync({ type: 'blob' })
+    await importFromZip(blob)
+
+    expect((await db.clinical_templates.get(tplA.id))?.title).toBe('Tpl A')
+    expect((await db.clinical_encounters.get(encA.id))?.owner_id).toBe('a@cl.cl')
+    expect(await db.clinical_templates.get('sys-clin-tpl-acute')).toBeDefined()
+  })
+
+  it('omite archivos clínicos cuando no hay registros propios y sigue importando ZIP antiguos', async () => {
+    await db.clinical_templates.clear()
+    await db.clinical_encounters.clear()
+    await seedClinicalTemplatesIfNeeded()
+
+    const zip = await buildExportZip()
+    expect(zip.file('_clinical_templates.json')).toBeNull()
+    expect(zip.file('_clinical_encounters.json')).toBeNull()
+
+    await expect(importFromZip(await zip.generateAsync({ type: 'blob' }))).resolves.toBeDefined()
+  })
+
+  it('protege plantillas de sistema, normaliza clinicalOwnerId y propaga tombstones al importar', async () => {
+    await db.clinical_templates.clear()
+    await db.clinical_encounters.clear()
+    await seedClinicalTemplatesIfNeeded()
+
+    const tplA = await createClinicalTemplate('a@cl.cl', {
+      title: 'Tpl A',
+      encounter_type: 'acute',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+    })
+    const aliveBuf = await (await buildExportZip({ clinicalOwnerId: '  A@CL.CL  ' })).generateAsync({
+      type: 'nodebuffer',
+    })
+
+    await new Promise((r) => setTimeout(r, 5))
+    await softDeleteClinicalTemplate(tplA.id, 'a@cl.cl')
+    const deletedZip = await buildExportZip({ clinicalOwnerId: 'a@cl.cl' })
+    const rawDeleted = JSON.parse(await deletedZip.file('_clinical_templates.json')!.async('string'))
+    // Inyecta intento de sobrescribir una plantilla maestra y de forjar owner_id: 'system'
+    rawDeleted.push(
+      {
+        ...rawDeleted[0],
+        id: 'sys-clin-tpl-acute',
+        owner_id: 'a@cl.cl',
+        is_system: false,
+        title: 'Sobrescrita',
+        updated_at: Date.now() + 999999,
+        deleted_at: null,
+      },
+      {
+        ...rawDeleted[0],
+        id: 'forged-sys-owner',
+        owner_id: 'system',
+        is_system: false,
+        title: 'Forjada',
+        updated_at: Date.now() + 999999,
+        deleted_at: null,
+      },
+    )
+    deletedZip.file('_clinical_templates.json', JSON.stringify(rawDeleted))
+    const deletedBuf = await deletedZip.generateAsync({ type: 'nodebuffer' })
+
+    await db.clinical_templates.clear()
+    await seedClinicalTemplatesIfNeeded()
+    await importFromZip(aliveBuf)
+    expect((await db.clinical_templates.get(tplA.id))?.deleted_at).toBeNull()
+
+    await importFromZip(deletedBuf)
+    expect((await db.clinical_templates.get(tplA.id))?.deleted_at).not.toBeNull()
+    expect((await db.clinical_templates.get('sys-clin-tpl-acute'))?.is_system).toBe(true)
+    expect((await db.clinical_templates.get('sys-clin-tpl-acute'))?.title).not.toBe('Sobrescrita')
+    expect(await db.clinical_templates.get('forged-sys-owner')).toBeUndefined()
   })
 })
 

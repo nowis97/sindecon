@@ -195,7 +195,8 @@ export async function syncWithAutoRefresh(deps: {
   }
 }
 
-export function useGoogleSync() {
+export function useGoogleSync(options?: { clinicalOwnerId?: string }) {
+  const clinicalOwnerId = options?.clinicalOwnerId
   const [token, setToken] = useState<string | null>(() => getStoredToken())
   const [userEmail, setUserEmail] = useState<string | null>(() => getStoredEmail())
   const [serverSessionExpired, setServerSessionExpired] = useState(false)
@@ -232,7 +233,8 @@ export function useGoogleSync() {
 
   const [syncEnabled, setSyncEnabled] = useState<boolean>(() => isGoogleSyncEnabled())
   const isConnected = syncEnabled
-  const localMaxTimestamp = useLiveQuery(() => getLocalMaxTimestamp(), [], 0) ?? 0
+  const localMaxTimestamp =
+    useLiveQuery(() => getLocalMaxTimestamp({ clinicalOwnerId }), [clinicalOwnerId], 0) ?? 0
   const hasPendingChanges = computeHasPendingChanges({
     isConnected,
     localMaxTimestamp,
@@ -285,7 +287,9 @@ export function useGoogleSync() {
       clearIdleTimer()
       setSyncState('syncing')
       setSyncProgress({ phase: 'checking', percent: 5, message: 'Iniciando sincronización…' })
-      const res = await performGoogleDriveSync(activeToken, (p) => setSyncProgress(p))
+      const res = await performGoogleDriveSync(activeToken, (p) => setSyncProgress(p), {
+        clinicalOwnerId,
+      })
       setLastSyncedTime(getLastSyncTime())
       setLastCheckedTime(res.checkedAt ?? getLastCheckTime())
       idleTimerRef.current = setTimeout(() => {
@@ -295,7 +299,7 @@ export function useGoogleSync() {
       }, 500)
       return res
     },
-    [clearIdleTimer],
+    [clearIdleTimer, clinicalOwnerId],
   )
 
   const trackSyncJob = useCallback(async (task: () => Promise<void>) => {

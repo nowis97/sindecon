@@ -56,6 +56,7 @@ import {
 } from '../../utils/clinicalMarks'
 import { downloadMarkdownFile } from '../../utils/exportMarkdown'
 import type { Theme } from '../../hooks/useTheme'
+import type { AppMode } from '../../hooks/useAppMode'
 import type { SyncProgress, SyncState } from '../../pwa/syncEngine'
 
 export type { ClinicalMark }
@@ -97,6 +98,9 @@ export interface FolderExplorerViewProps {
   onCreateFromTemplate?: (templateTitle: string, parentId: string | null) => void
   onOpenStudy?: (folderArticleIds?: string[]) => void
   dueFlashcardsCount?: number
+  appMode?: AppMode
+  onChangeAppMode?: (mode: AppMode) => void
+  onOpenPharmaCheck?: () => void
   userName?: string
   theme?: Theme
   onToggleTheme?: () => void
@@ -162,6 +166,9 @@ export function FolderExplorerView({
   onCreateFromTemplate,
   onOpenStudy,
   dueFlashcardsCount = 0,
+  appMode,
+  onChangeAppMode,
+  onOpenPharmaCheck,
   userName = 'Médico de Guardia',
   theme = 'light',
   onToggleTheme,
@@ -603,6 +610,9 @@ export function FolderExplorerView({
             ariaLabel={`Cabecera de carpeta ${folderNode.title}`}
             theme={theme}
             userName={userName}
+            appMode={appMode}
+            onChangeAppMode={onChangeAppMode}
+            onOpenPharmaCheck={onOpenPharmaCheck}
             canInstallPwa={canInstallPwa}
             onInstallPwa={onInstallPwa}
             onToggleTheme={onToggleTheme}

@@ -10,6 +10,9 @@ import {
   performGoogleDriveSync,
 } from './syncEngine'
 import { db } from '../db/db'
+import { SYSTEM_CLINICAL_TEMPLATES } from '../domain/clinical/presets'
+import JSZip from 'jszip'
+import { buildExportZip } from '../db/exportImport'
 import * as gdrive from './googleDrive'
 
 // Mock de localStorage para el entorno de test node
@@ -499,5 +502,130 @@ describe('syncEngine (Google Drive Local-First Sync)', () => {
       expect(fetchSpy).toHaveBeenCalledTimes(4)
       fetchSpy.mockRestore()
     })
+  })
+})
+
+describe('getLocalMaxTimestamp clinical awareness', () => {
+  beforeEach(async () => {
+    localStorageMock.clear()
+    await db.nodes.clear()
+    await db.articles.clear()
+    await db.assets.clear()
+    await db.flashcards.clear()
+    await db.clinical_templates.clear()
+    await db.clinical_encounters.clear()
+    vi.clearAllMocks()
+  })
+
+  it('ignora plantillas is_system y filtra por clinicalOwnerId cuando se provee', async () => {
+    await db.nodes.clear()
+    await db.flashcards.clear()
+    await db.clinical_templates.clear()
+    await db.clinical_encounters.clear()
+    await db.clinical_templates.put({
+      ...SYSTEM_CLINICAL_TEMPLATES[0],
+      updated_at: 999999,
+    })
+    expect(await getLocalMaxTimestamp({ clinicalOwnerId: 'a@cl.cl' })).toBe(0)
+
+    await db.clinical_templates.put({
+      ...SYSTEM_CLINICAL_TEMPLATES[0],
+      id: 'user-a',
+      owner_id: 'a@cl.cl',
+      is_system: false,
+      updated_at: 5000,
+    })
+    await db.clinical_templates.put({
+      ...SYSTEM_CLINICAL_TEMPLATES[0],
+      id: 'user-b',
+      owner_id: 'b@cl.cl',
+      is_system: false,
+      updated_at: 8000,
+    })
+    expect(await getLocalMaxTimestamp({ clinicalOwnerId: 'a@cl.cl' })).toBe(5000)
+    expect(await getLocalMaxTimestamp()).toBe(8000)
+  })
+
+  it('performGoogleDriveSync propaga clinicalOwnerId a las subidas inicial, merge y actualización', async () => {
+    await db.clinical_templates.put({
+      ...SYSTEM_CLINICAL_TEMPLATES[0],
+      id: 'tpl-a',
+      owner_id: 'a@cl.cl',
+      is_system: false,
+      updated_at: 5000,
+    })
+    await db.clinical_templates.put({
+      ...SYSTEM_CLINICAL_TEMPLATES[0],
+      id: 'tpl-b',
+      owner_id: 'b@cl.cl',
+      is_system: false,
+      updated_at: 9000,
+    })
+
+    const uploadedZipBlobs: Blob[] = []
+    vi.mocked(gdrive.uploadAppDataFile).mockImplementation(
+      async (_token, name, _mime, content) => {
+        if (name === 'cuaderno-backup.zip' && content instanceof Blob) {
+          uploadedZipBlobs.push(content)
+        }
+        return { id: `id-${name}`, name, mimeType: 'application/octet-stream' }
+      },
+    )
+
+    // 1) Subida inicial: solo exporta tpl-a, ignora tpl-b
+    vi.mocked(gdrive.getAppDataFileByName).mockResolvedValue(null)
+    const initRes = await performGoogleDriveSync('mock-token', undefined, {
+      clinicalOwnerId: 'a@cl.cl',
+    })
+    expect(initRes.action).toBe('uploaded')
+    const initZip = await JSZip.loadAsync(await uploadedZipBlobs.at(-1)!.arrayBuffer())
+    const initTpls = JSON.parse(await initZip.file('_clinical_templates.json')!.async('string'))
+    expect(initTpls.map((t: { id: string }) => t.id)).toEqual(['tpl-a'])
+
+    // 2) Solo cambió tpl-b (otra cuenta) -> debe estar up-to-date
+    const syncedAt = getLastSyncTime()
+    await db.clinical_templates.update('tpl-b', { updated_at: syncedAt + 5000 })
+    vi.mocked(gdrive.getAppDataFileByName).mockImplementation(async (_t, name) => ({
+      id: `id-${name}`,
+      name,
+      mimeType: name.endsWith('.json') ? 'application/json' : 'application/zip',
+    }))
+    vi.mocked(gdrive.downloadAppDataFile).mockResolvedValue(
+      new Blob([JSON.stringify({ version: 1, timestamp: syncedAt, deviceId: 'other', nodeCount: 0, updatedAtIso: '' })]),
+    )
+    const idleRes = await performGoogleDriveSync('mock-token', undefined, {
+      clinicalOwnerId: 'a@cl.cl',
+    })
+    expect(idleRes.action).toBe('up-to-date')
+
+    // 3) Cambio concurrente (remoto más nuevo + tpl-a más nueva) -> merge solo exporta tpl-a
+    const remoteZipBlob = await (await buildExportZip()).generateAsync({ type: 'blob' })
+    await db.clinical_templates.update('tpl-a', { updated_at: syncedAt + 2000 })
+    vi.mocked(gdrive.downloadAppDataFile)
+      .mockResolvedValueOnce(
+        new Blob([JSON.stringify({ version: 1, timestamp: syncedAt + 1000, deviceId: 'other', nodeCount: 0, updatedAtIso: '' })]),
+      )
+      .mockResolvedValueOnce(remoteZipBlob)
+    const mergeRes = await performGoogleDriveSync('mock-token', undefined, {
+      clinicalOwnerId: 'a@cl.cl',
+    })
+    expect(mergeRes.action).toBe('merged')
+    const mergedZip = await JSZip.loadAsync(await uploadedZipBlobs.at(-1)!.arrayBuffer())
+    const mergedTpls = JSON.parse(await mergedZip.file('_clinical_templates.json')!.async('string'))
+    expect(mergedTpls.map((t: { id: string }) => t.id)).toEqual(['tpl-a'])
+
+    // 4) Solo local tpl-a más nueva -> upload solo exporta tpl-a
+    const afterMerge = getLastSyncTime()
+    await db.clinical_templates.update('tpl-a', { updated_at: afterMerge + 3000 })
+    vi.mocked(gdrive.downloadAppDataFile).mockResolvedValue(
+      new Blob([JSON.stringify({ version: 1, timestamp: afterMerge, deviceId: 'other', nodeCount: 0, updatedAtIso: '' })]),
+    )
+    const upRes = await performGoogleDriveSync('mock-token', undefined, {
+      clinicalOwnerId: 'a@cl.cl',
+    })
+    expect(upRes.action).toBe('uploaded')
+    const upZip = await JSZip.loadAsync(await uploadedZipBlobs.at(-1)!.arrayBuffer())
+    const upTpls = JSON.parse(await upZip.file('_clinical_templates.json')!.async('string'))
+    expect(upTpls.map((t: { id: string }) => t.id)).toEqual(['tpl-a'])
   })
 })
