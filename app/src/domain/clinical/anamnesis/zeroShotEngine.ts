@@ -33,8 +33,9 @@ export function buildUniqueZeroShotLabels(sections: readonly AnamnesisSectionDef
     const base = sec.label.trim()
     const isDuplicate = (counts.get(base.toLowerCase()) ?? 0) > 1
     let candidate = isDuplicate && sec.hint?.trim() ? `${base} (${sec.hint.trim()})` : base
-    if (used.has(candidate.toLowerCase())) {
-      candidate = `${base} #${idx + 1}`
+    let suffix = idx + 1
+    while (used.has(candidate.toLowerCase())) {
+      candidate = `${base} #${suffix++}`
     }
     used.add(candidate.toLowerCase())
     labels.push(candidate)

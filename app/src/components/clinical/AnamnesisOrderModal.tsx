@@ -32,6 +32,11 @@ import {
 import { orderAnamnesisWithE5Small } from '../../domain/clinical/anamnesis/e5SmallEngine'
 import { orderAnamnesisWithRules } from '../../domain/clinical/anamnesis/rulesEngine'
 import { segmentClinicalAnamnesis } from '../../domain/clinical/anamnesis/segmenter'
+import {
+  buildAnamnesisProposals,
+  buildInitialAnamnesisModes,
+  moveAnamnesisFragment,
+} from '../../domain/clinical/anamnesis/proposalHelpers'
 import type {
   AnamnesisApplyMode,
   AnamnesisEngineId,
@@ -90,125 +95,6 @@ const APPLY_MODE_LABELS: Record<AnamnesisApplyMode, string> = {
   skip: 'No modificar',
   add: 'Agregar al final',
   replace: 'Reemplazar',
-}
-
-function defaultModeForProposed(
-  proposedText: string,
-  existingText: string | undefined,
-): AnamnesisApplyMode {
-  if (!proposedText.trim()) return 'skip'
-  return existingText?.trim() ? 'add' : 'replace'
-}
-
-export function buildInitialAnamnesisModes(
-  sections: readonly AnamnesisSectionDef[],
-  currentData: Record<string, string>,
-  result: AnamnesisOrderingResult,
-): Record<string, AnamnesisApplyMode> {
-  const modes: Record<string, AnamnesisApplyMode> = {}
-  for (const sec of sections) {
-    const proposed =
-      result.engine === 'webllm'
-        ? (result.draftBySection?.[sec.key] ?? '')
-        : result.segments
-            .filter((s) => s.sectionKey === sec.key)
-            .map((s) => s.text)
-            .join('\n')
-    modes[sec.key] = defaultModeForProposed(proposed, currentData[sec.key])
-  }
-  return modes
-}
-
-export function moveAnamnesisFragment(
-  state: {
-    result: AnamnesisOrderingResult
-    webLlmDrafts: Record<string, string>
-    modes: Record<string, AnamnesisApplyMode>
-  },
-  segmentId: string,
-  targetKey: string,
-  currentData: Record<string, string>,
-): {
-  result: AnamnesisOrderingResult
-  webLlmDrafts: Record<string, string>
-  modes: Record<string, AnamnesisApplyMode>
-} {
-  const target = targetKey.trim()
-  const segment = state.result.segments.find((s) => s.id === segmentId)
-  if (!segment) return state
-
-  const nextModes = { ...state.modes }
-  const activateTargetMode = (key: string) => {
-    if (!nextModes[key] || nextModes[key] === 'skip') {
-      nextModes[key] = currentData[key]?.trim() ? 'add' : 'replace'
-    }
-  }
-
-  if (state.result.engine === 'webllm' && target) {
-    const prevDraft = (state.webLlmDrafts[target] ?? '').trim()
-    const appended = segment.text.trim()
-    const nextDraft = prevDraft ? `${prevDraft}\n${appended}` : appended
-    activateTargetMode(target)
-    return {
-      result: {
-        ...state.result,
-        segments: state.result.segments.filter((s) => s.id !== segmentId),
-      },
-      webLlmDrafts: {
-        ...state.webLlmDrafts,
-        [target]: nextDraft,
-      },
-      modes: nextModes,
-    }
-  }
-
-  const nextSectionKey = target || null
-  const nextSegments = state.result.segments.map((s) =>
-    s.id === segmentId ? { ...s, sectionKey: nextSectionKey } : s,
-  )
-  if (
-    segment.sectionKey &&
-    segment.sectionKey !== nextSectionKey &&
-    nextModes[segment.sectionKey] !== 'skip' &&
-    !nextSegments.some((s) => s.sectionKey === segment.sectionKey)
-  ) {
-    nextModes[segment.sectionKey] = 'skip'
-  }
-  if (nextSectionKey) {
-    activateTargetMode(nextSectionKey)
-  }
-
-  return {
-    result: {
-      ...state.result,
-      segments: nextSegments,
-    },
-    webLlmDrafts: state.webLlmDrafts,
-    modes: nextModes,
-  }
-}
-
-export function buildAnamnesisProposals(
-  sections: readonly AnamnesisSectionDef[],
-  result: AnamnesisOrderingResult,
-  webLlmDrafts: Record<string, string>,
-  modes: Record<string, AnamnesisApplyMode>,
-): AnamnesisSectionProposal[] {
-  return sections.map((sec) => {
-    const text =
-      result.engine === 'webllm'
-        ? (webLlmDrafts[sec.key] ?? '').trim()
-        : result.segments
-            .filter((s) => s.sectionKey === sec.key)
-            .map((s) => s.text)
-            .join('\n')
-            .trim()
-    return {
-      sectionKey: sec.key,
-      text,
-      mode: modes[sec.key] ?? 'skip',
-    }
-  })
 }
 
 export function AnamnesisOrderModal(props: AnamnesisOrderModalProps) {
@@ -339,6 +225,7 @@ function AnamnesisOrderModalContent({
 
     try {
       let nextResult: AnamnesisOrderingResult
+      let ranWorkerModel = false
 
       if (engine === 'rules') {
         const { segments, warnings } = segmentClinicalAnamnesis(rawText, {
@@ -351,6 +238,7 @@ function AnamnesisOrderModalContent({
         }
       } else if (engine === 'e5_small') {
         const { segments, warnings } = segmentClinicalAnamnesis(rawText)
+        ranWorkerModel = segments.length > 0 && sections.length > 0
         const backend = createWorkerClinicalMlBackend({
           onProgress: (p) => {
             if (!isStale()) {
@@ -370,6 +258,7 @@ function AnamnesisOrderModalContent({
         }
       } else if (engine === 'zero_shot_nli') {
         const { segments, warnings } = segmentClinicalAnamnesis(rawText)
+        ranWorkerModel = segments.length > 0 && sections.length > 0
         const backend = createWorkerClinicalMlBackend({
           onProgress: (p) => {
             if (!isStale()) {
@@ -429,8 +318,8 @@ function AnamnesisOrderModalContent({
       setWebLlmDrafts(nextDrafts)
       setModes(buildInitialAnamnesisModes(sections, currentData, nextResult))
 
-      if (engine === 'e5_small') setEmbedCached(true)
-      if (engine === 'zero_shot_nli') setZeroShotCached(true)
+      if (engine === 'e5_small' && ranWorkerModel) setEmbedCached(true)
+      if (engine === 'zero_shot_nli' && ranWorkerModel) setZeroShotCached(true)
       if (engine === 'webllm') setWebLlmCached(true)
     } catch (err) {
       if (isStale()) return
@@ -627,7 +516,14 @@ function AnamnesisOrderModalContent({
                 {Math.round(Math.max(0, Math.min(1, progress.progress)) * 100)}%
               </span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ch-bg-secondary)]">
+            <div
+              role="progressbar"
+              aria-label={progress.text}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(Math.max(0, Math.min(1, progress.progress)) * 100)}
+              className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ch-bg-secondary)]"
+            >
               <div
                 className="h-full bg-[var(--ch-accent-solid)] transition-all"
                 style={{
@@ -661,6 +557,14 @@ function AnamnesisOrderModalContent({
         {/* Preview */}
         {result && (
           <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ch-text-muted)]">
+              <span>
+                Vista previa generada con{' '}
+                <strong className="text-[var(--ch-text-primary)]">
+                  {ENGINE_OPTIONS.find((opt) => opt.id === result.engine)?.title ?? result.engine}
+                </strong>
+              </span>
+            </div>
             {result.warnings.length > 0 && (
               <div className="flex flex-col gap-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
                 {result.warnings.map((warning, idx) => (

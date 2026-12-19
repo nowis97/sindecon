@@ -197,16 +197,18 @@ export function ClinicalEncounterView({
   }
 
   const handleFillAllNormal = () => {
-    updateDraft((prev) => {
-      const nextExam = { ...prev.physical_exam_data }
-      for (const seg of prev.sections_snapshot.physical_exam_segments) {
-        if (!seg.enabled || !seg.normal_text) continue
-        if (!(nextExam[seg.key] ?? '').trim()) {
-          nextExam[seg.key] = seg.normal_text
-        }
+    const prev = latestDraftRef.current
+    let changed = false
+    const nextExam = { ...prev.physical_exam_data }
+    for (const seg of prev.sections_snapshot.physical_exam_segments) {
+      if (!seg.enabled || !seg.normal_text) continue
+      if (!(nextExam[seg.key] ?? '').trim()) {
+        nextExam[seg.key] = seg.normal_text
+        changed = true
       }
-      return { ...prev, physical_exam_data: nextExam }
-    })
+    }
+    if (!changed) return
+    scheduleSave({ ...prev, physical_exam_data: nextExam })
   }
 
   const addDiagnosis = () => {

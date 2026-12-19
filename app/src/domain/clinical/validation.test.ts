@@ -166,4 +166,51 @@ describe('clinical validation & sanitization', () => {
     })
     expect(enc?.owner_id).toBe('doc@cl.cl')
   })
+
+  it('rechaza is_system no booleano y recorta/filtra diagnósticos y exámenes vacíos', () => {
+    const baseTpl = {
+      ...SYSTEM_CLINICAL_TEMPLATES[0],
+      id: 'user-tpl-nonbool',
+      owner_id: 'doc@cl.cl',
+      updated_at: 1000,
+    }
+    expect(sanitizeClinicalTemplate({ ...baseTpl, is_system: 'true' })).toBeNull()
+    expect(sanitizeClinicalTemplate({ ...baseTpl, is_system: 1 })).toBeNull()
+
+    const enc = sanitizeClinicalEncounter({
+      id: 'enc-trim',
+      owner_id: 'doc@cl.cl',
+      template_id: 'user-tpl-1',
+      template_title_snapshot: 'Atención Aguda',
+      encounter_type: 'acute',
+      status: 'draft',
+      alias: 'Control',
+      sections_snapshot: {
+        title: 'Atención Aguda',
+        encounter_type: 'acute',
+        age_group: 'adult',
+        anamnesis_sections: [{ id: 's1', key: 'motivo', label: 'Motivo' }],
+        vital_signs: [],
+        physical_exam_segments: [],
+      },
+      anamnesis_raw_text: '',
+      anamnesis_sections_data: {},
+      vital_signs_data: {},
+      physical_exam_data: {},
+      diagnoses: [
+        { id: 'd1', label: '  Faringitis  ' },
+        { id: 'd2', label: '   ' },
+      ],
+      pertinent_exams: [
+        { id: 'e1', name: '  Hemograma  ', selected: true },
+        { id: 'e2', name: '   ', selected: false },
+      ],
+      plan_notes: '',
+      created_at: 100,
+      updated_at: 200,
+      deleted_at: null,
+    })
+    expect(enc?.diagnoses).toEqual([{ id: 'd1', label: 'Faringitis' }])
+    expect(enc?.pertinent_exams).toEqual([{ id: 'e1', name: 'Hemograma', selected: true }])
+  })
 })

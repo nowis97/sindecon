@@ -241,6 +241,9 @@ export function sanitizeClinicalTemplate(raw: unknown): ClinicalTemplateRow | nu
 
   const id = raw.id.trim()
   const ownerId = raw.owner_id.trim().toLowerCase()
+  if (raw.is_system !== undefined && typeof raw.is_system !== 'boolean') {
+    return null
+  }
   if (raw.is_system === true || ownerId === 'system' || id.startsWith('sys-clin-tpl-')) {
     return null
   }
@@ -301,10 +304,12 @@ function sanitizeDiagnoses(raw: unknown): EncounterDiagnosisItem[] {
   const out: EncounterDiagnosisItem[] = []
   for (const entry of raw) {
     if (!isRecord(entry) || typeof entry.label !== 'string') continue
+    const label = entry.label.trim()
+    if (!label) continue
     const id = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : `dx-${out.length + 1}`
     out.push({
       id,
-      label: entry.label,
+      label,
       ...(typeof entry.code === 'string' && entry.code.trim() ? { code: entry.code.trim() } : {}),
       ...(entry.system === 'icd11' ? { system: 'icd11' } : {}),
     })
@@ -317,10 +322,12 @@ function sanitizeExams(raw: unknown): EncounterExamItem[] {
   const out: EncounterExamItem[] = []
   for (const entry of raw) {
     if (!isRecord(entry) || typeof entry.name !== 'string') continue
+    const name = entry.name.trim()
+    if (!name) continue
     const id = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : `ex-${out.length + 1}`
     out.push({
       id,
-      name: entry.name,
+      name,
       selected: Boolean(entry.selected),
       ...(typeof entry.notes === 'string' && entry.notes.trim() ? { notes: entry.notes.trim() } : {}),
     })

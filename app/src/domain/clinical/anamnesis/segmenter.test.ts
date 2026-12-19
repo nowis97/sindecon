@@ -34,4 +34,14 @@ describe('segmentClinicalAnamnesis', () => {
     expect(full.segments).toHaveLength(MAX_ANAMNESIS_SEGMENTS + 10)
     expect(full.warnings.length).toBeGreaterThan(0)
   })
+
+  it('protege unidades pegadas a dígitos y trunca por MAX_ANAMNESIS_CHARS', () => {
+    expect(segmentClinicalAnamnesis('Amoxicilina 500mg. cada 8 hrs.').segments).toEqual([
+      'Amoxicilina 500mg. cada 8 hrs.',
+    ])
+    const huge = 'a'.repeat(12_500)
+    const res = segmentClinicalAnamnesis(huge, { enforceLimits: true })
+    expect(res.segments[0]).toHaveLength(12_000)
+    expect(res.warnings.length).toBeGreaterThan(0)
+  })
 })

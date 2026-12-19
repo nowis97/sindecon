@@ -142,5 +142,24 @@ describe('orderAnamnesisWithRules', () => {
     expect(acuteMotivoTop10).toContain('consulta por')
     expect(acuteMotivoTop10).not.toContain('dolor')
     expect(acuteMotivoTop10).not.toContain('hace')
+
+    const tamizajes = chronic.anamnesis_sections.find((s) => s.key === 'tamizajes_pendientes')!
+    expect(buildSectionCanonicalHints(tamizajes)).not.toContain('consulta por')
+  })
+
+  it('desambigua claves farmacos_* personalizadas y soporta g1p0 sin colisión', () => {
+    const custom = orderAnamnesisWithRules(
+      ['Toma enalapril 10 mg al día.'],
+      [
+        { id: 'a', key: 'adherencia_trat', label: 'Adherencia farmacológica' },
+        { id: 'b', key: 'farmacos_actuales', label: 'Tratamiento actual' },
+      ],
+      'chronic',
+    )
+    expect(custom.segments[0].sectionKey).toBe('farmacos_actuales')
+
+    const preg = SYSTEM_CLINICAL_TEMPLATES.find((t) => t.encounter_type === 'pregnancy')!
+    const fo = orderAnamnesisWithRules(['G1P0 actual.'], preg.anamnesis_sections, 'pregnancy')
+    expect(fo.segments[0].sectionKey).toBe('formula_obstetrica')
   })
 })

@@ -267,8 +267,15 @@ export async function syncAiConfigWithDrive(token: string): Promise<{ synced: bo
 export async function performGoogleDriveSync(
   token: string,
   onProgress?: SyncProgressCallback,
-  options?: { clinicalOwnerId?: string },
+  options?: { clinicalOwnerId?: string; allowAllOwners?: boolean },
 ): Promise<SyncEngineResult> {
+  const hasOwner = Boolean(options?.clinicalOwnerId?.trim())
+  if (!hasOwner && options?.allowAllOwners !== true) {
+    throw new Error(
+      'Se requiere clinicalOwnerId o allowAllOwners: true para sincronizar con Google Drive.',
+    )
+  }
+  const scopedOptions = hasOwner ? { clinicalOwnerId: options!.clinicalOwnerId } : undefined
   if (!navigator.onLine) {
     return {
       action: 'skipped',
@@ -288,7 +295,7 @@ export async function performGoogleDriveSync(
 
   const deviceId = getDeviceId()
   const lastSync = getLastSyncTime()
-  const localMax = await getLocalMaxTimestamp(options)
+  const localMax = await getLocalMaxTimestamp(scopedOptions)
   const nodeCount = await db.nodes.count()
 
   // 1. Buscar archivos remotos en Google Drive
@@ -303,7 +310,7 @@ export async function performGoogleDriveSync(
       message: 'Preparando y comprimiendo notas locales…',
     })
 
-    const zipBlob = await exportToZip(options)
+    const zipBlob = await exportToZip(scopedOptions)
     const now = Math.max(Date.now(), localMax)
 
     onProgress?.({
@@ -414,7 +421,7 @@ export async function performGoogleDriveSync(
         message: 'Preparando versión fusionada…',
       })
 
-      const mergedZip = await exportToZip(options)
+      const mergedZip = await exportToZip(scopedOptions)
       const now = Date.now()
 
       onProgress?.({
@@ -507,7 +514,7 @@ export async function performGoogleDriveSync(
       message: 'Preparando y comprimiendo notas locales…',
     })
 
-    const zipBlob = await exportToZip(options)
+    const zipBlob = await exportToZip(scopedOptions)
     const now = Math.max(Date.now(), localMax)
 
     onProgress?.({

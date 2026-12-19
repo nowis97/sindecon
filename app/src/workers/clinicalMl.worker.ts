@@ -229,7 +229,7 @@ async function handleMessage(event: MessageEvent<WorkerRequestMessage>): Promise
       const batchSize = 4
       for (let i = 0; i < msg.texts.length; i += batchSize) {
         const chunk = msg.texts.slice(i, i + batchSize)
-        const progressRatio = msg.texts.length > 0 ? (i + 1) / msg.texts.length : 1
+        const progressRatio = i / msg.texts.length
         postProgress(
           'zero_shot',
           'inferring',

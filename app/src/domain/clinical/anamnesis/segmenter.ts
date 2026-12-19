@@ -3,7 +3,7 @@ export const MAX_ANAMNESIS_SEGMENTS = 200
 
 const DOT_TOKEN = '\u0000'
 const ABBREVIATIONS_RE =
-  /\b(dr|dra|sr|sra|p\.ej|ej|aprox|m[aá]x|m[ií]n|hrs|hr|mg|kg|cm|mm|etc|vs)\./gi
+  /(?:\b(?:dr|dra|sr|sra|ej|aprox|m[aá]x|m[ií]n|hrs|hr|etc|vs)|(?:\b|\d)(?:mg|kg|cm|mm))\./gi
 
 function protectDots(input: string): string {
   return input

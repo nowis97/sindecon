@@ -223,9 +223,6 @@ export function ClinicalWorkstation({
         onNotify?.('Atención eliminada.')
       }
     } catch (err) {
-      if (target.kind === 'encounter') {
-        setDeletingEncounterId((cur) => (cur === target.id ? null : cur))
-      }
       onNotify?.(
         (err as Error)?.message ||
           (target.kind === 'template'
@@ -233,6 +230,9 @@ export function ClinicalWorkstation({
             : 'No se pudo eliminar la atención.'),
       )
     } finally {
+      if (target.kind === 'encounter') {
+        setDeletingEncounterId((cur) => (cur === target.id ? null : cur))
+      }
       setDeleteTarget((cur) => (cur?.id === target.id && cur?.kind === target.kind ? null : cur))
     }
   }
@@ -348,17 +348,23 @@ export function ClinicalWorkstation({
             Elige una plantilla para iniciar la atención
           </h2>
           <div className="flex flex-wrap gap-2">
-            {templates.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                onClick={() => void handleStartFromTemplate(tpl)}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--cl-border)] bg-[var(--cl-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--cl-fg)] hover:border-[var(--cl-accent)]"
-              >
-                <FilePlus2 className="h-3.5 w-3.5 text-[var(--cl-diagnostic)]" />
-                <span>{tpl.title}</span>
-              </button>
-            ))}
+            {templates.length === 0 ? (
+              <p className="m-0 text-xs text-[var(--cl-muted)]">
+                No hay plantillas disponibles aún. Crea una nueva plantilla para empezar.
+              </p>
+            ) : (
+              templates.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => void handleStartFromTemplate(tpl)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--cl-border)] bg-[var(--cl-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--cl-fg)] hover:border-[var(--cl-accent)]"
+                >
+                  <FilePlus2 className="h-3.5 w-3.5 text-[var(--cl-diagnostic)]" />
+                  <span>{tpl.title}</span>
+                </button>
+              ))
+            )}
           </div>
         </section>
       )}
@@ -526,6 +532,12 @@ export function ClinicalWorkstation({
           </div>
         </div>
 
+        {filteredTemplates.length === 0 ? (
+          <p className="m-0 rounded-2xl border border-dashed border-[var(--cl-border)] p-4 text-xs text-[var(--cl-muted)]">
+            No se encontraron plantillas con esos filtros. Ajusta la búsqueda o crea una{' '}
+            <strong>Nueva plantilla</strong>.
+          </p>
+        ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
           {filteredTemplates.map((tpl) => (
             <article
@@ -612,6 +624,7 @@ export function ClinicalWorkstation({
             </article>
           ))}
         </div>
+        )}
       </section>
 
       {editorState && (

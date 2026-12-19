@@ -3,12 +3,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { SYSTEM_CLINICAL_TEMPLATES } from '../../domain/clinical/presets'
 import type { AnamnesisOrderingResult } from '../../domain/clinical/anamnesis/types'
+import { AnamnesisOrderModal } from './AnamnesisOrderModal'
 import {
-  AnamnesisOrderModal,
   buildAnamnesisProposals,
   buildInitialAnamnesisModes,
   moveAnamnesisFragment,
-} from './AnamnesisOrderModal'
+} from '../../domain/clinical/anamnesis/proposalHelpers'
 import { ClinicalEncounterView } from './ClinicalEncounterView'
 
 const sections = SYSTEM_CLINICAL_TEMPLATES[0].anamnesis_sections

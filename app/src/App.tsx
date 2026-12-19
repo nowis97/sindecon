@@ -162,10 +162,7 @@ function App() {
     resetLocalTerminalSecurity,
     logout,
   } = useAuth()
-  const clinicalOwnerId = useMemo(
-    () => resolveClinicalOwnerId(user, securityProfile),
-    [user, securityProfile],
-  )
+  const clinicalOwnerId = resolveClinicalOwnerId(user, securityProfile)
   const prevClinicalOwnerIdRef = useRef(clinicalOwnerId)
   useEffect(() => {
     if (prevClinicalOwnerIdRef.current !== clinicalOwnerId) {
@@ -417,14 +414,16 @@ function App() {
   const article = useArticle(selected?.kind === 'article' ? selected.id : null)
   const backlinks = useBacklinks(selected?.kind === 'article' ? selected.id : null)
 
-  // Actualizar título de la pestaña con el artículo activo
+  // Actualizar título de la pestaña con el modo o artículo activo
   useEffect(() => {
-    if (selected && selected.kind === 'article' && selected.title) {
+    if (appMode === 'work') {
+      document.title = 'Estación Laboral — SINDECON'
+    } else if (selected && selected.kind === 'article' && selected.title) {
       document.title = `${selected.title} — SINDECON`
     } else {
       document.title = 'SINDECON — Cuaderno Médico'
     }
-  }, [selected])
+  }, [appMode, selected])
 
   const handleConfirmExportPdf = async (options: ExportPdfOptions) => {
     setPrintOptions(options)

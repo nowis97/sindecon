@@ -120,7 +120,7 @@ describe('syncEngine (Google Drive Local-First Sync)', () => {
       mimeType: 'application/zip',
     })
 
-    const res = await performGoogleDriveSync('mock-token')
+    const res = await performGoogleDriveSync('mock-token', undefined, { allowAllOwners: true })
     expect(res.action).toBe('uploaded')
     expect(gdrive.uploadAppDataFile).toHaveBeenCalledTimes(2) // zip y manifest
     expect(getLastSyncTime()).toBeGreaterThan(0)
@@ -152,7 +152,7 @@ describe('syncEngine (Google Drive Local-First Sync)', () => {
     )
 
     const beforeCheck = Date.now()
-    const res = await performGoogleDriveSync('mock-token')
+    const res = await performGoogleDriveSync('mock-token', undefined, { allowAllOwners: true })
     expect(res.action).toBe('up-to-date')
     expect(getLastSyncTime()).toBe(fixedTime)
     expect(getLastCheckTime()).toBeGreaterThanOrEqual(beforeCheck)
@@ -168,7 +168,7 @@ describe('syncEngine (Google Drive Local-First Sync)', () => {
     })
 
     try {
-      const res = await performGoogleDriveSync('mock-token')
+      const res = await performGoogleDriveSync('mock-token', undefined, { allowAllOwners: true })
       expect(res.action).toBe('skipped')
       expect(getLastSyncTime()).toBe(1700000000000)
       expect(getLastCheckTime()).toBe(1700000100000)
@@ -266,7 +266,7 @@ describe('syncEngine (Google Drive Local-First Sync)', () => {
       progressEvents.push(p)
     })
 
-    const res = await performGoogleDriveSync('mock-token', onProgress)
+    const res = await performGoogleDriveSync('mock-token', onProgress, { allowAllOwners: true })
     expect(res.action).toBe('uploaded')
     expect(onProgress).toHaveBeenCalled()
     expect(progressEvents.length).toBeGreaterThanOrEqual(3)
@@ -298,9 +298,13 @@ describe('syncEngine (Google Drive Local-First Sync)', () => {
     )
 
     const progressEvents: Array<{ phase: string; percent: number; message: string }> = []
-    await performGoogleDriveSync('mock-token', (p) => {
-      progressEvents.push(p)
-    })
+    await performGoogleDriveSync(
+      'mock-token',
+      (p) => {
+        progressEvents.push(p)
+      },
+      { allowAllOwners: true },
+    )
 
     const mbMessages = progressEvents.filter((p) => p.message.includes('MB /'))
     expect(mbMessages.length).toBeGreaterThanOrEqual(2)
@@ -627,5 +631,12 @@ describe('getLocalMaxTimestamp clinical awareness', () => {
     const upZip = await JSZip.loadAsync(await uploadedZipBlobs.at(-1)!.arrayBuffer())
     const upTpls = JSON.parse(await upZip.file('_clinical_templates.json')!.async('string'))
     expect(upTpls.map((t: { id: string }) => t.id)).toEqual(['tpl-a'])
+  })
+
+  it('rechaza performGoogleDriveSync sin clinicalOwnerId ni allowAllOwners explícito', async () => {
+    await expect(performGoogleDriveSync('mock-token')).rejects.toThrow(/clinicalOwnerId/)
+    await expect(
+      performGoogleDriveSync('mock-token', undefined, { clinicalOwnerId: '   ' }),
+    ).rejects.toThrow(/clinicalOwnerId/)
   })
 })

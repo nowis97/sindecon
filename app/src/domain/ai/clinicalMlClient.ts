@@ -158,53 +158,36 @@ export async function disposeClinicalMlWorker(): Promise<void> {
   }
 }
 
+const ONNX_FILE_RE = /\.onnx(?:[?#]|$)/i
+
+async function hasAnyModelOnnxCached(modelIds: readonly string[]): Promise<boolean> {
+  if (typeof caches === 'undefined') return false
+  try {
+    if (!(await caches.has(TRANSFORMERS_CACHE_NAME))) return false
+    const cache = await caches.open(TRANSFORMERS_CACHE_NAME)
+    const keys = await cache.keys()
+    return keys.some(
+      (req) =>
+        ONNX_FILE_RE.test(req.url) && modelIds.some((modelId) => matchesModelUrl(req.url, modelId)),
+    )
+  } catch {
+    return false
+  }
+}
+
 export async function hasClinicalMlModelsCached(
   nerModelId = DEFAULT_CLINICAL_NER_MODEL,
 ): Promise<boolean> {
-  if (typeof caches === 'undefined') return false
   const targetNer = nerModelId.trim() || DEFAULT_CLINICAL_NER_MODEL
-  try {
-    if (!(await caches.has(TRANSFORMERS_CACHE_NAME))) return false
-    const cache = await caches.open(TRANSFORMERS_CACHE_NAME)
-    const keys = await cache.keys()
-    const isOnnxFile = (url: string) => /\.onnx(?:[?#]|$)/i.test(url)
-    const hasEmbed = keys.some((req) => matchesModelUrl(req.url, EMBEDDING_MODEL_ID) && isOnnxFile(req.url))
-    const hasNer = keys.some((req) => matchesModelUrl(req.url, targetNer) && isOnnxFile(req.url))
-    const hasZeroShot = keys.some(
-      (req) => matchesModelUrl(req.url, ZERO_SHOT_MODEL_ID) && isOnnxFile(req.url),
-    )
-    return hasEmbed || hasNer || hasZeroShot
-  } catch {
-    return false
-  }
+  return hasAnyModelOnnxCached([EMBEDDING_MODEL_ID, targetNer, ZERO_SHOT_MODEL_ID])
 }
 
 export async function hasEmbeddingModelCached(): Promise<boolean> {
-  if (typeof caches === 'undefined') return false
-  try {
-    if (!(await caches.has(TRANSFORMERS_CACHE_NAME))) return false
-    const cache = await caches.open(TRANSFORMERS_CACHE_NAME)
-    const keys = await cache.keys()
-    return keys.some(
-      (req) => matchesModelUrl(req.url, EMBEDDING_MODEL_ID) && /\.onnx(?:[?#]|$)/i.test(req.url),
-    )
-  } catch {
-    return false
-  }
+  return hasAnyModelOnnxCached([EMBEDDING_MODEL_ID])
 }
 
 export async function hasZeroShotModelCached(): Promise<boolean> {
-  if (typeof caches === 'undefined') return false
-  try {
-    if (!(await caches.has(TRANSFORMERS_CACHE_NAME))) return false
-    const cache = await caches.open(TRANSFORMERS_CACHE_NAME)
-    const keys = await cache.keys()
-    return keys.some(
-      (req) => matchesModelUrl(req.url, ZERO_SHOT_MODEL_ID) && /\.onnx(?:[?#]|$)/i.test(req.url),
-    )
-  } catch {
-    return false
-  }
+  return hasAnyModelOnnxCached([ZERO_SHOT_MODEL_ID])
 }
 
 export async function clearClinicalMlCache(

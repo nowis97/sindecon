@@ -75,6 +75,19 @@ describe('orderAnamnesisWithZeroShot', () => {
     expect(labelToKey.get(labels[2])).toBe('sec_c')
   })
 
+  it('evita colisión cuando ya existe una etiqueta literal con sufijo #', () => {
+    const sections = [
+      { id: '1', key: 'sec_a', label: 'Motivo' },
+      { id: '2', key: 'sec_b', label: 'Motivo #3' },
+      { id: '3', key: 'sec_c', label: 'Motivo' },
+    ]
+    const { labels, labelToKey } = buildUniqueZeroShotLabels(sections)
+    expect(new Set(labels).size).toBe(3)
+    expect(labelToKey.get(labels[0])).toBe('sec_a')
+    expect(labelToKey.get(labels[1])).toBe('sec_b')
+    expect(labelToKey.get(labels[2])).toBe('sec_c')
+  })
+
   it('retorna resultado vacío sin invocar classify cuando segments o sections están vacíos', async () => {
     const classify = vi.fn()
     const emptySegments = await orderAnamnesisWithZeroShot([], [{ id: '1', key: 'k', label: 'Motivo' }], classify)

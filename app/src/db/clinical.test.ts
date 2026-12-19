@@ -265,4 +265,20 @@ describe('db/clinical', () => {
     await softDeleteClinicalTemplate(cloned.id, 'DOC@CL.CL')
     expect(await listVisibleClinicalTemplates('doc@cl.cl')).toHaveLength(0)
   })
+
+  it('saveClinicalEncounter rechaza sobrescribir una atención de otro owner_id', async () => {
+    const tpl = await createClinicalTemplate('a@cl.cl', {
+      title: 'Tpl A',
+      encounter_type: 'acute',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+    })
+    const enc = await createEncounterFromTemplate(tpl, 'a@cl.cl')
+    await expect(saveClinicalEncounter({ ...enc, owner_id: 'b@cl.cl' })).rejects.toThrow()
+    expect((await db.clinical_encounters.get(enc.id))?.owner_id).toBe('a@cl.cl')
+  })
 })

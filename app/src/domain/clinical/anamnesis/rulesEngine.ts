@@ -122,7 +122,7 @@ export const CATEGORY_KEYWORDS: Record<CanonicalClinicalCategory, string[]> = {
 }
 
 const SECTION_CATEGORY_MATCHERS: Record<CanonicalClinicalCategory, RegExp> = {
-  motivo: /motivo|consulta|control/,
+  motivo: /^(?!.*tamizaj).*(?:motivo|consulta|control)/,
   anamnesis_proxima: /proxima|evolucion|actual|sintoma/,
   antecedentes: /antecedent|morbido|quirurg|familia|complicac/,
   farmacos_alergias: /farmaco|medicam|alergi|suplement/,
@@ -153,6 +153,9 @@ function escapeRegExp(str: string): string {
 function matchKeyword(normText: string, kw: string): boolean {
   const cleanKw = kw.trim()
   if (!cleanKw) return false
+  if (/^g[1-5]p$/.test(cleanKw)) {
+    return new RegExp(`\\b${escapeRegExp(cleanKw)}\\d*\\b`).test(normText)
+  }
   if (cleanKw.length <= 3 || kw.endsWith(' ')) {
     return new RegExp(`\\b${escapeRegExp(cleanKw)}\\b`).test(normText)
   }
@@ -178,7 +181,7 @@ function detectCategories(normText: string): Array<{ cat: CanonicalClinicalCateg
 const PREFERRED_CATEGORY_MATCHERS: Partial<Record<CanonicalClinicalCategory, RegExp>> = {
   motivo: /motivo/,
   anamnesis_proxima: /proxima|evolucion/,
-  farmacos_alergias: /\bfarmacos?\b|medicam|alergi|suplement/,
+  farmacos_alergias: /(?:^|[^a-z0-9])farmacos?(?:[^a-z0-9]|$)|medicam|alergi|suplement/,
   embarazo_alarma: /sintomas_obstetricos|alarma/,
   adherencia_control: /adherenc|automonitoreo/,
 }
