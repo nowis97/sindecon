@@ -1,0 +1,139 @@
+import 'fake-indexeddb/auto'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { db } from './db'
+import {
+  claimLocalClinicalRecords,
+  cloneClinicalTemplate,
+  countUnclaimedLocalClinicalRecords,
+  createClinicalTemplate,
+  createEncounterFromTemplate,
+  listVisibleClinicalEncounters,
+  listVisibleClinicalTemplates,
+  saveClinicalEncounter,
+  seedClinicalTemplatesIfNeeded,
+  softDeleteClinicalEncounter,
+  softDeleteClinicalTemplate,
+  updateClinicalTemplate,
+} from './clinical'
+import { SYSTEM_CLINICAL_TEMPLATE_IDS } from '../domain/clinical/presets'
+
+describe('db/clinical', () => {
+  beforeEach(async () => {
+    await db.clinical_templates.clear()
+    await db.clinical_encounters.clear()
+    await db.meta.clear()
+  })
+
+  it('siembra 3 plantillas maestras de forma idempotente', async () => {
+    expect(await seedClinicalTemplatesIfNeeded()).toBe(true)
+    expect(await seedClinicalTemplatesIfNeeded()).toBe(false)
+    const list = await listVisibleClinicalTemplates('doc1@cl.cl')
+    expect(list).toHaveLength(3)
+    expect(list.every((t) => t.is_system)).toBe(true)
+  })
+
+  it('aísla plantillas y atenciones por owner_id y protege maestras', async () => {
+    await seedClinicalTemplatesIfNeeded()
+    const cloned = await cloneClinicalTemplate(
+      SYSTEM_CLINICAL_TEMPLATE_IDS.acute,
+      'doc1@cl.cl',
+      'Mi Aguda',
+    )
+    expect(cloned.is_system).toBe(false)
+    expect(cloned.owner_id).toBe('doc1@cl.cl')
+
+    const doc1List = await listVisibleClinicalTemplates('doc1@cl.cl')
+    const doc2List = await listVisibleClinicalTemplates('doc2@cl.cl')
+    expect(doc1List.map((t) => t.title)).toContain('Mi Aguda')
+    expect(doc2List.map((t) => t.title)).not.toContain('Mi Aguda')
+
+    await expect(
+      updateClinicalTemplate(SYSTEM_CLINICAL_TEMPLATE_IDS.acute, 'doc1@cl.cl', {
+        title: 'Intento',
+        encounter_type: 'acute',
+        age_group: 'any',
+        reason_tags: [],
+        anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+        vital_signs: [],
+        physical_exam_segments: [],
+        default_exam_suggestions: [],
+      }),
+    ).rejects.toThrow()
+
+    await expect(
+      softDeleteClinicalTemplate(SYSTEM_CLINICAL_TEMPLATE_IDS.acute, 'doc1@cl.cl'),
+    ).rejects.toThrow()
+  })
+
+  it('mantiene snapshot aislado en atenciones si la plantilla se edita o elimina', async () => {
+    const tpl = await createClinicalTemplate('doc@cl.cl', {
+      title: 'Respiratoria',
+      encounter_type: 'acute',
+      age_group: 'adult',
+      reason_tags: ['Tos'],
+      anamnesis_sections: [{ id: 's1', key: 'mc', label: 'Motivo inicial' }],
+      vital_signs: [{ id: 'v1', key: 'pa', label: 'PA', unit: 'mmHg', enabled: true }],
+      physical_exam_segments: [{ id: 'p1', key: 'cp', label: 'Cardiopulmonar', enabled: true }],
+      default_exam_suggestions: ['Rx tórax'],
+      default_notes: 'Control si fiebre persistente.',
+    })
+
+    const enc = await createEncounterFromTemplate(tpl, 'doc@cl.cl')
+    expect(enc.plan_notes).toBe('Control si fiebre persistente.')
+    expect(enc.pertinent_exams).toHaveLength(1)
+
+    await updateClinicalTemplate(tpl.id, 'doc@cl.cl', {
+      title: 'Respiratoria v2',
+      encounter_type: 'acute',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's9', key: 'otro', label: 'Otro bloque' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+    })
+    await softDeleteClinicalTemplate(tpl.id, 'doc@cl.cl')
+
+    const saved = await saveClinicalEncounter({ ...enc, alias: 'Paciente tos' })
+    expect(saved.sections_snapshot.anamnesis_sections[0].label).toBe('Motivo inicial')
+    expect(await listVisibleClinicalEncounters('doc@cl.cl')).toHaveLength(1)
+  })
+
+  it('cuenta e importa registros creados en modo local hacia una cuenta Google', async () => {
+    const tpl = await createClinicalTemplate('local', {
+      title: 'Local Tpl',
+      encounter_type: 'chronic',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+    })
+    await createEncounterFromTemplate(tpl, 'local')
+
+    expect(await countUnclaimedLocalClinicalRecords()).toEqual({ templates: 1, encounters: 1 })
+    expect(await claimLocalClinicalRecords('nuevo@cl.cl')).toEqual({ templates: 1, encounters: 1 })
+    expect(await countUnclaimedLocalClinicalRecords()).toEqual({ templates: 0, encounters: 0 })
+    expect(await listVisibleClinicalTemplates('nuevo@cl.cl')).toHaveLength(1)
+    expect(await listVisibleClinicalEncounters('nuevo@cl.cl')).toHaveLength(1)
+  })
+
+  it('protege softDeleteClinicalEncounter por owner_id y oculta atenciones eliminadas', async () => {
+    const tpl = await createClinicalTemplate('doc1@cl.cl', {
+      title: 'Control',
+      encounter_type: 'chronic',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+    })
+    const enc = await createEncounterFromTemplate(tpl, 'doc1@cl.cl')
+
+    await expect(softDeleteClinicalEncounter(enc.id, 'doc2@cl.cl')).rejects.toThrow()
+    await softDeleteClinicalEncounter(enc.id, 'doc1@cl.cl')
+    expect(await listVisibleClinicalEncounters('doc1@cl.cl')).toHaveLength(0)
+  })
+})
