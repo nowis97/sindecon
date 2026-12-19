@@ -192,4 +192,27 @@ describe('db/clinical', () => {
     const storedAfterOmitted = await db.clinical_templates.get(tpl.id)
     expect(storedAfterOmitted?.default_notes).toBeUndefined()
   })
+
+  it('saveClinicalEncounter no resucita una atención eliminada con soft delete', async () => {
+    const tpl = await createClinicalTemplate('doc1@cl.cl', {
+      title: 'Control',
+      encounter_type: 'chronic',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+    })
+    const enc = await createEncounterFromTemplate(tpl, 'doc1@cl.cl')
+    await softDeleteClinicalEncounter(enc.id, 'doc1@cl.cl')
+
+    const result = await saveClinicalEncounter({ ...enc, alias: 'Intento tardío', deleted_at: null })
+    expect(result.deleted_at).not.toBeNull()
+
+    const stored = await db.clinical_encounters.get(enc.id)
+    expect(stored?.deleted_at).not.toBeNull()
+    expect(stored?.alias).toBe('')
+    expect(await listVisibleClinicalEncounters('doc1@cl.cl')).toHaveLength(0)
+  })
 })

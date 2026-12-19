@@ -22,6 +22,7 @@ describe('ClinicalWorkstation & ClinicalEncounterView', () => {
     expect(html).toContain('data-testid="clinical-new-template-btn"')
     expect(html).toContain('data-testid="mode-switch-work"')
     expect(html.match(/data-testid="header-pharma-btn"/g)?.length ?? 0).toBe(1)
+    expect(html).toContain('aria-label="Buscar plantilla por nombre o motivo"')
   })
 
   it('renderiza ClinicalEncounterView con aviso de privacidad, notas libres y botones de examen normal', () => {
@@ -66,6 +67,8 @@ describe('ClinicalWorkstation & ClinicalEncounterView', () => {
     expect(html).toContain('data-testid="encounter-fill-all-normal"')
     expect(html).toContain('data-testid="encounter-copy-note"')
     expect(html).toContain('data-testid="encounter-finish-btn"')
+    expect(html).toContain('aria-label="Hipótesis diagnóstica"')
+    expect(html).toContain('aria-label="Otro examen pertinente"')
   })
 
   it('renderiza solo signos y segmentos habilitados, estado finalizado y código CIE-11 cuando existe', () => {

@@ -27,6 +27,7 @@ export interface ClinicalEncounterViewProps {
   onBack: () => void
   onDelete: () => void
   onNotify?: (message: string) => void
+  suppressFlush?: boolean
 }
 
 type SaveStatus = 'saved' | 'saving' | 'error'
@@ -41,6 +42,7 @@ export function ClinicalEncounterView({
   onBack,
   onDelete,
   onNotify,
+  suppressFlush = false,
 }: ClinicalEncounterViewProps) {
   const [draft, setDraft] = useState<ClinicalEncounterRow>(encounter)
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved')
@@ -51,16 +53,34 @@ export function ClinicalEncounterView({
   const latestDraftRef = useRef<ClinicalEncounterRow>(draft)
   const dirtyRef = useRef(false)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const onSaveRef = useRef(onSave)
+  const suppressFlushRef = useRef(suppressFlush)
+  const saveChainRef = useRef<Promise<boolean>>(Promise.resolve(true))
 
-  const persistNow = useCallback(
-    async (snapshot: ClinicalEncounterRow): Promise<boolean> => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current)
-        timerRef.current = null
+  useEffect(() => {
+    onSaveRef.current = onSave
+  }, [onSave])
+
+  useEffect(() => {
+    suppressFlushRef.current = suppressFlush
+    if (suppressFlush && timerRef.current) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+  }, [suppressFlush])
+
+  const persistNow = useCallback((snapshot: ClinicalEncounterRow): Promise<boolean> => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+    setSaveStatus('saving')
+    const run = saveChainRef.current.then(async () => {
+      if (suppressFlushRef.current) {
+        return false
       }
-      setSaveStatus('saving')
       try {
-        await onSave(snapshot)
+        await onSaveRef.current(snapshot)
         if (latestDraftRef.current === snapshot) {
           dirtyRef.current = false
           setSaveStatus('saved')
@@ -72,9 +92,10 @@ export function ClinicalEncounterView({
         }
         return false
       }
-    },
-    [onSave],
-  )
+    })
+    saveChainRef.current = run.catch(() => false)
+    return run
+  }, [])
 
   const scheduleSave = useCallback(
     (next: ClinicalEncounterRow) => {
@@ -85,23 +106,50 @@ export function ClinicalEncounterView({
       if (timerRef.current) clearTimeout(timerRef.current)
       timerRef.current = setTimeout(() => {
         timerRef.current = null
-        void persistNow(latestDraftRef.current)
+        if (!suppressFlushRef.current) {
+          void persistNow(latestDraftRef.current)
+        }
       }, 400)
     },
     [persistNow],
   )
 
+  const updateDraft = useCallback(
+    (updater: (prev: ClinicalEncounterRow) => ClinicalEncounterRow) => {
+      scheduleSave(updater(latestDraftRef.current))
+    },
+    [scheduleSave],
+  )
+
   useEffect(() => {
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current)
-      if (dirtyRef.current) {
-        void onSave(latestDraftRef.current)
+      if (timerRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      if (dirtyRef.current && !suppressFlushRef.current) {
+        const snapshot = latestDraftRef.current
+        saveChainRef.current = saveChainRef.current
+          .then(() => {
+            if (suppressFlushRef.current) return false
+            return onSaveRef.current(snapshot).then(
+              () => true,
+              () => false,
+            )
+          })
+          .catch(() => false)
       }
     }
-  }, [onSave])
+  }, [])
 
   const handleBack = async () => {
-    if (dirtyRef.current) await persistNow(latestDraftRef.current)
+    if (dirtyRef.current) {
+      const ok = await persistNow(latestDraftRef.current)
+      if (!ok) {
+        onNotify?.('No se pudo guardar los cambios. Reintenta o copia la nota antes de salir.')
+        return
+      }
+    }
     onBack()
   }
 
@@ -121,6 +169,7 @@ export function ClinicalEncounterView({
     const nextStatus = latestDraftRef.current.status === 'completed' ? 'draft' : 'completed'
     const next: ClinicalEncounterRow = { ...latestDraftRef.current, status: nextStatus }
     latestDraftRef.current = next
+    dirtyRef.current = true
     setDraft(next)
     const ok = await persistNow(next)
     if (ok) {
@@ -129,37 +178,41 @@ export function ClinicalEncounterView({
           ? 'Atención marcada como finalizada.'
           : 'Atención reabierta como borrador.',
       )
+    } else {
+      onNotify?.('No se pudo actualizar el estado de la atención. Intenta nuevamente.')
     }
   }
 
   const handleFillAllNormal = () => {
-    const nextExam = { ...draft.physical_exam_data }
-    for (const seg of draft.sections_snapshot.physical_exam_segments) {
-      if (!seg.enabled || !seg.normal_text) continue
-      if (!(nextExam[seg.key] ?? '').trim()) {
-        nextExam[seg.key] = seg.normal_text
+    updateDraft((prev) => {
+      const nextExam = { ...prev.physical_exam_data }
+      for (const seg of prev.sections_snapshot.physical_exam_segments) {
+        if (!seg.enabled || !seg.normal_text) continue
+        if (!(nextExam[seg.key] ?? '').trim()) {
+          nextExam[seg.key] = seg.normal_text
+        }
       }
-    }
-    scheduleSave({ ...draft, physical_exam_data: nextExam })
+      return { ...prev, physical_exam_data: nextExam }
+    })
   }
 
   const addDiagnosis = () => {
     const label = dxInput.trim()
     if (!label) return
-    scheduleSave({
-      ...draft,
-      diagnoses: [...draft.diagnoses, { id: tempItemId('dx'), label }],
-    })
+    updateDraft((prev) => ({
+      ...prev,
+      diagnoses: [...prev.diagnoses, { id: tempItemId('dx'), label }],
+    }))
     setDxInput('')
   }
 
   const addExam = () => {
     const name = examInput.trim()
     if (!name) return
-    scheduleSave({
-      ...draft,
-      pertinent_exams: [...draft.pertinent_exams, { id: tempItemId('ex'), name, selected: true }],
-    })
+    updateDraft((prev) => ({
+      ...prev,
+      pertinent_exams: [...prev.pertinent_exams, { id: tempItemId('ex'), name, selected: true }],
+    }))
     setExamInput('')
   }
 
@@ -263,7 +316,10 @@ export function ClinicalEncounterView({
             type="text"
             data-testid="encounter-alias-input"
             value={draft.alias}
-            onChange={(e) => scheduleSave({ ...draft, alias: e.target.value })}
+            onChange={(e) => {
+              const value = e.target.value
+              updateDraft((prev) => ({ ...prev, alias: value }))
+            }}
             placeholder="Ej. Control HTA 64a — box 2"
             className={CLINICAL_FIELD_CLASS}
           />
@@ -281,7 +337,10 @@ export function ClinicalEncounterView({
             <textarea
               data-testid="encounter-raw-anamnesis"
               value={draft.anamnesis_raw_text}
-              onChange={(e) => scheduleSave({ ...draft, anamnesis_raw_text: e.target.value })}
+              onChange={(e) => {
+                const value = e.target.value
+                updateDraft((prev) => ({ ...prev, anamnesis_raw_text: value }))
+              }}
               rows={3}
               placeholder="Escribe aquí frases sueltas mientras el paciente relata por partes…"
               className="w-full rounded-xl border border-[var(--ch-border-strong)] bg-[var(--ch-bg-primary)] px-3 py-2 text-xs text-[var(--ch-text-primary)] outline-none focus:border-[var(--ch-accent)]"
@@ -299,15 +358,16 @@ export function ClinicalEncounterView({
               <textarea
                 data-testid={`encounter-anam-${sec.key}`}
                 value={draft.anamnesis_sections_data[sec.key] ?? ''}
-                onChange={(e) =>
-                  scheduleSave({
-                    ...draft,
+                onChange={(e) => {
+                  const value = e.target.value
+                  updateDraft((prev) => ({
+                    ...prev,
                     anamnesis_sections_data: {
-                      ...draft.anamnesis_sections_data,
-                      [sec.key]: e.target.value,
+                      ...prev.anamnesis_sections_data,
+                      [sec.key]: value,
                     },
-                  })
-                }
+                  }))
+                }}
                 rows={2}
                 className="w-full rounded-xl border border-[var(--ch-border-strong)] bg-[var(--ch-bg-primary)] px-3 py-2 text-xs text-[var(--ch-text-primary)] outline-none focus:border-[var(--ch-accent)]"
               />
@@ -330,12 +390,13 @@ export function ClinicalEncounterView({
                     type="text"
                     data-testid={`encounter-vs-${vs.key}`}
                     value={draft.vital_signs_data[vs.key] ?? ''}
-                    onChange={(e) =>
-                      scheduleSave({
-                        ...draft,
-                        vital_signs_data: { ...draft.vital_signs_data, [vs.key]: e.target.value },
-                      })
-                    }
+                    onChange={(e) => {
+                      const value = e.target.value
+                      updateDraft((prev) => ({
+                        ...prev,
+                        vital_signs_data: { ...prev.vital_signs_data, [vs.key]: value },
+                      }))
+                    }}
                     placeholder={vs.normal_hint ?? ''}
                     className={CLINICAL_FIELD_CLASS}
                   />
@@ -374,13 +435,13 @@ export function ClinicalEncounterView({
                     <button
                       type="button"
                       onClick={() =>
-                        scheduleSave({
-                          ...draft,
+                        updateDraft((prev) => ({
+                          ...prev,
                           physical_exam_data: {
-                            ...draft.physical_exam_data,
+                            ...prev.physical_exam_data,
                             [seg.key]: seg.normal_text ?? '',
                           },
-                        })
+                        }))
                       }
                       className="cursor-pointer text-[11px] font-semibold text-[var(--cl-diagnostic)] hover:underline"
                     >
@@ -392,15 +453,16 @@ export function ClinicalEncounterView({
                   id={`pe-${seg.key}`}
                   data-testid={`encounter-pe-${seg.key}`}
                   value={draft.physical_exam_data[seg.key] ?? ''}
-                  onChange={(e) =>
-                    scheduleSave({
-                      ...draft,
+                  onChange={(e) => {
+                    const value = e.target.value
+                    updateDraft((prev) => ({
+                      ...prev,
                       physical_exam_data: {
-                        ...draft.physical_exam_data,
-                        [seg.key]: e.target.value,
+                        ...prev.physical_exam_data,
+                        [seg.key]: value,
                       },
-                    })
-                  }
+                    }))
+                  }}
                   rows={2}
                   className="w-full rounded-xl border border-[var(--ch-border-strong)] bg-[var(--ch-bg-primary)] px-3 py-2 text-xs text-[var(--ch-text-primary)] outline-none focus:border-[var(--ch-accent)]"
                 />
@@ -420,6 +482,7 @@ export function ClinicalEncounterView({
             <div className="flex gap-2">
               <input
                 type="text"
+                aria-label="Hipótesis diagnóstica"
                 value={dxInput}
                 onChange={(e) => setDxInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -448,10 +511,10 @@ export function ClinicalEncounterView({
                   type="button"
                   aria-label={`Eliminar hipótesis ${dx.label}`}
                   onClick={() =>
-                    scheduleSave({
-                      ...draft,
-                      diagnoses: draft.diagnoses.filter((x) => x.id !== dx.id),
-                    })
+                    updateDraft((prev) => ({
+                      ...prev,
+                      diagnoses: prev.diagnoses.filter((x) => x.id !== dx.id),
+                    }))
                   }
                   className="cursor-pointer text-[var(--cl-danger)]"
                 >
@@ -480,9 +543,13 @@ export function ClinicalEncounterView({
                     type="checkbox"
                     checked={ex.selected}
                     onChange={(e) => {
-                      const next = draft.pertinent_exams.slice()
-                      next[idx] = { ...ex, selected: e.target.checked }
-                      scheduleSave({ ...draft, pertinent_exams: next })
+                      const checked = e.target.checked
+                      updateDraft((prev) => ({
+                        ...prev,
+                        pertinent_exams: prev.pertinent_exams.map((item) =>
+                          item.id === ex.id ? { ...item, selected: checked } : item,
+                        ),
+                      }))
                     }}
                   />
                   <span>{ex.name}</span>
@@ -492,6 +559,7 @@ export function ClinicalEncounterView({
             <div className="flex gap-2">
               <input
                 type="text"
+                aria-label="Otro examen pertinente"
                 value={examInput}
                 onChange={(e) => setExamInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -515,7 +583,10 @@ export function ClinicalEncounterView({
             </span>
             <textarea
               value={draft.plan_notes}
-              onChange={(e) => scheduleSave({ ...draft, plan_notes: e.target.value })}
+              onChange={(e) => {
+                const value = e.target.value
+                updateDraft((prev) => ({ ...prev, plan_notes: value }))
+              }}
               rows={3}
               className="w-full rounded-xl border border-[var(--ch-border-strong)] bg-[var(--ch-bg-primary)] px-3 py-2 text-xs text-[var(--ch-text-primary)] outline-none focus:border-[var(--ch-accent)]"
             />

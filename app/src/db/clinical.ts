@@ -241,12 +241,18 @@ export async function createEncounterFromTemplate(
 export async function saveClinicalEncounter(
   encounter: ClinicalEncounterRow,
 ): Promise<ClinicalEncounterRow> {
-  const updated: ClinicalEncounterRow = {
-    ...encounter,
-    updated_at: Date.now(),
-  }
-  await db.clinical_encounters.put(updated)
-  return updated
+  return db.transaction('rw', db.clinical_encounters, async () => {
+    const existing = await db.clinical_encounters.get(encounter.id)
+    if (existing && existing.deleted_at !== null) {
+      return existing
+    }
+    const updated: ClinicalEncounterRow = {
+      ...encounter,
+      updated_at: Date.now(),
+    }
+    await db.clinical_encounters.put(updated)
+    return updated
+  })
 }
 
 export async function softDeleteClinicalEncounter(id: string, ownerId: string): Promise<void> {

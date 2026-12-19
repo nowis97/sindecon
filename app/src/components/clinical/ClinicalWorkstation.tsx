@@ -140,6 +140,7 @@ export function ClinicalWorkstation({
   const [deleteTarget, setDeleteTarget] = useState<
     { kind: 'template'; id: string; title: string } | { kind: 'encounter'; id: string; title: string } | null
   >(null)
+  const [deletingEncounterId, setDeletingEncounterId] = useState<string | null>(null)
   const [showPicker, setShowPicker] = useState(false)
   const [fallbackCopyText, setFallbackCopyText] = useState<string | null>(null)
 
@@ -171,9 +172,13 @@ export function ClinicalWorkstation({
   )
 
   const handleStartFromTemplate = async (tpl: ClinicalTemplateRow) => {
-    const created = await createEncounterFromTemplate(tpl, ownerId)
-    setShowPicker(false)
-    onChangeActiveEncounterId(created.id)
+    try {
+      const created = await createEncounterFromTemplate(tpl, ownerId)
+      setShowPicker(false)
+      onChangeActiveEncounterId(created.id)
+    } catch (err) {
+      onNotify?.((err as Error)?.message || 'No se pudo iniciar la atención.')
+    }
   }
 
   const handleSaveEditor = async (draft: ClinicalTemplateDraftInput) => {
@@ -204,15 +209,32 @@ export function ClinicalWorkstation({
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return
-    if (deleteTarget.kind === 'template') {
-      await softDeleteClinicalTemplate(deleteTarget.id, ownerId)
-      onNotify?.('Plantilla eliminada.')
-    } else {
-      await softDeleteClinicalEncounter(deleteTarget.id, ownerId)
-      if (activeEncounterId === deleteTarget.id) onChangeActiveEncounterId(null)
-      onNotify?.('Atención eliminada.')
+    const target = deleteTarget
+    if (target.kind === 'encounter') {
+      setDeletingEncounterId(target.id)
     }
-    setDeleteTarget(null)
+    try {
+      if (target.kind === 'template') {
+        await softDeleteClinicalTemplate(target.id, ownerId)
+        onNotify?.('Plantilla eliminada.')
+      } else {
+        await softDeleteClinicalEncounter(target.id, ownerId)
+        if (activeEncounterId === target.id) onChangeActiveEncounterId(null)
+        onNotify?.('Atención eliminada.')
+      }
+    } catch (err) {
+      if (target.kind === 'encounter') {
+        setDeletingEncounterId((cur) => (cur === target.id ? null : cur))
+      }
+      onNotify?.(
+        (err as Error)?.message ||
+          (target.kind === 'template'
+            ? 'No se pudo eliminar la plantilla.'
+            : 'No se pudo eliminar la atención.'),
+      )
+    } finally {
+      setDeleteTarget((cur) => (cur?.id === target.id && cur?.kind === target.kind ? null : cur))
+    }
   }
 
   if (activeEncounter) {
@@ -221,6 +243,7 @@ export function ClinicalWorkstation({
         <ClinicalEncounterView
           key={activeEncounter.id}
           encounter={activeEncounter}
+          suppressFlush={deletingEncounterId === activeEncounter.id}
           onSave={saveClinicalEncounter}
           onBack={() => onChangeActiveEncounterId(null)}
           onDelete={() =>
@@ -351,9 +374,13 @@ export function ClinicalWorkstation({
             type="button"
             className={PILL_BTN_SECONDARY}
             onClick={() => {
-              void claimLocalClinicalRecords(ownerId).then(() =>
-                onNotify?.('Registros locales importados a tu cuenta.'),
-              )
+              void claimLocalClinicalRecords(ownerId)
+                .then(() => onNotify?.('Registros locales importados a tu cuenta.'))
+                .catch((err: unknown) =>
+                  onNotify?.(
+                    (err as Error)?.message || 'No se pudieron importar los registros locales.',
+                  ),
+                )
             }}
           >
             Importar a mi cuenta
@@ -463,6 +490,7 @@ export function ClinicalWorkstation({
               <Search className="h-3.5 w-3.5" />
               <input
                 type="search"
+                aria-label="Buscar plantilla por nombre o motivo"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Buscar por nombre o motivo…"
@@ -558,6 +586,8 @@ export function ClinicalWorkstation({
                     <button
                       type="button"
                       data-testid={`tpl-edit-${tpl.id}`}
+                      aria-label={`Editar plantilla ${tpl.title}`}
+                      title={`Editar plantilla ${tpl.title}`}
                       className={PILL_BTN_SECONDARY}
                       onClick={() =>
                         setEditorState({ mode: 'edit', template: tpl, key: Date.now() })
