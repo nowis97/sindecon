@@ -166,6 +166,13 @@ function App() {
     () => resolveClinicalOwnerId(user, securityProfile),
     [user, securityProfile],
   )
+  const prevClinicalOwnerIdRef = useRef(clinicalOwnerId)
+  useEffect(() => {
+    if (prevClinicalOwnerIdRef.current !== clinicalOwnerId) {
+      prevClinicalOwnerIdRef.current = clinicalOwnerId
+      setActiveEncounterId(null)
+    }
+  }, [clinicalOwnerId])
   const {
     isConnected: isGoogleConnected,
     isSessionExpired: isGoogleSessionExpired,
@@ -784,6 +791,7 @@ function App() {
   }, [selectedId])
 
   const navigateToNode = (id: string | null, target?: SearchNavigationTarget) => {
+    setAppMode('study')
     setSelectedId(id)
     if (id && target) {
       setPendingSearchTarget({
@@ -1138,6 +1146,7 @@ function App() {
   }, [logout])
 
   const handleResetTerminal = useCallback(async () => {
+    setActiveEncounterId(null)
     setGoogleLoginError(null)
     setIsSecurityModalOpen(false)
     setIsCalendarModalOpen(false)
@@ -1249,6 +1258,7 @@ function App() {
             >
               <MedicalErrorBoundary>
                 <ClinicalWorkstation
+                  key={clinicalOwnerId}
                   ownerId={clinicalOwnerId}
                   activeEncounterId={activeEncounterId}
                   onChangeActiveEncounterId={setActiveEncounterId}
@@ -1497,7 +1507,9 @@ function App() {
         initialQuery={commandPaletteInitial.query}
         initialSpecialtyId={commandPaletteInitial.specialtyId}
         onSelectArticle={selectArticle}
-        onOpenCreatePrompt={(kind) => handleOpenCreatePrompt(kind)}
+        onOpenCreatePrompt={(kind) =>
+          handleOpenCreatePrompt(kind, appMode === 'work' ? null : targetFolderId)
+        }
         onOpenQuickCapture={() => setIsQuickCaptureOpen(true)}
         onOpenSmartImport={() => handleOpenSmartImport()}
         onOpenPharmaCheck={() => setIsPharmaModalOpen(true)}
@@ -1514,13 +1526,15 @@ function App() {
           setSmartImportFolderId(null)
         }}
         currentArticle={
-          smartImportFolderId !== null
+          appMode === 'work' || smartImportFolderId !== null
             ? null
             : selected?.kind === 'article'
               ? { id: selected.id, title: selected.title, body: currentBody }
               : null
         }
-        currentFolderId={smartImportFolderId ?? targetFolderId}
+        currentFolderId={
+          smartImportFolderId ?? (appMode === 'work' ? null : targetFolderId)
+        }
         nodes={nodes}
         onAppendToCurrentArticle={handleAppendToCurrentArticle}
         onReplaceCurrentArticle={handleReplaceCurrentArticle}
