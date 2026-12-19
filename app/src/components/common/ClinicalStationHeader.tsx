@@ -1,6 +1,8 @@
 import { useMemo, type ReactNode } from 'react'
 import { CalendarDays, Layers, Lock, Moon, Pill, ShieldCheck, Smartphone, Sun } from 'lucide-react'
 import type { Theme } from '../../hooks/useTheme'
+import type { AppMode } from '../../hooks/useAppMode'
+import { ModeSwitcher } from '../clinical/ModeSwitcher'
 import { getSyncStatusDetails, type SyncProgress, type SyncState } from '../../pwa/syncEngine'
 
 export interface ClinicalStationHeaderProps {
@@ -8,6 +10,8 @@ export interface ClinicalStationHeaderProps {
   theme?: Theme
   userName?: string
   left: ReactNode
+  appMode?: AppMode
+  onChangeAppMode?: (mode: AppMode) => void
   canInstallPwa?: boolean
   onInstallPwa?: () => void
   onToggleTheme?: () => void
@@ -77,6 +81,8 @@ export function ClinicalStationHeader({
   theme = 'light',
   userName = 'Médico de Guardia',
   left,
+  appMode = 'study',
+  onChangeAppMode,
   canInstallPwa = false,
   onInstallPwa,
   onToggleTheme,
@@ -192,10 +198,13 @@ export function ClinicalStationHeader({
       className="relative z-35 flex items-center justify-between gap-4 flex-wrap pb-4 mb-5 border-b border-[var(--cl-border)]"
       aria-label={ariaLabel}
     >
-      {left}
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
+        {left}
+        {onChangeAppMode && <ModeSwitcher mode={appMode} onChange={onChangeAppMode} />}
+      </div>
 
       <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
-        {onOpenDecks && (
+        {onOpenDecks && appMode !== 'work' && (
           <button
             type="button"
             data-testid="header-decks-btn"
