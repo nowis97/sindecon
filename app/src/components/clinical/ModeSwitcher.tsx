@@ -1,5 +1,5 @@
 import { BookOpen, Stethoscope } from 'lucide-react'
-import type { KeyboardEvent } from 'react'
+import { useEffect, useRef, type KeyboardEvent } from 'react'
 import type { AppMode } from '../../hooks/useAppMode'
 
 export interface ModeSwitcherProps {
@@ -12,11 +12,24 @@ const ITEMS: Array<{ id: AppMode; label: string; Icon: typeof BookOpen }> = [
   { id: 'work', label: 'Laboral', Icon: Stethoscope },
 ]
 
+let pendingFocusMode: AppMode | null = null
+
 export function ModeSwitcher({ mode, onChange }: ModeSwitcherProps) {
+  const buttonRefs = useRef<Partial<Record<AppMode, HTMLButtonElement | null>>>({})
+
+  useEffect(() => {
+    if (pendingFocusMode === mode) {
+      pendingFocusMode = null
+      buttonRefs.current[mode]?.focus()
+    }
+  }, [mode])
+
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault()
-      onChange(mode === 'study' ? 'work' : 'study')
+      const nextMode: AppMode = mode === 'study' ? 'work' : 'study'
+      pendingFocusMode = nextMode
+      onChange(nextMode)
     }
   }
 
@@ -32,6 +45,9 @@ export function ModeSwitcher({ mode, onChange }: ModeSwitcherProps) {
         return (
           <button
             key={id}
+            ref={(el) => {
+              buttonRefs.current[id] = el
+            }}
             type="button"
             role="tab"
             aria-selected={active}

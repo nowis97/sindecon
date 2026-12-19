@@ -215,4 +215,54 @@ describe('db/clinical', () => {
     expect(stored?.alias).toBe('')
     expect(await listVisibleClinicalEncounters('doc1@cl.cl')).toHaveLength(0)
   })
+
+  it('rechaza claimLocalClinicalRecords hacia owner_id system', async () => {
+    await expect(claimLocalClinicalRecords('system')).rejects.toThrow()
+    await expect(claimLocalClinicalRecords('  SYSTEM  ')).rejects.toThrow()
+  })
+
+  it('normaliza owner_id a minúsculas sin espacios en operaciones CRUD y consultas', async () => {
+    const tpl = await createClinicalTemplate('  Doc@CL.CL  ', {
+      title: 'Normalizada',
+      encounter_type: 'acute',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+    })
+    expect(tpl.owner_id).toBe('doc@cl.cl')
+    expect(await listVisibleClinicalTemplates('doc@cl.cl')).toHaveLength(1)
+    expect(await listVisibleClinicalTemplates('DOC@cl.cl')).toHaveLength(1)
+
+    const cloned = await cloneClinicalTemplate(tpl.id, 'Doc@CL.CL', 'Copia normalizada')
+    expect(cloned.owner_id).toBe('doc@cl.cl')
+
+    const updated = await updateClinicalTemplate(tpl.id, 'DOC@CL.CL', {
+      title: 'Normalizada v2',
+      encounter_type: 'acute',
+      age_group: 'adult',
+      reason_tags: [],
+      anamnesis_sections: [{ id: 's1', key: 'm', label: 'Motivo' }],
+      vital_signs: [],
+      physical_exam_segments: [],
+      default_exam_suggestions: [],
+    })
+    expect(updated.owner_id).toBe('doc@cl.cl')
+
+    const enc = await createEncounterFromTemplate(tpl, '  Doc@CL.CL  ')
+    expect(enc.owner_id).toBe('doc@cl.cl')
+
+    const saved = await saveClinicalEncounter({ ...enc, owner_id: '  DOC@CL.CL  ', alias: 'A' })
+    expect(saved.owner_id).toBe('doc@cl.cl')
+    expect(await listVisibleClinicalEncounters('doc@cl.cl')).toHaveLength(1)
+
+    await softDeleteClinicalEncounter(enc.id, 'DOC@CL.CL')
+    expect(await listVisibleClinicalEncounters('doc@cl.cl')).toHaveLength(0)
+
+    await softDeleteClinicalTemplate(tpl.id, 'DOC@CL.CL')
+    await softDeleteClinicalTemplate(cloned.id, 'DOC@CL.CL')
+    expect(await listVisibleClinicalTemplates('doc@cl.cl')).toHaveLength(0)
+  })
 })

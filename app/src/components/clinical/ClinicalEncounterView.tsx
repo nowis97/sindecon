@@ -55,19 +55,12 @@ export function ClinicalEncounterView({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const onSaveRef = useRef(onSave)
   const suppressFlushRef = useRef(suppressFlush)
+  const prevSuppressFlushRef = useRef(suppressFlush)
   const saveChainRef = useRef<Promise<boolean>>(Promise.resolve(true))
 
   useEffect(() => {
     onSaveRef.current = onSave
   }, [onSave])
-
-  useEffect(() => {
-    suppressFlushRef.current = suppressFlush
-    if (suppressFlush && timerRef.current) {
-      clearTimeout(timerRef.current)
-      timerRef.current = null
-    }
-  }, [suppressFlush])
 
   const persistNow = useCallback((snapshot: ClinicalEncounterRow): Promise<boolean> => {
     if (timerRef.current) {
@@ -96,6 +89,23 @@ export function ClinicalEncounterView({
     saveChainRef.current = run.catch(() => false)
     return run
   }, [])
+
+  useEffect(() => {
+    const wasSuppressed = prevSuppressFlushRef.current
+    prevSuppressFlushRef.current = suppressFlush
+    suppressFlushRef.current = suppressFlush
+    if (suppressFlush && timerRef.current) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    } else if (wasSuppressed && !suppressFlush && dirtyRef.current && timerRef.current === null) {
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null
+        if (!suppressFlushRef.current) {
+          void persistNow(latestDraftRef.current)
+        }
+      }, 400)
+    }
+  }, [suppressFlush, persistNow])
 
   const scheduleSave = useCallback(
     (next: ClinicalEncounterRow) => {

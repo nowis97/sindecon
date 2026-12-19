@@ -239,6 +239,12 @@ export function sanitizeClinicalTemplate(raw: unknown): ClinicalTemplateRow | nu
   if (typeof raw.title !== 'string' || !raw.title.trim()) return null
   if (typeof raw.updated_at !== 'number' || !Number.isFinite(raw.updated_at)) return null
 
+  const id = raw.id.trim()
+  const ownerId = raw.owner_id.trim().toLowerCase()
+  if (raw.is_system === true || ownerId === 'system' || id.startsWith('sys-clin-tpl-')) {
+    return null
+  }
+
   const encounterType = raw.encounter_type as EncounterType
   const ageGroup = raw.age_group as AgeGroup
   if (!VALID_ENCOUNTER_TYPES.has(encounterType)) return null
@@ -252,9 +258,9 @@ export function sanitizeClinicalTemplate(raw: unknown): ClinicalTemplateRow | nu
   const createdAt = typeof raw.created_at === 'number' && Number.isFinite(raw.created_at) ? raw.created_at : raw.updated_at
 
   return {
-    id: raw.id.trim(),
-    owner_id: raw.owner_id.trim(),
-    is_system: Boolean(raw.is_system),
+    id,
+    owner_id: ownerId,
+    is_system: false,
     title: raw.title.trim(),
     description: typeof raw.description === 'string' ? raw.description.trim() : '',
     encounter_type: encounterType,
@@ -342,7 +348,7 @@ export function sanitizeClinicalEncounter(raw: unknown): ClinicalEncounterRow | 
 
   return {
     id: raw.id.trim(),
-    owner_id: raw.owner_id.trim(),
+    owner_id: raw.owner_id.trim().toLowerCase(),
     template_id: raw.template_id.trim(),
     template_title_snapshot:
       typeof raw.template_title_snapshot === 'string' ? raw.template_title_snapshot : snapshot.title,

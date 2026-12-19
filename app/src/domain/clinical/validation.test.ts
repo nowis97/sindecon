@@ -109,4 +109,61 @@ describe('clinical validation & sanitization', () => {
     expect(enc?.anamnesis_sections_data).toEqual({ motivo: 'Fiebre' })
     expect(enc?.diagnoses[0]?.code).toBe('CA02')
   })
+
+  it('rechaza plantillas importadas que intenten suplantar sistema', () => {
+    const base = {
+      ...SYSTEM_CLINICAL_TEMPLATES[0],
+      id: 'user-tpl-forged',
+      owner_id: 'doc@cl.cl',
+      is_system: false,
+      updated_at: 1000,
+    }
+
+    expect(sanitizeClinicalTemplate({ ...base, is_system: true })).toBeNull()
+    expect(sanitizeClinicalTemplate({ ...base, owner_id: 'system', is_system: false })).toBeNull()
+    expect(sanitizeClinicalTemplate({ ...base, owner_id: '  SYSTEM  ', is_system: false })).toBeNull()
+    expect(
+      sanitizeClinicalTemplate({ ...base, id: 'sys-clin-tpl-acute', is_system: false }),
+    ).toBeNull()
+  })
+
+  it('normaliza owner_id a minúsculas sin espacios al sanitizar plantillas y atenciones', () => {
+    const tpl = sanitizeClinicalTemplate({
+      ...SYSTEM_CLINICAL_TEMPLATES[0],
+      id: 'user-tpl-case',
+      owner_id: '  Doc@CL.CL  ',
+      is_system: false,
+      updated_at: 1000,
+    })
+    expect(tpl?.owner_id).toBe('doc@cl.cl')
+
+    const enc = sanitizeClinicalEncounter({
+      id: 'enc-case',
+      owner_id: '  Doc@CL.CL  ',
+      template_id: 'user-tpl-case',
+      template_title_snapshot: 'Atención Aguda',
+      encounter_type: 'acute',
+      status: 'draft',
+      alias: 'Control',
+      sections_snapshot: {
+        title: 'Atención Aguda',
+        encounter_type: 'acute',
+        age_group: 'adult',
+        anamnesis_sections: [{ id: 's1', key: 'motivo', label: 'Motivo' }],
+        vital_signs: [],
+        physical_exam_segments: [],
+      },
+      anamnesis_raw_text: '',
+      anamnesis_sections_data: {},
+      vital_signs_data: {},
+      physical_exam_data: {},
+      diagnoses: [],
+      pertinent_exams: [],
+      plan_notes: '',
+      created_at: 100,
+      updated_at: 200,
+      deleted_at: null,
+    })
+    expect(enc?.owner_id).toBe('doc@cl.cl')
+  })
 })

@@ -12,6 +12,10 @@ import {
 
 export const CLINICAL_TEMPLATES_SEED_KEY = 'seeded_clinical_templates_v1'
 
+function normalizeOwnerId(ownerId: string): string {
+  return ownerId.trim().toLowerCase()
+}
+
 export async function seedClinicalTemplatesIfNeeded(): Promise<boolean> {
   const marker = await db.meta.get(CLINICAL_TEMPLATES_SEED_KEY)
   if (marker?.value) {
@@ -38,8 +42,9 @@ export async function seedClinicalTemplatesIfNeeded(): Promise<boolean> {
 export async function listVisibleClinicalTemplates(
   ownerId: string,
 ): Promise<ClinicalTemplateRow[]> {
+  const normalized = normalizeOwnerId(ownerId)
   const all = await db.clinical_templates
-    .filter((t) => t.deleted_at === null && (t.owner_id === 'system' || t.owner_id === ownerId))
+    .filter((t) => t.deleted_at === null && (t.owner_id === 'system' || t.owner_id === normalized))
     .toArray()
   return all.sort((a, b) => {
     if (a.is_system !== b.is_system) return a.is_system ? -1 : 1
@@ -51,8 +56,9 @@ export async function listVisibleClinicalTemplates(
 export async function listVisibleClinicalEncounters(
   ownerId: string,
 ): Promise<ClinicalEncounterRow[]> {
+  const normalized = normalizeOwnerId(ownerId)
   const all = await db.clinical_encounters
-    .filter((e) => e.deleted_at === null && e.owner_id === ownerId)
+    .filter((e) => e.deleted_at === null && e.owner_id === normalized)
     .toArray()
   return all.sort((a, b) => {
     if (a.status !== b.status) return a.status === 'draft' ? -1 : 1
@@ -78,8 +84,8 @@ export async function countUnclaimedLocalClinicalRecords(): Promise<{
 export async function claimLocalClinicalRecords(
   targetOwnerId: string,
 ): Promise<{ templates: number; encounters: number }> {
-  const normalized = targetOwnerId.trim().toLowerCase()
-  if (!normalized || normalized === 'local') {
+  const normalized = normalizeOwnerId(targetOwnerId)
+  if (!normalized || normalized === 'local' || normalized === 'system') {
     throw new Error('Se requiere una cuenta válida para importar registros locales.')
   }
   const now = Date.now()
@@ -115,7 +121,7 @@ export async function createClinicalTemplate(
   const now = Date.now()
   const row: ClinicalTemplateRow = {
     id: newId(),
-    owner_id: ownerId,
+    owner_id: normalizeOwnerId(ownerId),
     is_system: false,
     ...checked.value,
     created_at: now,
@@ -131,6 +137,7 @@ export async function updateClinicalTemplate(
   ownerId: string,
   draft: ClinicalTemplateDraftInput,
 ): Promise<ClinicalTemplateRow> {
+  const normalized = normalizeOwnerId(ownerId)
   const existing = await db.clinical_templates.get(id)
   if (!existing || existing.deleted_at !== null) {
     throw new Error('La plantilla no existe.')
@@ -138,7 +145,7 @@ export async function updateClinicalTemplate(
   if (existing.is_system) {
     throw new Error('Las plantillas maestras no se pueden editar; duplícala para personalizarla.')
   }
-  if (existing.owner_id !== ownerId) {
+  if (existing.owner_id !== normalized) {
     throw new Error('No tienes permiso para editar esta plantilla.')
   }
   const checked = validateClinicalTemplateDraft(draft)
@@ -159,18 +166,19 @@ export async function cloneClinicalTemplate(
   ownerId: string,
   customTitle?: string,
 ): Promise<ClinicalTemplateRow> {
+  const normalized = normalizeOwnerId(ownerId)
   const source = await db.clinical_templates.get(sourceId)
   if (!source || source.deleted_at !== null) {
     throw new Error('La plantilla origen no existe.')
   }
-  if (!source.is_system && source.owner_id !== ownerId) {
+  if (!source.is_system && source.owner_id !== normalized) {
     throw new Error('No tienes permiso para duplicar esta plantilla.')
   }
   const now = Date.now()
   const row: ClinicalTemplateRow = {
     ...structuredClone(source),
     id: newId(),
-    owner_id: ownerId,
+    owner_id: normalized,
     is_system: false,
     title: (customTitle?.trim() || `${source.title} (copia)`).trim(),
     created_at: now,
@@ -182,12 +190,13 @@ export async function cloneClinicalTemplate(
 }
 
 export async function softDeleteClinicalTemplate(id: string, ownerId: string): Promise<void> {
+  const normalized = normalizeOwnerId(ownerId)
   const existing = await db.clinical_templates.get(id)
   if (!existing || existing.deleted_at !== null) return
   if (existing.is_system) {
     throw new Error('Las plantillas maestras no se pueden eliminar.')
   }
-  if (existing.owner_id !== ownerId) {
+  if (existing.owner_id !== normalized) {
     throw new Error('No tienes permiso para eliminar esta plantilla.')
   }
   const now = Date.now()
@@ -205,7 +214,7 @@ export async function createEncounterFromTemplate(
   const now = Date.now()
   const encounter: ClinicalEncounterRow = {
     id: newId(),
-    owner_id: ownerId,
+    owner_id: normalizeOwnerId(ownerId),
     template_id: template.id,
     template_title_snapshot: template.title,
     encounter_type: template.encounter_type,
@@ -248,6 +257,7 @@ export async function saveClinicalEncounter(
     }
     const updated: ClinicalEncounterRow = {
       ...encounter,
+      owner_id: normalizeOwnerId(encounter.owner_id),
       updated_at: Date.now(),
     }
     await db.clinical_encounters.put(updated)
@@ -256,9 +266,10 @@ export async function saveClinicalEncounter(
 }
 
 export async function softDeleteClinicalEncounter(id: string, ownerId: string): Promise<void> {
+  const normalized = normalizeOwnerId(ownerId)
   const existing = await db.clinical_encounters.get(id)
   if (!existing || existing.deleted_at !== null) return
-  if (existing.owner_id !== ownerId) {
+  if (existing.owner_id !== normalized) {
     throw new Error('No tienes permiso para eliminar esta atención.')
   }
   const now = Date.now()

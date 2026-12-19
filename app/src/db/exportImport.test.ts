@@ -390,16 +390,27 @@ describe('clinical templates & encounters ZIP portability', () => {
     await softDeleteClinicalTemplate(tplA.id, 'a@cl.cl')
     const deletedZip = await buildExportZip({ clinicalOwnerId: 'a@cl.cl' })
     const rawDeleted = JSON.parse(await deletedZip.file('_clinical_templates.json')!.async('string'))
-    // Inyecta intento de sobrescribir una plantilla maestra con timestamp muy futuro
-    rawDeleted.push({
-      ...rawDeleted[0],
-      id: 'sys-clin-tpl-acute',
-      owner_id: 'a@cl.cl',
-      is_system: false,
-      title: 'Sobrescrita',
-      updated_at: Date.now() + 999999,
-      deleted_at: null,
-    })
+    // Inyecta intento de sobrescribir una plantilla maestra y de forjar owner_id: 'system'
+    rawDeleted.push(
+      {
+        ...rawDeleted[0],
+        id: 'sys-clin-tpl-acute',
+        owner_id: 'a@cl.cl',
+        is_system: false,
+        title: 'Sobrescrita',
+        updated_at: Date.now() + 999999,
+        deleted_at: null,
+      },
+      {
+        ...rawDeleted[0],
+        id: 'forged-sys-owner',
+        owner_id: 'system',
+        is_system: false,
+        title: 'Forjada',
+        updated_at: Date.now() + 999999,
+        deleted_at: null,
+      },
+    )
     deletedZip.file('_clinical_templates.json', JSON.stringify(rawDeleted))
     const deletedBuf = await deletedZip.generateAsync({ type: 'nodebuffer' })
 
@@ -412,6 +423,7 @@ describe('clinical templates & encounters ZIP portability', () => {
     expect((await db.clinical_templates.get(tplA.id))?.deleted_at).not.toBeNull()
     expect((await db.clinical_templates.get('sys-clin-tpl-acute'))?.is_system).toBe(true)
     expect((await db.clinical_templates.get('sys-clin-tpl-acute'))?.title).not.toBe('Sobrescrita')
+    expect(await db.clinical_templates.get('forged-sys-owner')).toBeUndefined()
   })
 })
 

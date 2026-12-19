@@ -14,7 +14,12 @@ async function onboardCleanSession(page: Page): Promise<void> {
   await page.reload()
 
   const loginScreen = page.getByTestId('login-screen')
-  if (await loginScreen.isVisible({ timeout: 3000 }).catch(() => false)) {
+  if (
+    await loginScreen
+      .waitFor({ state: 'visible', timeout: 3000 })
+      .then(() => true)
+      .catch(() => false)
+  ) {
     await page.getByTestId('setup-pin-input').fill('1234')
     await page.getByTestId('setup-pin-confirm-input').fill('1234')
     await page.getByTestId('setup-pin-submit-btn').click()
