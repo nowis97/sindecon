@@ -662,6 +662,58 @@ describe('clinicalMl.worker', () => {
       ],
     })
   })
+
+  it('libera y descarta el pipeline activo cuando falla la inferencia para recrearlo en el siguiente intento', async () => {
+    const failedDispose = vi.fn(async () => {})
+    let createCount = 0
+
+    const { dispatch, pipelineMock } = await loadWorkerHarness({
+      hasWebGpu: false,
+      hasSuspending: false,
+      pipelineImpl: async () => {
+        createCount += 1
+        if (createCount === 1) {
+          const brokenPipe = async () => {
+            throw new Error('WebGPU device lost')
+          }
+          return Object.assign(brokenPipe, { dispose: failedDispose })
+        }
+        const okPipe = async () => ({
+          tolist: () => [[0.3, 0.7]],
+        })
+        return Object.assign(okPipe, { dispose: vi.fn(async () => {}) })
+      },
+    })
+
+    const failMsgs = await dispatch({
+      id: 40,
+      type: 'EMBED_BATCH',
+      texts: ['Tos'],
+      prefix: 'query: ',
+      modelId: EMBEDDING_MODEL_ID,
+    })
+    expect(failMsgs[failMsgs.length - 1]).toEqual({
+      id: 40,
+      ok: false,
+      error: 'WebGPU device lost',
+    })
+    expect(failedDispose).toHaveBeenCalledTimes(1)
+
+    const retryMsgs = await dispatch({
+      id: 41,
+      type: 'EMBED_BATCH',
+      texts: ['Tos'],
+      prefix: 'query: ',
+      modelId: EMBEDDING_MODEL_ID,
+    })
+    expect(pipelineMock).toHaveBeenCalledTimes(2)
+    expect(retryMsgs[retryMsgs.length - 1]).toEqual({
+      id: 41,
+      ok: true,
+      type: 'EMBED_BATCH',
+      vectors: [[0.3, 0.7]],
+    })
+  })
 })
 
 describe('clinicalMlClient zero-shot support', () => {

@@ -163,6 +163,17 @@ export function moveAnamnesisFragment(
   }
 
   const nextSectionKey = target || null
+  const nextSegments = state.result.segments.map((s) =>
+    s.id === segmentId ? { ...s, sectionKey: nextSectionKey } : s,
+  )
+  if (
+    segment.sectionKey &&
+    segment.sectionKey !== nextSectionKey &&
+    nextModes[segment.sectionKey] !== 'skip' &&
+    !nextSegments.some((s) => s.sectionKey === segment.sectionKey)
+  ) {
+    nextModes[segment.sectionKey] = 'skip'
+  }
   if (nextSectionKey) {
     activateTargetMode(nextSectionKey)
   }
@@ -170,9 +181,7 @@ export function moveAnamnesisFragment(
   return {
     result: {
       ...state.result,
-      segments: state.result.segments.map((s) =>
-        s.id === segmentId ? { ...s, sectionKey: nextSectionKey } : s,
-      ),
+      segments: nextSegments,
     },
     webLlmDrafts: state.webLlmDrafts,
     modes: nextModes,
@@ -717,6 +726,8 @@ function AnamnesisOrderModalContent({
                               ...prev,
                               [sec.key]: hasExisting ? 'add' : 'replace',
                             }))
+                          } else if (!value.trim() && sectionMode === 'replace') {
+                            setModes((prev) => ({ ...prev, [sec.key]: 'skip' }))
                           }
                         }}
                         rows={2}

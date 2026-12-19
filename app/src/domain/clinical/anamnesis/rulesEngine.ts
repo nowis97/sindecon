@@ -153,7 +153,7 @@ function escapeRegExp(str: string): string {
 function matchKeyword(normText: string, kw: string): boolean {
   const cleanKw = kw.trim()
   if (!cleanKw) return false
-  if (cleanKw.length <= 3 && !kw.endsWith(' ')) {
+  if (cleanKw.length <= 3 || kw.endsWith(' ')) {
     return new RegExp(`\\b${escapeRegExp(cleanKw)}\\b`).test(normText)
   }
   return normText.includes(cleanKw)
@@ -167,7 +167,7 @@ function detectCategories(normText: string): Array<{ cat: CanonicalClinicalCateg
     let score = 0
     for (const kw of keywords) {
       if (matchKeyword(normText, kw)) {
-        score += kw.includes(' ') ? 2 : 1.5
+        score += kw.trim().includes(' ') ? 2 : 1.5
       }
     }
     if (score > 0) results.push({ cat, score })
@@ -212,13 +212,28 @@ function mapCategoryToSections(
 }
 
 export function buildSectionCanonicalHints(section: AnamnesisSectionDef): string[] {
-  const norm = normalize(`${section.key} ${section.label} ${section.hint ?? ''}`)
-  const hints: string[] = []
-  for (const [cat, re] of Object.entries(SECTION_CATEGORY_MATCHERS) as Array<
+  const entries = Object.entries(SECTION_CATEGORY_MATCHERS) as Array<
     [CanonicalClinicalCategory, RegExp]
-  >) {
-    if (re.test(norm)) {
-      hints.push(...CATEGORY_KEYWORDS[cat].map((k) => k.trim()))
+  >
+  let targetNorm = normalize(`${section.key} ${section.label}`)
+  let matched = entries.filter(([, re]) => re.test(targetNorm)).map(([cat]) => cat)
+  if (matched.length === 0 && section.hint) {
+    targetNorm = normalize(`${section.key} ${section.label} ${section.hint}`)
+    matched = entries.filter(([, re]) => re.test(targetNorm)).map(([cat]) => cat)
+  }
+  if (matched.length === 0) return []
+
+  const specific = matched.filter((cat) => {
+    const pref = PREFERRED_CATEGORY_MATCHERS[cat]
+    return !pref || pref.test(targetNorm)
+  })
+  const selected = specific.length > 0 ? specific : matched
+  const lists = selected.map((cat) => CATEGORY_KEYWORDS[cat].map((k) => k.trim()))
+  const maxLen = Math.max(...lists.map((l) => l.length))
+  const hints: string[] = []
+  for (let i = 0; i < maxLen; i++) {
+    for (const list of lists) {
+      if (i < list.length) hints.push(list[i])
     }
   }
   return Array.from(new Set(hints))

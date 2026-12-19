@@ -91,6 +91,44 @@ describe('AnamnesisOrderModal', () => {
     expect(nextEmpty.modes[s2.key]).toBe('replace')
   })
 
+  it('al mover el último fragmento fuera de una sección en replace la reinicia a skip', () => {
+    const [s1, s2] = sections
+    const result: AnamnesisOrderingResult = {
+      engine: 'rules',
+      warnings: [],
+      segments: [
+        { id: 'seg-0', text: 'Consulta por tos.', sectionKey: s1.key, confidence: 0.7, source: 'rules' },
+        { id: 'seg-1', text: 'Fiebre desde ayer.', sectionKey: s2.key, confidence: 0.7, source: 'rules' },
+        { id: 'seg-2', text: 'Escalofríos.', sectionKey: s2.key, confidence: 0.6, source: 'rules' },
+      ],
+    }
+
+    const movedLast = moveAnamnesisFragment(
+      {
+        result,
+        webLlmDrafts: {},
+        modes: { [s1.key]: 'replace', [s2.key]: 'add' },
+      },
+      'seg-0',
+      s2.key,
+      { [s1.key]: 'Texto previo a proteger' },
+    )
+    expect(movedLast.modes[s1.key]).toBe('skip')
+    expect(movedLast.modes[s2.key]).toBe('add')
+
+    const movedOneOfTwo = moveAnamnesisFragment(
+      {
+        result,
+        webLlmDrafts: {},
+        modes: { [s1.key]: 'replace', [s2.key]: 'replace' },
+      },
+      'seg-1',
+      s1.key,
+      {},
+    )
+    expect(movedOneOfTwo.modes[s2.key]).toBe('replace')
+  })
+
   it('al mover un fragmento en webllm lo anexa con salto de línea, lo quita de Sin clasificar y activa el modo', () => {
     const [s1, s2] = sections
     const result: AnamnesisOrderingResult = {

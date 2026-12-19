@@ -255,6 +255,7 @@ async function handleMessage(event: MessageEvent<WorkerRequestMessage>): Promise
       return
     }
   } catch (err) {
+    await releasePipeline()
     const message = err instanceof Error ? err.message : 'Error ejecutando modelo ONNX local.'
     workerScope.postMessage({ id: msg.id, ok: false, error: message })
   }

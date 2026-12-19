@@ -43,7 +43,7 @@ describe('webLlmEngine', () => {
   })
 
   it('construye prompt con tipo de encuentro, secciones y hints y retorna segmentos no clasificados', async () => {
-    const runPrompt = vi.fn(async () =>
+    const runPrompt = vi.fn<(prompt: string, maxTokens: number) => Promise<string>>(async () =>
       JSON.stringify({
         motivo: 'Control de HTA',
         farmacos: 'Losartán 50 mg/día',

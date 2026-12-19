@@ -85,4 +85,62 @@ describe('orderAnamnesisWithRules', () => {
     expect(hints).toContain('adherenc')
     expect(hints).toContain('glicemia capilar')
   })
+
+  it('no produce falsos positivos por subcadenas en palabras cortas o con espacio final', () => {
+    const preg = SYSTEM_CLINICAL_TEMPLATES.find((t) => t.encounter_type === 'pregnancy')!
+    const pregRes = orderAnamnesisWithRules(
+      ['Paciente niega dolor.', 'Segundo embarazo.'],
+      preg.anamnesis_sections,
+      'pregnancy',
+    )
+    expect(pregRes.segments[0].sectionKey).not.toBe('motivo_eg')
+    expect(pregRes.segments[1].sectionKey).not.toBe('motivo_eg')
+
+    const acute = SYSTEM_CLINICAL_TEMPLATES.find((t) => t.encounter_type === 'acute')!
+    const acuteRes = orderAnamnesisWithRules(
+      ['Sin síntomas de alarma.', 'Causa probable viral.'],
+      acute.anamnesis_sections,
+      'acute',
+    )
+    expect(acuteRes.segments[0].sectionKey).not.toBe('farmacos_alergias')
+    expect(acuteRes.segments[1].sectionKey).not.toBe('farmacos_alergias')
+
+    const chronic = SYSTEM_CLINICAL_TEMPLATES.find((t) => t.encounter_type === 'chronic')!
+    const chronicRes = orderAnamnesisWithRules(
+      ['Sin síntomas de alarma.', 'Causa probable viral.'],
+      chronic.anamnesis_sections,
+      'chronic',
+    )
+    expect(chronicRes.segments[0].sectionKey).not.toBe('farmacos_alergias')
+    expect(chronicRes.segments[1].sectionKey).not.toBe('farmacos_alergias')
+  })
+
+  it('prioriza keywords propias en los primeros 10 canonical hints sin contaminación cruzada', () => {
+    const acute = SYSTEM_CLINICAL_TEMPLATES.find((t) => t.encounter_type === 'acute')!
+    const chronic = SYSTEM_CLINICAL_TEMPLATES.find((t) => t.encounter_type === 'chronic')!
+    const preg = SYSTEM_CLINICAL_TEMPLATES.find((t) => t.encounter_type === 'pregnancy')!
+
+    const adherence = chronic.anamnesis_sections.find((s) => s.key === 'adherencia_automonitoreo')!
+    const pregAlarm = preg.anamnesis_sections.find((s) => s.key === 'sintomas_obstetricos')!
+    const pregFormula = preg.anamnesis_sections.find((s) => s.key === 'formula_obstetrica')!
+    const pregRps = preg.anamnesis_sections.find((s) => s.key === 'revision_sistemas')!
+    const acuteMotivo = acute.anamnesis_sections.find((s) => s.key === 'motivo_consulta')!
+
+    expect(buildSectionCanonicalHints(adherence).slice(0, 10)).toEqual(
+      expect.arrayContaining(['adherenc', 'automonitoreo', 'glicemia capilar']),
+    )
+    expect(buildSectionCanonicalHints(pregAlarm).slice(0, 10)).toEqual(
+      expect.arrayContaining(['metrorragia', 'perdida de liquido', 'movimientos fetales']),
+    )
+    expect(buildSectionCanonicalHints(pregFormula).slice(0, 10)).toEqual(
+      expect.arrayContaining(['formula obstetrica', 'gesta', 'cesarea']),
+    )
+    expect(buildSectionCanonicalHints(pregRps).slice(0, 10)).toEqual(
+      expect.arrayContaining(['niega', 'revision por sistemas', 'diuresis']),
+    )
+    const acuteMotivoTop10 = buildSectionCanonicalHints(acuteMotivo).slice(0, 10)
+    expect(acuteMotivoTop10).toContain('consulta por')
+    expect(acuteMotivoTop10).not.toContain('dolor')
+    expect(acuteMotivoTop10).not.toContain('hace')
+  })
 })
