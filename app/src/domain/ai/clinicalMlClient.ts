@@ -7,6 +7,7 @@ import type {
 } from './clinicalMlTypes'
 
 export const EMBEDDING_MODEL_ID = 'Xenova/multilingual-e5-small'
+export const ZERO_SHOT_MODEL_ID = 'Xenova/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7'
 const TRANSFORMERS_CACHE_NAME = 'transformers-cache'
 
 function matchesModelUrl(url: string, modelId: string): boolean {
@@ -126,6 +127,20 @@ export function createWorkerClinicalMlBackend(options?: {
       )
       return res.entities
     },
+    async classifyZeroShot(texts, candidateLabels, zeroShotOptions) {
+      const res = await sendRpc<
+        Extract<WorkerResponseMessage, { type: 'ZERO_SHOT_BATCH'; ok: true }>
+      >((id) => ({
+        id,
+        type: 'ZERO_SHOT_BATCH',
+        texts,
+        candidateLabels,
+        hypothesisTemplate: zeroShotOptions?.hypothesisTemplate,
+        multiLabel: zeroShotOptions?.multiLabel,
+        modelId: ZERO_SHOT_MODEL_ID,
+      }))
+      return res.results
+    },
   }
 }
 
@@ -155,7 +170,10 @@ export async function hasClinicalMlModelsCached(
     const isOnnxFile = (url: string) => /\.onnx(?:[?#]|$)/i.test(url)
     const hasEmbed = keys.some((req) => matchesModelUrl(req.url, EMBEDDING_MODEL_ID) && isOnnxFile(req.url))
     const hasNer = keys.some((req) => matchesModelUrl(req.url, targetNer) && isOnnxFile(req.url))
-    return hasEmbed || hasNer
+    const hasZeroShot = keys.some(
+      (req) => matchesModelUrl(req.url, ZERO_SHOT_MODEL_ID) && isOnnxFile(req.url),
+    )
+    return hasEmbed || hasNer || hasZeroShot
   } catch {
     return false
   }
@@ -175,6 +193,20 @@ export async function hasEmbeddingModelCached(): Promise<boolean> {
   }
 }
 
+export async function hasZeroShotModelCached(): Promise<boolean> {
+  if (typeof caches === 'undefined') return false
+  try {
+    if (!(await caches.has(TRANSFORMERS_CACHE_NAME))) return false
+    const cache = await caches.open(TRANSFORMERS_CACHE_NAME)
+    const keys = await cache.keys()
+    return keys.some(
+      (req) => matchesModelUrl(req.url, ZERO_SHOT_MODEL_ID) && /\.onnx(?:[?#]|$)/i.test(req.url),
+    )
+  } catch {
+    return false
+  }
+}
+
 export async function clearClinicalMlCache(
   nerModelId = DEFAULT_CLINICAL_NER_MODEL,
 ): Promise<void> {
@@ -187,7 +219,12 @@ export async function clearClinicalMlCache(
     const keys = await cache.keys()
     await Promise.all(
       keys
-        .filter((req) => matchesModelUrl(req.url, EMBEDDING_MODEL_ID) || matchesModelUrl(req.url, targetNer))
+        .filter(
+          (req) =>
+            matchesModelUrl(req.url, EMBEDDING_MODEL_ID) ||
+            matchesModelUrl(req.url, targetNer) ||
+            matchesModelUrl(req.url, ZERO_SHOT_MODEL_ID),
+        )
         .map((req) => cache.delete(req)),
     )
   } catch {

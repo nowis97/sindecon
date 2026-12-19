@@ -621,7 +621,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({ isOpen, onClos
                   ML Clínico Local (ONNX)
                 </strong>
                 <span className="text-xs text-[var(--ch-text-muted)]">
-                  Embeddings multilingües y extracción clínica NER offline en Web Worker.
+                  Embeddings multilingües (e5-small), NER y mDeBERTa-v3 Zero-Shot offline en Web Worker.
                 </span>
               </div>
             </div>
