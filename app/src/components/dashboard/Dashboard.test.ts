@@ -290,4 +290,21 @@ describe('Dashboard Component Contract', () => {
     expect(html).not.toContain('data-testid="header-decks-btn"')
     expect(html).toContain('data-testid="header-pharma-btn"')
   })
+
+  it('reenvía appMode y onChangeAppMode a la cabecera compartida', () => {
+    const html = renderToStaticMarkup(
+      createElement(Dashboard, {
+        nodes: [],
+        templates: [],
+        onSelectArticle: () => {},
+        onOpenQuickCapture: () => {},
+        onCreateNode: () => {},
+        onCreateFromTemplate: () => {},
+        appMode: 'study',
+        onChangeAppMode: () => {},
+      }),
+    )
+    expect(html).toContain('data-testid="mode-switch-study"')
+    expect(html).toContain('data-testid="mode-switch-work"')
+  })
 })

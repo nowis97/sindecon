@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mergeClinicalByIdLww } from './merge'
+import { mergeClinicalByIdLww, type MergeableClinicalRow } from './merge'
 
 describe('mergeClinicalByIdLww', () => {
   it('aplica LWW por updated_at y ante empate favorece tombstone (deleted_at !== null)', () => {
@@ -24,8 +24,9 @@ describe('mergeClinicalByIdLww', () => {
   })
 
   it('no sobrescribe plantillas locales con is_system: true cuando protectSystem está activo', () => {
-    const local = [{ id: 'sys-1', updated_at: 0, deleted_at: null, is_system: true, title: 'Oficial' }]
-    const incoming = [{ id: 'sys-1', updated_at: 9999, deleted_at: 9999, is_system: false, title: 'Hack' }]
+    type Row = MergeableClinicalRow & { title: string }
+    const local: Row[] = [{ id: 'sys-1', updated_at: 0, deleted_at: null, is_system: true, title: 'Oficial' }]
+    const incoming: Row[] = [{ id: 'sys-1', updated_at: 9999, deleted_at: 9999, is_system: false, title: 'Hack' }]
 
     const merged = mergeClinicalByIdLww(local, incoming, { protectSystem: true })
     expect(merged).toHaveLength(1)

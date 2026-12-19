@@ -278,4 +278,33 @@ describe('FolderExplorerView Component Contract', () => {
     expect(results).toHaveLength(1)
     expect(results[0]?.nodeId).toBe('art-26')
   })
+
+  it('reenvía appMode, onChangeAppMode y onOpenPharmaCheck a la cabecera compartida', () => {
+    const folderNode: NodeRow = {
+      id: 'folder-urg',
+      parent_id: null,
+      kind: 'folder',
+      title: 'Urgencias',
+      order: 0,
+      system: null,
+      created_at: 1732147200000,
+      updated_at: 1732147200000,
+      deleted_at: null,
+    }
+    const html = renderToStaticMarkup(
+      createElement(FolderExplorerView, {
+        folderNode,
+        nodes: [folderNode],
+        onSelectNode: () => {},
+        onCreateArticle: () => {},
+        onCreateSubfolder: () => {},
+        appMode: 'study',
+        onChangeAppMode: () => {},
+        onOpenPharmaCheck: () => {},
+      }),
+    )
+    expect(html).toContain('data-testid="mode-switch-study"')
+    expect(html).toContain('data-testid="mode-switch-work"')
+    expect(html).toContain('data-testid="header-pharma-btn"')
+  })
 })
